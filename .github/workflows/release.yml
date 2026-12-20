@@ -1,0 +1,53 @@
+name: Release Gothic E2E
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+concurrency: release-${{ github.ref }}
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: gothic-e2e-windows
+          path: release
+      - name: Verify the tag and create a draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $archive = Get-Item -LiteralPath "release/sefaris-gothic-e2e-tests-$($env:GITHUB_REF_NAME.TrimStart('v')).tgz" -ErrorAction Stop
+          $manifest = tar.exe -xOf $archive.FullName package/package.json | ConvertFrom-Json
+          if ("v$($manifest.version)" -cne $env:GITHUB_REF_NAME -or $manifest.name -cne '@sefaris/gothic-e2e-tests') { throw 'Unexpected release package or tag' }
+          gh release create $env:GITHUB_REF_NAME $archive.FullName release/gothic-e2e-skill.zip --repo $env:GITHUB_REPOSITORY --verify-tag --draft --generate-notes
+  npm:
+    if: vars.PUBLISH_TO_NPM == 'true'
+    needs: release
+    environment: npm
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: gothic-e2e-windows
+          path: release
+      - name: Publish the verified tarball using npm trusted publishing
+        shell: pwsh
+        run: |
+          $archive = Get-Item -LiteralPath "release/sefaris-gothic-e2e-tests-$($env:GITHUB_REF_NAME.TrimStart('v')).tgz" -ErrorAction Stop
+          npm publish $archive.FullName --access public --provenance --ignore-scripts

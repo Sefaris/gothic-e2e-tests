@@ -1,0 +1,158 @@
+import { messages } from '../i18n/index.ts';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { readFile, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import { captures, gameOptions, pickDirectory } from '../project/settings.ts';
+
+import { html } from './html.ts';
+import { message } from '../errors.ts';
+import type { Studio } from './controller.ts';
+import type { Report } from '../execution/report.ts';
+
+export async function saveReport(folder: string, report: Report): Promise<void> {
+  await writeFile(join(folder, 'report.html'), await html(report));
+}
+
+export async function serve(studio: Studio) {
+  const base = '/' + randomBytes(18).toString('hex') + '/';
+  let picking = false;
+  const server = createServer((req, res) => {
+    void respond(req, res).catch((error) => {
+      if (res.headersSent) res.destroy();
+      else res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }).end(message(error));
+    });
+  });
+  async function respond(req: IncomingMessage, res: ServerResponse) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    function send(body: string | Buffer, type = 'application/json') {
+      res.setHeader('Content-Type', type + (type === 'image/png' ? '' : '; charset=utf-8'));
+      res.end(body);
+    }
+    if (!req.url) {
+      res.writeHead(400).end();
+      return;
+    }
+    const language = studio.options?.language ?? 'en';
+    const t = messages(language);
+    const route = req.url.slice(base.length);
+    if (req.url.startsWith(base) && 'http://' + req.headers.host === origin) {
+      if (req.method === 'GET') {
+        if (!route) {
+          try {
+            return send(await html(undefined, language), 'text/html');
+          } catch (error) {
+            res.writeHead(500).end(message(error));
+            return;
+          }
+        }
+        if (route === 'report') return send(JSON.stringify(studio.report));
+        if (route === 'settings') return send(JSON.stringify(await studio.settings()));
+        const match = route.match(/^runs\/(\d+)\/(report\.html|\d+-\d+-[\w-]+\.png)$/);
+        if (match) {
+          const run = Number(match[1]),
+            file = match[2]!;
+          const archive = studio.archives.get(run);
+          const active = run === studio.report.run && studio.folder;
+          const allowed = archive
+            ? file === 'report.html' || archive.images.has(file)
+            : active && studio.report.tests.some((t) => t.steps.some((s) => s.image === file));
+          if (allowed) {
+            try {
+              const bytes = await readFile(join(archive?.folder ?? studio.folder, file));
+              return send(bytes, file === 'report.html' ? 'text/html' : 'image/png');
+            } catch {
+              /* missing */
+            }
+          }
+        }
+      } else if (req.method === 'POST' && req.headers.origin === origin) {
+        const [action, line, fileIndex] = route.split('/');
+        if (route === 'close' && !studio.active) {
+          server.close();
+          return send('true');
+        }
+        if (['start', 'reload', 'settings', 'pick', 'options'].includes(route)) {
+          try {
+            if (route === 'reload') {
+              if (await studio.reload()) return send('true');
+            } else {
+              let data = '';
+              req.setEncoding('utf8');
+              for await (const chunk of req) {
+                if (data.length + chunk.length > 65536) throw Error('Request too large');
+                data += chunk;
+              }
+              const body: unknown = JSON.parse(data);
+              if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error(t.badJson);
+              if (route === 'settings') return send(JSON.stringify(await studio.configure(body)));
+              const input = body as Record<string, unknown>;
+              if (route === 'options') {
+                const { game, profile, engine = 'auto' } = input;
+                if (
+                  typeof game !== 'string' ||
+                  typeof profile !== 'string' ||
+                  (engine !== 'auto' && engine !== 'g1' && engine !== 'g2')
+                )
+                  throw Error(t.badOptions);
+                return send(
+                  JSON.stringify(
+                    await gameOptions(studio.options.config, { game, profile, engine }, language),
+                  ),
+                );
+              }
+              if (route === 'pick') {
+                if (typeof input.initial !== 'string') throw Error(t.badPath);
+                if (studio.active || picking) throw Error(t.wait);
+                picking = true;
+                try {
+                  return send(
+                    JSON.stringify(
+                      await pickDirectory(studio.options.config, input.initial, language),
+                    ),
+                  );
+                } finally {
+                  picking = false;
+                }
+              }
+              const { ids, mode, screenshots, headed, skipDialogs } = input;
+              const capture = captures.find((value) => value === screenshots);
+              if (
+                capture &&
+                (mode === 'run' || mode === 'debug' || mode === 'play') &&
+                Array.isArray(ids) &&
+                ids.every(Number.isSafeInteger) &&
+                (headed === undefined || typeof headed === 'boolean') &&
+                (skipDialogs === undefined || typeof skipDialogs === 'boolean') &&
+                studio.start(ids, mode, capture, headed, skipDialogs)
+              )
+                return send('true');
+            }
+            res.writeHead(409).end(t.conflict);
+          } catch (error) {
+            res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }).end(message(error));
+          }
+          return;
+        }
+        if (action && studio.control(action, Number(line), Number(fileIndex ?? 0)))
+          return send('true');
+      }
+    }
+    res.writeHead(404).end();
+  }
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('Studio failed to bind a local port');
+  const origin = 'http://127.0.0.1:' + address.port;
+  return {
+    url: origin + base,
+    close: () => server.close(),
+    onClose: (callback: () => void) => server.once('close', callback),
+  };
+}

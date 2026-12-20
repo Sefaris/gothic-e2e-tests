@@ -1,0 +1,8 @@
+node_modules/
+dist/
+native/
+studio/target/
+*.tgz
+gothic-results/
+gothic-test.config.json
+game/

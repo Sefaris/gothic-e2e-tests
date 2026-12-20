@@ -1,0 +1,70 @@
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { executable, resolveEngine, type EngineSetting } from './engine.ts';
+
+async function hasFile(path: string) {
+  const info = await stat(path).catch(() => null);
+  return !!info?.isFile() && info.size > 0;
+}
+
+export async function isProfile(path: string) {
+  const text = await readFile(path, 'latin1').catch(() => '');
+  return /^\s*\[FILES\]/im.test(text) && /^\s*\[SETTINGS\]/im.test(text);
+}
+
+// Check markers without loading code from a selected game directory.
+async function unionLoader(path: string) {
+  const info = await stat(path).catch(() => null);
+  if (!info?.isFile() || info.size > 32 * 1024 * 1024) return false;
+  const bytes = await readFile(path).catch(() => null);
+  return bytes?.includes(Buffer.from('Union\0', 'utf16le')) ?? false;
+}
+
+export async function inspectInstallation(root: string, setting: EngineSetting, profile: string) {
+  const system = join(root, 'System');
+  const engine = resolveEngine(system, setting);
+  const binary = executable(system, engine);
+  const files = {
+    game: ['System/' + binary],
+    union: ['System/Shw32.dll', 'System/Union.patch', 'Data/Union.vdf'],
+    bridge: ['System/Autorun/GothicTest.dll'],
+    profile: ['System/' + profile],
+    data: [
+      'System/Gothic.ini',
+      'System/Vdfs32g.dll',
+      'System/Mss32.dll',
+      'System/BinkW32.dll',
+      'VDFS.CFG',
+    ],
+  };
+  const [results, archives] = await Promise.all([
+    Promise.all(
+      Object.values(files)
+        .flat()
+        .map(async (name) => {
+          const path = join(root, name);
+          if (name === 'System/Shw32.dll') return unionLoader(path);
+          if (name === 'System/' + profile) return isProfile(path);
+          return hasFile(path);
+        }),
+    ),
+    readdir(join(root, 'Data'), { withFileTypes: true }).catch(() => []),
+  ]);
+  const missing = Object.values(files)
+    .flat()
+    .filter((_, i) => !results[i]);
+  if (
+    !archives.some(
+      (entry) => entry.isFile() && !/^union/i.test(entry.name) && /\.(vdf|mod)$/i.test(entry.name),
+    )
+  ) {
+    files.data.push('Data/*.vdf');
+    missing.push('Data/*.vdf');
+  }
+  const checks = (Object.keys(files) as (keyof typeof files)[]).map((key) => ({
+    key,
+    files: files[key],
+    ok: files[key].every((name) => !missing.includes(name)),
+  }));
+  return { engine, binary, checks, missing };
+}

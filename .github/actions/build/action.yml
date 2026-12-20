@@ -1,0 +1,49 @@
+name: Validate and package the runner
+description: Check the TypeScript API, compile both Rust executables and verify the npm archive.
+inputs:
+  directory:
+    description: Runner source directory
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: ${{ inputs.directory }}/package-lock.json
+    - name: Install locked developer tools
+      shell: pwsh
+      working-directory: ${{ inputs.directory }}
+      run: npm ci --workspaces=false --ignore-scripts
+    - name: Check formatting, lint, types and tests
+      shell: pwsh
+      working-directory: ${{ inputs.directory }}
+      run: npm run check --workspaces=false
+    - name: Build the runner
+      shell: pwsh
+      working-directory: ${{ inputs.directory }}
+      run: npm run build --workspaces=false
+    - name: Test and build both Windows hosts
+      shell: pwsh
+      working-directory: ${{ inputs.directory }}
+      run: |
+        cargo fmt --manifest-path studio/Cargo.toml --check
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        npm run build:studio --workspaces=false
+    - name: Package and verify a clean consumer
+      shell: pwsh
+      working-directory: ${{ inputs.directory }}
+      run: |
+        npm run pack:tests --workspaces=false
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        npm run pack:skill --workspaces=false
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        ./scripts/check-package.ps1
+    - uses: actions/upload-artifact@v7
+      with:
+        name: gothic-e2e-windows
+        if-no-files-found: error
+        path: |
+          ${{ inputs.directory }}/dist/*.tgz
+          ${{ inputs.directory }}/dist/gothic-e2e-skill.zip

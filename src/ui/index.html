@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="{{languageCode}}">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Gothic E2E Studio</title>
+  <style>
+    /*style*/
+  </style>
+  <body class="idle">
+    <header id="titlebar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path
+            fill="currentColor"
+            stroke="none"
+            fill-rule="evenodd"
+            d="M2 3h6v5h5V3h6v5h5V3h6v16L16 30 2 19z M12 11v11l9-5.5z"
+          />
+        </svg>
+        <h1>Gothic<span> E2E</span></h1>
+        <span id="product">Studio</span>
+      </div>
+      <span id="profile"></span>
+      <div class="spacer"></div>
+      <button id="settings">
+        <svg viewBox="0 0 20 20">
+          <path d="M2 5h4m4 0h8M2 15h8m4 0h4" />
+          <circle cx="8" cy="5" r="2" />
+          <circle cx="12" cy="15" r="2" /></svg
+        >{{settings}}
+      </button>
+      <div id="system" hidden>
+        <button id="minimize" title="{{minimize}}" aria-label="{{minimize}}">
+          <svg viewBox="0 0 16 16"><path d="M3 8h10" /></svg>
+        </button>
+        <button id="maximize" title="{{maximize}}" aria-label="{{maximize}}">
+          <svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z" /></svg>
+        </button>
+        <button id="exit" title="{{exit}}" aria-label="{{exit}}">
+          <svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13" /></svg>
+        </button>
+      </div>
+      <button id="close" title="{{closeServer}}" data-icon="power">{{close}}</button>
+    </header>
+    <div id="sessionBar">
+      <label id="display"
+        >{{mode}}
+        <select id="mode" aria-label="{{gameMode}}">
+          <option value="window">{{window}}</option>
+          <option value="headless">{{headless}}</option>
+        </select>
+      </label>
+      <label id="capture"
+        ><span data-icon="camera"></span>{{screenshots}}
+        <select id="shots" aria-label="{{shotsLabel}}">
+          <option value="all">{{every}}</option>
+          <option value="manual">{{manual}}</option>
+          <option value="failure">{{failure}}</option>
+          <option value="off">{{off}}</option>
+        </select>
+      </label>
+      <label class="check" title="{{skipHint}}"><input id="skip" type="checkbox" />{{skip}}</label>
+    </div>
+    <dialog id="settingsBox" aria-labelledby="settingsTitle">
+      <form id="settingsForm">
+        <div class="bar">
+          <h2 id="settingsTitle">{{project}}</h2>
+          <button type="button" id="cancelSettings" aria-label="{{closeSettings}}">
+            <svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13" /></svg>
+          </button>
+        </div>
+        <div class="fields">
+          <label
+            >{{language}}<select name="language">
+              <option value="en">English</option>
+              <option value="pl">Polski</option>
+              <option value="de">Deutsch</option>
+              <option value="ru">Русский</option>
+            </select></label
+          >
+          <label
+            >{{gameLanguage}}<select name="gameLanguage">
+              <option value="auto">{{detect}}</option>
+              <option value="en">English</option>
+              <option value="pl">Polski</option>
+              <option value="de">Deutsch</option>
+              <option value="ru">Русский</option>
+            </select></label
+          >
+          <label
+            >{{engine}}<select name="engine">
+              <option value="auto">{{detectEngine}}</option>
+              <option value="g1">Gothic I</option>
+              <option value="g2">Gothic II</option>
+            </select></label
+          >
+          <label>{{resolution}}<select name="resolution" required></select></label>
+          <div class="full path">
+            <label>{{cliGame}}<input type="text" name="game" required autocomplete="off" /></label>
+            <select name="steam" aria-label="{{steamPaths}}" title="{{steamPaths}}"></select>
+            <button type="button" data-pick="game" data-icon="folder" aria-label="{{pickGame}}">
+              {{browse}}
+            </button>
+          </div>
+          <div class="full" id="gameCheck" aria-live="polite"></div>
+          <label>{{profile}}<select name="profile" required></select></label>
+          <label>{{slot}}<select name="slot" required></select></label>
+          <div class="full path">
+            <label>{{output}}<input type="text" name="out" required autocomplete="off" /></label>
+            <button type="button" data-pick="out" data-icon="folder" aria-label="{{pickOutput}}">
+              {{browse}}
+            </button>
+          </div>
+          <label
+            >{{studioMode}}<select name="mode">
+              <option value="window">{{window}}</option>
+              <option value="headless">{{headless}}</option>
+            </select></label
+          >
+          <label
+            >{{timeout}}<input
+              type="number"
+              name="seconds"
+              min="1"
+              max="1800"
+              step="0.001"
+              required
+          /></label>
+          <label
+            >{{screenshots}}<select name="screenshots">
+              <option value="auto">{{auto}}</option>
+              <option value="all">{{every}}</option>
+              <option value="manual">{{manual}}</option>
+              <option value="failure">{{failure}}</option>
+              <option value="off">{{off}}</option>
+            </select></label
+          >
+          <label title="{{speedHint}}"
+            >{{speed}}
+            <select name="timeMultiplier">
+              <option value="1">1×</option>
+              <option value="2">2×</option>
+              <option value="3">3×</option>
+              <option value="4">4×</option>
+              <option value="5">5× ({{default}})</option>
+              <option value="6">6×</option>
+              <option value="7">7×</option>
+              <option value="8">8×</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" name="skipDialogs" />{{skip}}</label>
+          <label class="check" title="{{reuseHint}}"
+            ><input type="checkbox" name="reuseGame" />{{reuse}}</label
+          >
+          <div class="full" id="configPath"></div>
+          <div class="full" id="settingsError" role="alert" hidden></div>
+        </div>
+        <div class="actions">
+          <button type="button" id="discard">{{cancel}}</button
+          ><button type="submit" class="primary" id="saveSettings">{{save}}</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="alert" role="alert" hidden></div>
+    <main>
+      <aside>
+        <div class="bar">
+          <h2>{{tests}} <span id="count"></span></h2>
+          <button
+            id="reload"
+            title="{{reload}}"
+            aria-label="{{refresh}}"
+            data-icon="reload"
+          ></button>
+        </div>
+        <div class="tools">
+          <div class="filter">
+            <span data-icon="search"></span
+            ><input id="search" type="search" placeholder="{{search}}" aria-label="{{search}}" />
+          </div>
+          <div class="actions" id="selection">
+            <button id="start" class="primary" data-icon="play">{{all}}</button>
+            <button id="debug" data-icon="bug">{{debug}}</button>
+          </div>
+        </div>
+        <div id="catalog"></div>
+        <section id="summary">
+          <div class="bar">
+            <h2>{{summary}}</h2>
+            <span id="elapsed"></span>
+          </div>
+          <div id="meter"></div>
+          <div class="totals">
+            <div><b id="ok">0</b>{{ok}}</div>
+            <div><b id="bad">0</b>{{bad}}</div>
+            <div><b id="rest">0</b><span id="pending">{{pending}}</span></div>
+          </div>
+          <div class="actions" id="reports" hidden>
+            <button id="retry" data-icon="reload">{{retry}}</button>
+            <a id="report" target="_blank" rel="noopener">{{html}}</a>
+          </div>
+        </section>
+      </aside>
+      <article>
+        <div class="toolbar">
+          <div id="status" role="status"></div>
+          <nav id="controls">
+            <button id="takeover" data-icon="gamepad" hidden>{{takeover}}</button>
+            <button id="run" data-icon="play" title="{{resume}} (F8)">{{resume}}</button>
+            <button id="pause" data-icon="pause" title="{{pauseHint}}">{{pause}}</button>
+            <button id="next" data-icon="next" title="{{step}} (F10)" class="primary">
+              {{next}}
+            </button>
+            <button id="stop" data-icon="stop">{{stop}}</button>
+          </nav>
+          <button id="latest" data-icon="focus" hidden>{{latest}}</button>
+        </div>
+        <div id="workspace">
+          <section id="editor">
+            <div class="bar">
+              <h2 id="file"></h2>
+              <button id="points" title="{{removePoints}}" hidden></button>
+              <span id="hint">{{hint}}</span>
+            </div>
+            <div id="source"></div>
+          </section>
+          <section id="preview">
+            <div class="bar">
+              <h2>{{preview}}</h2>
+              <span id="frame"></span>
+            </div>
+            <div id="screen">
+              <a id="zoom" target="_blank" rel="noopener" hidden
+                ><img id="image" alt="{{image}}" /></a
+              ><span id="empty"></span>
+            </div>
+          </section>
+          <section id="trace">
+            <div class="bar">
+              <h2>{{steps}} <span id="stepCount"></span></h2>
+              <span id="time"></span>
+            </div>
+            <div id="steps"></div>
+          </section>
+          <section id="inspector">
+            <div class="bar">
+              <h2>{{state}}</h2>
+              <span id="world"></span>
+            </div>
+            <div id="info">
+              <pre id="error" hidden></pre>
+              <dl id="stats"></dl>
+              <pre id="value"></pre>
+            </div>
+          </section>
+        </div>
+      </article>
+    </main>
+    <script>
+      /*script*/
+    </script>
+  </body>
+</html>

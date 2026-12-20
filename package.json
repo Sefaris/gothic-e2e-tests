@@ -1,0 +1,41 @@
+{
+  "name": "@sefaris/gothic-e2e-tests",
+  "version": "0.1.0",
+  "description": "Typed end-to-end tests, interactive debugging and offline reports for Gothic I and Gothic II.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "gothic-test": "./src/run.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./cli": "./src/cli.ts"
+  },
+  "scripts": {
+    "lint": "eslint . --max-warnings 0",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p src/ui",
+    "build": "npm run typecheck && node scripts/pack.ts --build-only",
+    "build:studio": "node scripts/studio.ts",
+    "pack:skill": "node -e \"require('node:fs').mkdirSync('dist',{recursive:true})\" && tar.exe -a -cf dist/gothic-e2e-skill.zip -C skills gothic-e2e",
+    "pack:tests": "npm run typecheck && node scripts/pack.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^16.5.0",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}

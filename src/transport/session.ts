@@ -1,0 +1,30 @@
+import type { Resolution } from '../project/resolution.ts';
+import type { EngineSetting } from '../project/engine.ts';
+import type { GameLanguage, Language } from '../i18n/index.ts';
+import type { Request } from '../api/types.ts';
+import type { Capture } from '../project/settings.ts';
+
+export interface Session {
+  request: Request;
+  close(): Promise<void>;
+  play(): Promise<void>;
+}
+
+export interface LaunchOptions {
+  game: string;
+  engine?: EngineSetting;
+  resolution?: Resolution;
+  language?: Language;
+  gameLanguage?: GameLanguage;
+  profile: string;
+  headed: boolean;
+  timeout: number;
+  screenshots: Capture;
+  timeMultiplier: number;
+  debug?: { stopped: boolean };
+  logger?: Pick<Console, 'log' | 'warn' | 'error'>;
+  onBusy?: (waiting: boolean) => void;
+  onRetry?: () => void;
+}
+
+export type Launch = (options: LaunchOptions) => Promise<Session>;

@@ -1,0 +1,357 @@
+import { messages, type Localized } from '../i18n/index.ts';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { mock } from 'node:test';
+import { Game, hooks } from '../index.ts';
+import { launch } from '../transport/launcher.ts';
+import { sourceLine } from './source.ts';
+import { describe, message, hasFlag } from '../errors.ts';
+import type { Awaitable, Hooks, Spec, StepFlags, TestContext } from '../api/types.ts';
+import type { Launch, LaunchOptions, Session } from '../transport/session.ts';
+import type { Debugger } from './debugger.ts';
+import type { Report, TestResult, StepResult } from './report.ts';
+
+interface SuiteOptions extends LaunchOptions {
+  debug: Debugger;
+  hooks: typeof hooks;
+  slot: number;
+  skipDialogs: boolean;
+  folder: string;
+  url: string;
+  fileIndex: number;
+  reuseGame: boolean;
+  play: boolean;
+  trace?: boolean;
+}
+
+interface TestOptions extends SuiteOptions {
+  pool: { session: Session | null };
+  hasNext: boolean;
+}
+
+type Selected = Spec & { id: number };
+
+function localeContext(report: Report) {
+  const language = report.language ?? 'en';
+  const gameLanguage = report.gameLanguage ?? 'auto';
+  const locale = gameLanguage === 'auto' ? language : gameLanguage;
+  return {
+    engine: report.engine,
+    language,
+    gameLanguage,
+    text: <T>(text: Localized<T>): T => text[locale],
+  };
+}
+
+function filename(index: number, step: StepResult) {
+  const slug = String(step.name)
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .slice(0, 60);
+  return [index, String(step.id).padStart(3, '0'), slug].join('-') + '.png';
+}
+
+export async function execute(
+  spec: Selected,
+  report: Report,
+  options: TestOptions,
+  start: Launch = launch,
+): Promise<TestResult> {
+  const { debug, folder, url, trace } = options;
+  const lifecycle = options.hooks ?? hooks;
+  const capture = options.screenshots ?? (trace || debug ? 'all' : 'manual');
+  const started = performance.now();
+  const result: TestResult = {
+    name: spec.name,
+    id: spec.id,
+    fileIndex: options.fileIndex,
+    status: 'starting',
+    starts: 1,
+    steps: [],
+  };
+  const index = report.tests.push(result);
+  let session: Session | undefined;
+  let game: Game;
+  let context: TestContext | undefined;
+  let busy = false;
+
+  async function screenshot(step: StepResult) {
+    if (result.reused && !game.current)
+      throw Error('Call game.load(slot) first or start a new game with game.newGame()');
+    const file = filename(index, step);
+    const bytes = await session?.request('shot');
+    if (!Buffer.isBuffer(bytes)) throw Error('Expected screenshot bytes from GothicTest.dll');
+    await writeFile(join(folder, file), bytes);
+    step.image = file;
+    return file;
+  }
+
+  async function step<T>(
+    name: string,
+    perform: () => Awaitable<T>,
+    flags: StepFlags = {},
+  ): Promise<T> {
+    if (busy) throw Error('Use await before each game operation');
+    busy = true;
+    const entry: StepResult = {
+      id: result.steps.length + 1,
+      line: sourceLine(url),
+      name,
+      status: 'running',
+    };
+    result.steps.push(entry);
+    let time: number | undefined;
+    try {
+      await debug?.before(entry, flags.pause, options.fileIndex);
+      entry.status = 'running';
+      time = performance.now();
+      const value = await perform();
+      if (value !== game.current) entry.value = value;
+      if ((capture === 'all' && game.current) || (capture === 'manual' && flags.screenshot)) {
+        await screenshot(entry);
+      } else if (flags.screenshot) entry.skippedCapture = true;
+      entry.status = 'passed';
+      flags.screenshot?.(entry.image);
+      return value;
+    } catch (error) {
+      entry.status = 'failed';
+      entry.error = message(error);
+      throw error;
+    } finally {
+      entry.state = game.current;
+      entry.ms = time === undefined ? 0 : Math.round(performance.now() - time);
+      busy = false;
+    }
+  }
+
+  try {
+    if (options.pool?.session) {
+      session = options.pool.session;
+      options.pool.session = null;
+      result.reused = true;
+      result.starts = 0;
+    } else {
+      session = await start({
+        ...options,
+        onRetry: () => result.starts++,
+        onBusy: (waiting) => {
+          result.status = waiting ? 'waiting' : 'starting';
+        },
+      });
+    }
+    result.status = 'running';
+    // A fresh Game per test. No operation may inspect the previous world,
+    // including locator reads or screenshots before a successful load.
+    const activeSession = session;
+    const request = async (command: string) => {
+      if (result.reused && !game.current && command !== 'newgame' && !command.startsWith('load '))
+        throw Error('Call game.load(slot) first or start a new game with game.newGame()');
+      if (command.startsWith('setglobal ')) result.forced = true;
+      const reply = await activeSession.request(command);
+      if (command.startsWith('simulatekill '))
+        result.simulatedKills = (result.simulatedKills ?? 0) + 1;
+      return reply;
+    };
+    game = new Game(request, step, {
+      headed: options.headed,
+      slot: options.slot ?? 1,
+      skipDialogs: () => report.skipDialogs ?? options.skipDialogs ?? !options.headed,
+      stopped: () => debug?.stopped,
+      onState: (state) => {
+        const current = result.steps.at(-1);
+        if (current?.status === 'running') current.state = state;
+      },
+    });
+    context = {
+      ...localeContext(report),
+      game,
+      mock,
+      name: spec.name,
+      profile: report.profile,
+      total: report.total,
+      slot: options.slot ?? 1,
+    };
+    for (const fn of lifecycle.beforeEach) await fn(context);
+    await spec.fn(context);
+    if (busy) throw Error('A game operation was not awaited');
+    if (!result.steps.length) throw Error('No game steps executed');
+    if (debug?.stopped) throw Error('Stopped by user');
+    result.status = 'passed';
+  } catch (error) {
+    result.status = 'failed';
+    if (hasFlag(error, 'busy')) result.busy = true;
+    result.error = describe(error);
+    let last = result.steps.at(-1);
+    if (!last || last.status === 'passed') {
+      last = {
+        id: result.steps.length + 1,
+        line: sourceLine(url, result.error),
+        name: context ? messages(report.language).scenario : messages(report.language).starting,
+        status: 'failed',
+        state: context?.game.current,
+        error: message(error),
+      };
+      result.steps.push(last);
+    }
+    if (capture !== 'off' && last && !last.image && context?.game.current && !debug?.stopped) {
+      try {
+        await screenshot(last);
+      } catch (cause) {
+        last.screenshotError = message(cause);
+      }
+    }
+  } finally {
+    if (context && !debug?.takeover)
+      for (const fn of lifecycle.afterEach) {
+        try {
+          await fn(context);
+        } catch (error) {
+          result.status = 'failed';
+          result.error = [result.error, 'afterEach: ' + describe(error)].filter(Boolean).join('\n');
+        }
+      }
+    mock.reset();
+    if (debug?.stopped) {
+      result.status = 'stopped';
+      delete result.error;
+      for (const entry of result.steps)
+        if (entry.error === 'Stopped by user') {
+          entry.status = 'stopped';
+          delete entry.error;
+        }
+    }
+    const passed = result.status === 'passed';
+    const reuse =
+      options.reuseGame &&
+      options.hasNext &&
+      passed &&
+      context?.game.current &&
+      !context.game.current.dialog &&
+      !context.game.current.inventoryOpen &&
+      !result.forced;
+    const release = debug?.takeover || (options.play && passed);
+    if (options.pool && session && (reuse || release)) {
+      options.pool.session = session;
+    } else {
+      try {
+        await session?.close();
+      } catch (error) {
+        result.status = 'failed';
+        result.error = [result.error, message(error)].filter(Boolean).join('\n');
+      }
+    }
+    result.ms = Math.round(performance.now() - started);
+    await writeFile(join(folder, 'report.json'), JSON.stringify(report, null, 2));
+  }
+  return result;
+}
+
+export async function runSuite(
+  selected: readonly Selected[],
+  report: Report,
+  options: SuiteOptions,
+  start: Launch = launch,
+): Promise<void> {
+  const logger = options.logger ?? console;
+  const pool: TestOptions['pool'] = { session: null };
+  let release = false;
+  const lifecycle = options.hooks ?? hooks;
+  let halt = false;
+  function failure(name: string, error: unknown) {
+    const message = describe(error);
+    logger.error(name, message);
+    report.tests.push({
+      name,
+      starts: 0,
+      fileIndex: options.fileIndex,
+      status: 'failed',
+      error: message,
+      steps: [
+        { id: 1, name, status: 'failed', line: sourceLine(options.url, message), error: message },
+      ],
+    });
+  }
+  // A filtered selection keeps declaration order, so each nested group
+  // occupies a contiguous range. Enter only groups with selected tests.
+  async function visit(
+    first: number,
+    end: number,
+    depth: number,
+    parents: Hooks[],
+    current: Hooks,
+  ) {
+    const scopes = [...parents, current];
+    const context = {
+      ...localeContext(report),
+      profile: report.profile,
+      total: end - first,
+      slot: options.slot ?? 1,
+    };
+    const prefix = selected[first]?.groups
+      ?.slice(0, depth)
+      .map((g) => g.title)
+      .join(' › ');
+    const label = (name: string) => (prefix ? prefix + ' › ' + name : name);
+    try {
+      for (const fn of current.beforeAll) {
+        try {
+          await fn(context);
+        } catch (error) {
+          failure(label('beforeAll'), error);
+          return;
+        }
+      }
+      for (let index = first; index < end && !halt && !options.debug?.stopped;) {
+        const spec = selected[index]!;
+        const group = spec.groups?.[depth];
+        if (group) {
+          let next = index + 1;
+          while (next < end && selected[next]?.groups?.[depth] === group) next++;
+          await visit(index, next, depth + 1, scopes, group.hooks);
+          index = next;
+          continue;
+        }
+        logger.log(messages(report.language).run.toUpperCase() + ' ' + spec.name);
+        const each = {
+          ...current,
+          beforeEach: scopes.flatMap((s) => s.beforeEach),
+          afterEach: scopes.toReversed().flatMap((s) => s.afterEach),
+        };
+        const result = await execute(
+          spec,
+          report,
+          { ...options, hooks: each, pool, hasNext: ++index < selected.length },
+          start,
+        );
+        release = !!pool.session && !!(options.play || options.debug?.takeover);
+        logger.log(messages(report.language)[result.status].toUpperCase() + ' ' + spec.name);
+        if (result.error) logger.error(result.error);
+        halt = !!result.busy || release;
+      }
+    } finally {
+      for (const fn of current.afterAll) {
+        try {
+          await fn(context);
+        } catch (error) {
+          release = false;
+          failure(label('afterAll'), error);
+        }
+      }
+    }
+  }
+
+  try {
+    await visit(0, selected.length, 0, [], lifecycle);
+  } finally {
+    if (pool.session) {
+      try {
+        if (release && (!options.debug?.stopped || options.debug?.takeover)) {
+          await pool.session.play();
+          report.handedOff = true;
+        } else await pool.session.close();
+      } catch (error) {
+        failure(messages(report.language).handover, error);
+        await pool.session.close().catch(() => {});
+      }
+    }
+  }
+}

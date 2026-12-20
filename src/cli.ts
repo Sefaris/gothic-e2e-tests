@@ -1,0 +1,159 @@
+import { installRunner } from './project/dependency.ts';
+import { installSkill } from './project/skill.ts';
+import { messages } from './i18n/index.ts';
+import { parseArgs } from 'node:util';
+import { resolve } from 'node:path';
+import { discover } from './execution/discovery.ts';
+import { openStudio } from './studio/desktop.ts';
+import { initProject } from './project/init.ts';
+import { Studio } from './studio/controller.ts';
+import { configName, readSettings, runtime, validate } from './project/settings.ts';
+import { serve } from './studio/server.ts';
+
+function usage(t: ReturnType<typeof messages>) {
+  return `gothic-test init [--no-install]
+gothic-test install-skill
+gothic-test list [file|directory] [--grep text]
+gothic-test studio [file|directory] [--browser | --no-open]
+gothic-test test [file|directory]
+  --lang en|pl|de|ru          ${t.cliLanguage}
+  --game-language auto|en|pl|de|ru   ${t.gameLanguage}
+  --engine auto|g1|g2         Gothic I / Gothic II
+  --game <path>               ${t.cliGame} (GOTHIC_TEST_GAME)
+  --profile <filename.ini>    ${t.cliProfile} (GothicGame.ini)
+  --headed | --headless       ${t.cliMode}
+  --config <file.json>        ${t.cliConfig}
+  --slot <1-20>               ${t.slot}
+  --skip-dialogs | --full-dialogs
+  --resolution <WxH>          ${t.resolution} (640x480)
+  --time-multiplier <1-8>     ${t.cliSpeed} (--speed)
+  --reuse-game | --isolate    ${t.cliReuse}
+  --grep <text>               ${t.cliGrep}
+  --screenshots all|manual|failure|off
+  --trace                     ${t.cliTrace}
+  --out <directory>           ${t.output}`;
+}
+
+export async function runCli(
+  args: string[],
+  defaultSpec = 'tests',
+  defaults: { config?: string } = {},
+) {
+  const command =
+    args[0] && ['test', 'studio', 'list', 'init', 'install-skill'].includes(args[0])
+      ? args[0]
+      : undefined;
+  const { values, positionals } = parseArgs({
+    args: command ? args.slice(1) : args,
+    allowPositionals: true,
+    options: {
+      'no-install': { type: 'boolean' },
+      lang: { type: 'string' },
+      language: { type: 'string' },
+      'game-language': { type: 'string' },
+      resolution: { type: 'string' },
+      engine: { type: 'string' },
+      game: { type: 'string' },
+      profile: { type: 'string' },
+      config: { type: 'string' },
+      slot: { type: 'string' },
+      'skip-dialogs': { type: 'boolean' },
+      'full-dialogs': { type: 'boolean' },
+      'time-multiplier': { type: 'string' },
+      speed: { type: 'string' },
+      'reuse-game': { type: 'boolean' },
+      isolate: { type: 'boolean' },
+      out: { type: 'string' },
+      grep: { type: 'string', default: '' },
+      ui: { type: 'boolean' },
+      headed: { type: 'boolean' },
+      headless: { type: 'boolean' },
+      trace: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+      screenshots: { type: 'string' },
+      browser: { type: 'boolean' },
+      'no-open': { type: 'boolean' },
+    },
+  });
+  const [input = defaultSpec] = positionals;
+  const config = resolve(values.config ?? defaults.config ?? configName);
+  const saved = await readSettings(config, values.config !== undefined);
+  const preferred = validate({
+    ...saved,
+    resolution: values.resolution ?? saved.resolution,
+    language: values.lang ?? values.language ?? saved.language,
+    gameLanguage: values['game-language'] ?? saved.gameLanguage,
+  });
+  const t = messages(preferred.language);
+  const ui = command === 'studio' || !!values.ui;
+  if (
+    values.help ||
+    !input ||
+    positionals.length > 1 ||
+    ((command === 'init' || command === 'install-skill') && positionals.length > 0) ||
+    (values['skip-dialogs'] && values['full-dialogs']) ||
+    (values['reuse-game'] && values.isolate) ||
+    (values.headless && values.headed) ||
+    (values.browser && values['no-open'])
+  ) {
+    console.log(usage(t));
+    process.exitCode = values.help ? 0 : 2;
+    return;
+  }
+  if (command === 'install-skill') {
+    const { target, created } = await installSkill(process.cwd());
+    console.log((created ? t.skillInstalled : t.skillExists) + ' ' + target);
+    return;
+  }
+  if (command === 'init') {
+    const settings = validate({
+      ...preferred,
+      engine: values.engine ?? preferred.engine,
+      game: values.game ?? preferred.game,
+    });
+    await initProject(process.cwd(), settings);
+    if (!values['no-install']) await installRunner(process.cwd());
+    console.log(t.cliInit + ' npm run tests:studio, npm run tests:run, npm run tests:list.');
+    return;
+  }
+  const suites = await discover(input, values.grep);
+  if (command === 'list') {
+    for (const group of suites)
+      for (const test of group.specs)
+        console.log(group.file + ':' + (test.line ?? '?') + '  ' + test.name);
+    return;
+  }
+
+  const game = values.game ?? process.env.GOTHIC_TEST_GAME;
+  const settings = validate({
+    ...preferred,
+    engine: values.engine ?? preferred.engine,
+    game: game === undefined ? saved.game : resolve(game),
+    profile: values.profile ?? saved.profile,
+    slot: Number(values.slot ?? process.env.GOTHIC_TEST_SLOT ?? saved.slot),
+    timeMultiplier: Number(values['time-multiplier'] ?? values.speed ?? saved.timeMultiplier),
+    reuseGame: values.isolate ? false : (values['reuse-game'] ?? saved.reuseGame),
+    out: values.out === undefined ? saved.out : resolve(values.out),
+    mode: values.headed ? 'window' : values.headless || !ui ? 'headless' : saved.mode,
+    skipDialogs: values['full-dialogs'] ? false : (values['skip-dialogs'] ?? saved.skipDialogs),
+    screenshots: values.screenshots ?? (values.trace ? 'all' : saved.screenshots),
+  });
+  const options = runtime(config, settings);
+  if (!ui && settings.screenshots === 'auto') options.screenshots = 'manual';
+  const studio = new Studio({ input, config, settings, ...options, grep: values.grep }, suites);
+  if (ui) {
+    const panel = await serve(studio);
+    console.log('Gothic E2E Studio ' + panel.url);
+    console.log(t.cliStudio);
+    if (!values['no-open']) openStudio(studio, panel, !!values.browser);
+    return;
+  }
+
+  studio.start(
+    studio.report.catalog.map((s) => s.id),
+    'run',
+    options.screenshots,
+  );
+  await studio.pending;
+  process.exitCode = studio.report.passed ? 0 : 1;
+}

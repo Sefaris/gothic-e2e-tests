@@ -1,0 +1,306 @@
+import { Trade } from './trade.ts';
+import { bounded, identifier } from './arguments.ts';
+import { Locator, field } from './locator.ts';
+import type {
+  Dialogue,
+  Journal,
+  Keyboard,
+  At,
+  Awaitable,
+  Character,
+  GameState,
+  JournalTopic,
+  Key,
+  Path,
+  Request,
+  Step,
+  WaitOptions,
+} from './types.ts';
+
+interface Queries {
+  npc: readonly Character[];
+  item: number;
+  global: number;
+  distance: number;
+  offers: boolean;
+  knows: boolean;
+}
+
+interface Playback {
+  headed?: boolean;
+  slot?: number;
+  skipDialogs?: () => boolean;
+  stopped?: () => boolean;
+  onState?: (state: GameState) => void;
+}
+
+/**
+ * Per-test handle to the active Gothic session. Await commands in order.
+ * @example
+ * await game.load();
+ * await expect(game.locator('hero.hp')).toBeGreaterThan(0);
+ */
+export class Game {
+  private readonly request: Request;
+  private readonly playback: Playback;
+  /** Record one low-level operation in the debugger and report. */
+  readonly step: Step;
+  /** Last command snapshot. Undefined until the first state-bearing command. */
+  current?: GameState;
+  /** Simulate keyboard input for a fixed number of frames. */
+  readonly keyboard: Keyboard = {
+    press: (key: Key | Uppercase<Key>, { frames = 1 } = {}) =>
+      this.action('key ' + identifier(key) + ' ' + bounded(frames, 300)),
+  };
+  /** Start conversations and select responses by script identifier. */
+  readonly dialog: Dialogue = {
+    talk: (npc: string) => this.converse('talk', npc),
+    choose: (option: string) => this.converse('choose', option),
+    offers: (option: string) => this.query('offers', option),
+    knows: (info: string) => this.query('knows', info),
+  };
+  /** Inspect quests, notes and localized journal entries. */
+  readonly journal: Journal = {
+    topics: () => this.journalTopics(),
+    topic: (title: string) => {
+      const topics = this.journalTopics(title);
+      return new Locator<JournalTopic | null>(
+        this,
+        topics.name,
+        async () => (await topics.read())[0] ?? null,
+      );
+    },
+    status: (title: string) => {
+      const topics = this.journalTopics(title);
+      return new Locator<JournalTopic['status'] | null>(
+        this,
+        topics.name + ' status',
+        async () => (await topics.read())[0]?.status ?? null,
+      );
+    },
+    hasEntry: (text: string | RegExp, title?: string) => {
+      if (typeof text === 'string' && !text.trim()) throw Error('Expected journal entry text');
+      const topics = this.journalTopics(title);
+      const matches =
+        typeof text === 'string'
+          ? (entry: string) => entry.toLowerCase().includes(text.toLowerCase())
+          : (entry: string) => new RegExp(text.source, text.flags).test(entry);
+      return new Locator(this, topics.name + ' hasEntry ' + text, async () =>
+        (await topics.read()).some((topic) => topic.entries.some(matches)),
+      );
+    },
+  };
+
+  private journalTopics(title?: string): Locator<readonly JournalTopic[]> {
+    if (title !== undefined && !title.trim()) throw Error('Expected a journal topic');
+    const symbol = title && /^TOPIC_/i.test(title) ? identifier(title) : undefined;
+    const command = symbol ? 'journal ' + symbol : 'journal';
+    return new Locator(this, 'journal ' + (title ?? 'topics'), async () => {
+      const reply = await this.request(command);
+      if (!Array.isArray(reply)) throw Error('Invalid journal response');
+      const topics: readonly JournalTopic[] = reply;
+      return !title || symbol
+        ? topics
+        : topics.filter((topic) => topic.title.toLowerCase() === title.toLowerCase());
+    });
+  }
+
+  /** Trade through the active merchant window. The engine applies prices and acceptance rules. */
+  readonly trade: Trade;
+
+  /** The runner provides this instance. Supply a request transport and step recorder for isolated unit tests. */
+  constructor(request: Request, step: Step, playback: Playback = {}) {
+    this.request = request;
+    this.trade = new Trade(this, request, (command) => this.action(command));
+    this.step = step;
+    this.playback = playback;
+  }
+  private async update(command: string) {
+    const state = await this.request(command);
+    if (!state || typeof state !== 'object' || Array.isArray(state))
+      throw Error('Invalid game state after ' + command);
+    this.current = state as GameState;
+    if (this.playback.headed) this.playback.onState?.(this.current);
+    return this.current;
+  }
+  private action(command: string) {
+    return this.step(command, () => this.update(command));
+  }
+  private converse(op: 'talk' | 'choose', name: string) {
+    const command = op + ' ' + identifier(name);
+    return this.step(command, async () => {
+      const live = this.playback.headed;
+      const skip = () => this.playback.skipDialogs?.() ?? !live;
+      // Give the viewer time to see the choices before simulating Enter.
+      if (live && !skip() && op === 'choose') await this.update('advance 24');
+      let state = await this.update(command);
+      const start = performance.now();
+      // NPCs can still be entering their routine just after a teleport.
+      // Retry the greeting only until the first conversation actually starts.
+      let started = state.dialog;
+      for (
+        let tick = 1;
+        !state.trade && !state.selecting && (state.dialog || (!started && op === 'talk'));
+        ++tick
+      ) {
+        if (this.playback.stopped?.()) throw Error('Stopped by user');
+        if (performance.now() - start > (live || !skip() ? 180000 : 20000))
+          throw Error('Dialogue timed out at ' + (state.dialogInfo ?? command));
+        if (!started && tick > 30) throw Error('NPC did not start a conversation: ' + name);
+        const next = skip() ? 'skip' : 'advance 8';
+        state = await this.update(!started && tick % 8 === 0 ? command : next);
+        started ||= state.dialog;
+      }
+      return state;
+    });
+  }
+
+  /** Start the profile's initial world without reading or writing a save slot. */
+  newGame(): Promise<GameState> {
+    return this.action('newgame');
+  }
+  /** Load slot 1–20 and return its first ready frame. Omitting the slot uses the project setting. */
+  load(slot = this.playback.slot ?? 1): Promise<GameState> {
+    return this.action('load ' + bounded(slot, 20));
+  }
+  /** Render 1–300 simulation frames. Use waitFor when the target state is known. */
+  advance(frames = 1): Promise<GameState> {
+    return this.action('advance ' + bounded(frames, 300));
+  }
+  /** Skip ahead on the world clock without healing or changing quest variables. */
+  waitUntil(hour: number, minute = 0): Promise<GameState> {
+    return this.action('waituntil ' + bounded(hour, 23, 0) + ' ' + bounded(minute, 59, 0));
+  }
+  /** Equip owned melee weapons or armor subject to the hero's requirements. */
+  equip(instance: string): Promise<GameState> {
+    return this.action('equip ' + identifier(instance));
+  }
+  /** Simulate a lethal hit by the hero on the nearest living monster of this instance within 20 m. */
+  simulateKill(monster: string): Promise<GameState> {
+    return this.action('simulatekill ' + identifier(monster));
+  }
+  /** Read a fresh snapshot without advancing the simulation. */
+  state(): Promise<GameState> {
+    return this.action('state');
+  }
+  /** Teleport to a named waypoint and settle for 60 frames by default. Finish any dialogue first. */
+  gotoWaypoint(wp: string, { settleFrames }: { settleFrames?: number } = {}): Promise<GameState> {
+    const wait = settleFrames === undefined ? '' : ' ' + bounded(settleFrames, 300);
+    return this.action('goto ' + identifier(wp) + wait);
+  }
+  /** Place the hero at integer world coordinates and refresh nearby NPCs. */
+  gotoPosition({ x, y, z }: Pick<Character, 'x' | 'y' | 'z'>): Promise<GameState> {
+    return this.action('place ' + [x, y, z].map((n) => bounded(n, 1000000, -1000000)).join(' '));
+  }
+  /** Walk toward a waypoint or horizontal position. The arrival radius is 30–1000 engine units, default 150. */
+  walkTo(target: string | Pick<Character, 'x' | 'z'>, radius = 150): Promise<GameState> {
+    const dest =
+      typeof target === 'string'
+        ? 'walk ' + identifier(target)
+        : 'move ' + [target.x, target.z].map((n) => bounded(n, 1000000, -1000000)).join(' ');
+    return this.action(dest + ' ' + bounded(radius, 1000, 30));
+  }
+  /** Add 1–10000 units directly to the hero for fixture setup. This skips acquisition and payment. */
+  giveItem(instance: string, count = 1): Promise<GameState> {
+    return this.action('give ' + identifier(instance) + ' ' + bounded(count, 10000));
+  }
+  /** Label a capture step. Resolves to the report image name or undefined when the capture policy skips it. */
+  async screenshot(name = 'screenshot'): Promise<string | undefined> {
+    let image: string | undefined;
+    await this.step(name, () => undefined, {
+      screenshot: (path) => {
+        image = path;
+      },
+    });
+    return image;
+  }
+  /** Pause before this step in Debug mode. Regular runs continue through it. */
+  pause(name = 'Breakpoint'): Promise<void> {
+    return this.step(name, () => {}, { pause: true });
+  }
+
+  /** Locate a typed snapshot field such as `hero.hp`. Each read fetches fresh state. */
+  locator<P extends Path<GameState>>(path: P): Locator<At<GameState, P>> {
+    return new Locator(this, path, async () => field(await this.update('state'), path));
+  }
+  private query<K extends keyof Queries>(type: K, name: string): Locator<Queries[K]> {
+    const command = type + ' ' + identifier(name);
+    return new Locator(this, command, async () => {
+      const value = await this.request(command);
+      const valid =
+        type === 'npc'
+          ? Array.isArray(value)
+          : type === 'knows' || type === 'offers'
+            ? typeof value === 'boolean'
+            : typeof value === 'number' && Number.isFinite(value);
+      if (!valid) throw Error('Invalid response to ' + command);
+      return value as Queries[K];
+    });
+  }
+  /** Locate matching NPC instances. After loading a world, distant NPCs can still be inactive. */
+  npc(name: string): Locator<readonly Character[]> {
+    return this.query('npc', name);
+  }
+  /** Locate the hero’s current quantity of a script item, including stacks. */
+  item(name: string): Locator<number> {
+    return this.query('item', name);
+  }
+  /** Locate a scalar Daedalus integer by script symbol. */
+  global(name: string): Locator<number> {
+    return this.query('global', name);
+  }
+  /** Write a mutable Daedalus int in the loaded game and verify its value. */
+  setVar(name: string, value: number): Promise<number> {
+    const key = identifier(name);
+    bounded(value, 2147483647, -2147483648);
+    return this.step(`game.setVar('${key}', ${value})`, async () => {
+      const actual = await this.request('setglobal ' + key + ' ' + value);
+      if (actual !== value) throw Error('Could not set ' + name);
+      return value;
+    });
+  }
+  /** Alias for {@link Game.setVar}. The report marks the test as using forced state. */
+  setGlobal(name: string, value: number): Promise<number> {
+    return this.setVar(name, value);
+  }
+  /** Locate the hero’s distance to a waypoint in world units. */
+  distanceTo(wp: string): Locator<number> {
+    return this.query('distance', wp);
+  }
+
+  /** Read successive snapshots until the predicate succeeds or a polling limit is reached. */
+  waitFor(
+    predicate: (s: GameState) => Awaitable<boolean>,
+    options?: WaitOptions,
+  ): Promise<GameState> {
+    return this.poll(options?.name ?? 'waitFor', () => this.update('state'), predicate, options);
+  }
+  /** Run a custom condition with one simulated frame per failed read. A timeout of zero tests once. */
+  poll<T>(
+    title: string,
+    read: () => Promise<T>,
+    predicate: (value: T) => Awaitable<boolean>,
+    { timeout = 3000, maxFrames = 180 }: WaitOptions = {},
+  ): Promise<T> {
+    bounded(maxFrames, 100000);
+    if (!Number.isFinite(timeout) || timeout < 0) throw RangeError('Invalid timeout');
+    return this.step(title, async () => {
+      const start = performance.now();
+      for (let frame = 0; ; ++frame) {
+        if (this.playback.stopped?.()) throw Error('Stopped by user');
+        const value = await read();
+        if (await predicate(value)) return value;
+        if (frame >= maxFrames || performance.now() - start >= timeout) {
+          throw Error(
+            title +
+              ' after ' +
+              frame +
+              ' frames. Received ' +
+              (JSON.stringify(value) ?? String(value)).slice(0, 1200),
+          );
+        }
+        await this.update('advance 1');
+      }
+    });
+  }
+}

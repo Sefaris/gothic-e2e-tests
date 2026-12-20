@@ -1,0 +1,93 @@
+import { execFile } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { parseArgs, promisify } from 'node:util';
+import { browserScript } from '../src/studio/html.ts';
+
+const { values } = parseArgs({
+  options: {
+    'build-only': { type: 'boolean' },
+    out: { type: 'string' },
+  },
+});
+const run = promisify(execFile);
+const root = resolve(import.meta.dirname, '..');
+const src = join(root, 'src');
+const out = resolve(values.out ?? join(root, 'dist'));
+const native = join(root, 'native');
+await mkdir(out, { recursive: true });
+const folder = values['build-only'] ? join(out, 'runner') : await mkdtemp(join(out, 'gothic-e2e-'));
+const require = createRequire(import.meta.url);
+
+// Compile before packing. Node does not strip TypeScript inside node_modules.
+await run(
+  process.execPath,
+  [
+    require.resolve('typescript/bin/tsc'),
+    '--target',
+    'ES2023',
+    '--module',
+    'NodeNext',
+    '--types',
+    'node',
+    '--strict',
+    '--noUncheckedIndexedAccess',
+    '--exactOptionalPropertyTypes',
+    '--erasableSyntaxOnly',
+    '--rewriteRelativeImportExtensions',
+    '--declaration',
+    '--rootDir',
+    src,
+    '--outDir',
+    folder,
+    join(src, 'run.ts'),
+  ],
+  { cwd: root },
+);
+const ui = join(folder, 'ui');
+await mkdir(ui, { recursive: true });
+await Promise.all([
+  ...['LICENSE', 'README.md', 'CHANGELOG.md', 'docs', 'skills'].map((name) =>
+    cp(join(root, name), join(folder, name), { recursive: true }),
+  ),
+  ...['index.html', 'style.css'].map((name) => cp(join(src, 'ui', name), join(ui, name))),
+  ...(['panel', 'settings', 'detail'] as const).map(async (name) =>
+    writeFile(join(ui, name + '.js'), await browserScript(name)),
+  ),
+]);
+
+const { name, version, description, license, engines } = JSON.parse(
+  await readFile(join(root, 'package.json'), 'utf8'),
+);
+const pkg = {
+  name,
+  version,
+  description,
+  license,
+  engines,
+  type: 'module',
+  os: ['win32'],
+  bin: { 'gothic-test': './run.js' },
+  exports: {
+    '.': { types: './index.d.ts', import: './index.js' },
+    './cli': { types: './cli.d.ts', import: './cli.js' },
+  },
+};
+await writeFile(join(folder, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
+
+if (!values['build-only']) {
+  const npm = process.env.npm_execpath;
+  if (!npm) throw Error('Use npm run pack:tests');
+  await Promise.all(
+    ['GothicDesktop.exe', 'GothicTestStudio.exe'].map((name) =>
+      cp(join(native, name), join(folder, name)),
+    ),
+  );
+  const { stdout } = await run(
+    process.execPath,
+    [npm, 'pack', '--ignore-scripts', '--pack-destination', out],
+    { cwd: folder },
+  );
+  console.log(stdout.trim());
+} else console.log(folder);

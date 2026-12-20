@@ -1,0 +1,47 @@
+---
+name: gothic-e2e
+description: Write, review and debug TypeScript end-to-end scenarios for Gothic I Classic and Gothic II Night of the Raven using @sefaris/gothic-e2e-tests. Use for quests, NPC dialogue, journal entries, inventory, saves, world transitions and gameplay regression tests in Gothic E2E Studio.
+---
+
+# Gothic E2E scenarios
+
+## Choose the starting state
+
+- Identify the edition, profile, world, save or fresh start and the observable change. A script symbol can mean different things in different installations. Check the target scripts and existing scenarios for exact instance names, dialogue IDs, waypoints, journal symbols and numeric states.
+- Read the installed package's `docs/guide.md` and declarations when available. In a source checkout use `src/gothic-e2e-tests/src/api/` or the standalone runner's `src/api/`. Match the installed API. Keep paths, local preferences and game data out of the scenario.
+- Use `*.spec.ts` for the default suite. Keep cases requiring another game, mod or save in an explicitly selected file such as `tests/gothic1/start.ts`. Check the project's npm scripts for the correct configuration. Use a separate test installation with Union and the independently supplied GothicTest.dll.
+- Group related branches with a synchronous `describe` callback. Import `test` or `it`, `expect` and hooks by name. `beforeAll` and `afterAll` receive suite metadata. Load the starting state in `beforeEach` or the test itself, including on process reuse. Await game commands sequentially. The bridge handles one request at a time.
+
+## Test a transition
+
+Check the precondition, perform the action, then inspect an independent outcome. For a quest, an available answer, an updated journal topic and an actual world consequence are different observations. For a gate, verify permission and passage. For a payment compare balances before and after the dialogue. For a refusal prove the relevant option was unavailable or rejected and the guarded state stayed unchanged.
+
+```ts
+import { beforeEach, describe, expect, it } from '@sefaris/gothic-e2e-tests';
+
+describe('Gothic I opening', () => {
+  beforeEach(async ({ game }) => {
+    await game.newGame();
+    await expect(game.locator('world')).toBe('WORLD', { timeout: 0 });
+  });
+
+  it('Diego greets the hero', async ({ game }) => {
+    await expect(game.locator('dialogNpc')).toBe('PC_THIEF', { timeout: 5000 });
+    await expect(game.npc('PC_THIEF').field('0.active')).toBe(true);
+    await game.screenshot('Diego');
+  });
+});
+```
+
+This example targets the original Gothic I campaign. For a save-based route call `await game.load()` for the configured slot. A shared save must precede all tested dialogue choices.
+
+- Exercise both sides of meaningful thresholds. For example, compare nine and ten herbs or 99 and 100 gold under otherwise identical conditions. Check the original state before testing refusal so an already completed quest cannot pass.
+- Prefer typed locators and `expect` for eventual results. Polling advances the simulation between reads. Use `{ timeout: 0 }` for a single observation, especially before an action or while a specific dialogue menu is open. Check delayed refusals after the interaction settles. Use `game.advance()` for a deliberate number of frames. Wall-clock sleeps do not drive a paused simulation.
+- Use `game.dialog.offers(id)` for a current option, `game.dialog.choose(id)` for the decision and `game.journal.status(topic)` or `game.journal.hasEntry(text, topic)` for the record. Prefer script symbols when available. Use the context's `text({ en, pl, de, ru })` for localized prose. Verify each translation against the tested game.
+- Mark setup shortcuts in the scenario. Teleporting skips travel, `giveItem` skips acquisition, `simulateKill` skips combat, and `setVar` forces an integer. When testing earned progression, let scripts award experience, learning points, guild membership and quest completion. Keep forced-state shortcuts separate. Node mocks verify runner behavior only.
+
+## Verify and diagnose
+
+Use `npm run typecheck` and `npm run tests:list` where available. Run the new case by file or full group title, then run related cases together. For example, from a project root use `npm run tests:run -- --headless --grep "Lester" --screenshots failure`. Use `--isolate` to investigate state that survives a reload. Run a different edition only with the matching configuration.
+
+Inspect the first failing step and its before/after state in the report. Compare the edition, profile, slot, skip setting, time multiplier and resolution before attributing a failure to timing. Reproduce in Studio with Debug and Next. Screenshots are evidence for visual checks. Use semantic assertions for gameplay. Report the executed cases, shortcuts and any unverified paths separately from type checks and mocks.

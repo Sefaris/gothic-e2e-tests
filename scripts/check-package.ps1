@@ -1,0 +1,26 @@
+$ErrorActionPreference = 'Stop'
+$package = Get-Content -Raw package.json | ConvertFrom-Json
+$archive = (Get-Item -LiteralPath "dist/sefaris-gothic-e2e-tests-$($package.version).tgz").FullName
+$files = tar.exe -tf $archive
+foreach ($file in 'GothicDesktop.exe','GothicTestStudio.exe','index.d.ts','api/game.d.ts','skills/gothic-e2e/SKILL.md','docs/guide.md') {
+    if ($files -notcontains "package/$file") { throw "Missing $file" }
+}
+if ($files -match '\.dll$|gothic-test\.config\.json$') { throw 'Unexpected game DLL or local configuration' }
+$skill = tar.exe -tf dist/gothic-e2e-skill.zip
+if ($skill -notcontains 'gothic-e2e/SKILL.md') { throw 'Invalid skill archive' }
+$consumer = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('gothic-e2e-' + [guid]::NewGuid()))
+Push-Location $consumer.FullName
+try {
+    '{"private":true,"type":"module"}' | Set-Content package.json -Encoding utf8
+    npm.cmd install --offline --ignore-scripts --no-audit --no-fund $archive
+    if ($LASTEXITCODE) { throw 'Tarball install failed' }
+    & ./node_modules/.bin/gothic-test.cmd init
+    if ($LASTEXITCODE) { throw 'Initialization failed' }
+    foreach ($path in '.agents/skills/gothic-e2e/SKILL.md','AGENTS.md','gothic-test.config.json','gothic-test.config.example.json','tests/hero.spec.ts') {
+        if (!(Test-Path -LiteralPath $path)) { throw "Missing $path" }
+    }
+    npm.cmd run tests:list
+    if ($LASTEXITCODE) { throw 'Example discovery failed' }
+} finally {
+    Pop-Location
+}

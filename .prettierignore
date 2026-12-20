@@ -1,0 +1,9 @@
+dist/
+native/
+node_modules/
+/studio/
+game/
+gothic-results/
+gothic-test.config.json
+package-lock.json
+skills/

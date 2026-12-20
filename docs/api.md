@@ -1,0 +1,112 @@
+# TypeScript API reference
+
+Import the public API from `@sefaris/gothic-e2e-tests`. The package contains declarations and JSDoc for editor completion. See [the guide](guide.md) for a first suite.
+
+## Registration and lifecycle
+
+```ts
+import { afterEach, beforeEach, describe, expect, it } from '@sefaris/gothic-e2e-tests';
+
+describe('Inventory', () => {
+  beforeEach(async ({ game }) => {
+    await game.load();
+  });
+
+  it('can be opened', async ({ game }) => {
+    await game.keyboard.press('Tab');
+    await expect(game.locator('inventoryOpen')).toBe(true);
+  });
+
+  afterEach(async ({ game }) => {
+    if (game.current?.inventoryOpen) await game.keyboard.press('Tab');
+  });
+});
+```
+
+| Export                    | When it runs                                      | Context         |
+| ------------------------- | ------------------------------------------------- | --------------- |
+| `describe(title, define)` | Synchronously during discovery. Groups can nest.  | No game session |
+| `beforeAll`, `afterAll`   | Once per selected scope, including the file scope | `SuiteContext`  |
+| `beforeEach`, `afterEach` | Before and after each selected test in the scope  | `TestContext`   |
+| `test`, `it`              | Once for each selected scenario                   | `TestContext`   |
+
+`SuiteContext` includes the detected `engine`, selected `profile`, `slot`, test count, language settings and the `text` translation helper. `TestContext` adds `name`, `game` and the Node.js `mock` tracker. Mocked functions are restored between tests. A new game wrapper is created even when the underlying process is reused.
+
+## Reads and assertions
+
+A `Locator<T>` defers its read until `value()` or an assertion. Reuse it across commands. A snapshot from `state()` stays unchanged. A missing field throws. An absent journal topic returns `null`.
+
+```ts
+const health = game.locator('hero.hp');
+const before = await health.value();
+await game.advance(10);
+await expect(health).toBe(before, { timeout: 0 });
+```
+
+| Observed type | Matchers                                        |
+| ------------- | ----------------------------------------------- |
+| Any           | `toBe` uses strict deep equality                |
+| Number        | `toBeLessThan`, `toBeGreaterThan`               |
+| String        | `toContain` checks a case-sensitive substring   |
+| Array         | `toHaveCount`, `toContain` checks deep equality |
+
+Each failed read advances the game one frame. The default limits are 3000 ms and 180 frames. The first limit reached ends polling. Use `{ timeout: 0 }` to assert an immediate precondition. A successful matcher returns the observed value. Await operations sequentially because one game process accepts one command at a time.
+
+## Game commands
+
+| Method                                                          | Behavior                                                                                            |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `newGame()`, `load(slot?)`                                      | Start the initial world from the profile or load slot 1–20. Start every test with one of these.     |
+| `state()`, `current`                                            | Fetch a fresh snapshot or access the last state-bearing result.                                     |
+| `advance(frames)`, `waitFor(predicate, options?)`               | Render 1–300 frames or poll a state predicate.                                                      |
+| `waitUntil(hour, minute?)`                                      | Set the world clock using a 24-hour time.                                                           |
+| `gotoWaypoint(name, { settleFrames })`, `gotoPosition({x,y,z})` | Teleport for setup. Coordinates are integers in world units.                                        |
+| `walkTo(target, radius?)`                                       | Move toward a waypoint or a horizontal position. Radius defaults to 150.                            |
+| `keyboard.press(key, { frames })`                               | Hold a supported key for 1–300 frames.                                                              |
+| `dialog.talk(npc)`, `dialog.choose(id)`                         | Talk to a nearby NPC or choose a script response. Wait until the next choice, trade or end.         |
+| `giveItem(id, count?)`, `equip(id)`                             | Grant a fixture item or equip an owned weapon or armor.                                             |
+| `setVar(symbol, value)`                                         | Force a mutable integer global and verify the resulting value. The report flags the intervention.   |
+| `simulateKill(instance)`                                        | Simulate a lethal hit on the nearest matching living monster within 20 m. Scripts award experience. |
+| `pause(label?)`, `screenshot(label?)`                           | Mark a debug breakpoint or request a screenshot under the current capture policy.                   |
+
+Other locators include `npc(instance).field('0.active')`, `item(instance)`, `global(symbol)`, `distanceTo(waypoint)`, `dialog.offers(id)`, `dialog.knows(id)`, `journal.topics()`, `journal.topic(title)`, `journal.status(title)` and `journal.hasEntry(textOrPattern, title?)`. Pass a title or a `TOPIC_` symbol. Text matching for journal entries is case-insensitive for strings and follows the flags of a regular expression.
+
+## Trading
+
+Use the merchant's real dialogue. Inspect the active `game.trade` window with `inspect()` or observe available stock with `item(instance)`. A transfer command attempts a transaction under the game's rules. Assert the resulting inventories to distinguish acceptance from refusal. `value` is the item's base value. Actual sale prices can differ.
+
+### Gothic II gold
+
+From a save where Canthar is offering trade, the following exchange buys two bottles and sells one back. The prices below apply to the stock Night of the Raven profile. Provide sufficient gold during setup.
+
+```ts
+await game.trade.open('DIA_CANTHAR_TRADE');
+await expect(game.locator('trade')).toBe('gold');
+const bottles = await game.item('ITFO_WINE').value();
+const balance = await game.item('ITMI_GOLD').value();
+await game.trade.buy('ITFO_WINE', 2);
+await expect(game.item('ITMI_GOLD')).toBe(balance - 40);
+await game.trade.sell('ITFO_WINE');
+await game.trade.close();
+await expect(game.item('ITFO_WINE')).toBe(bottles + 1);
+await expect(game.item('ITMI_GOLD')).toBe(balance - 37);
+```
+
+### Gothic I barter
+
+In conversation with Fisk, start with at least twenty ore nuggets. The exchange is pending until `accept()`. An insufficient offer leaves the window open. Use `reset()` to return both trays or `close()` to cancel and leave.
+
+```ts
+await game.trade.open('STT_311_FISK_TRADE');
+const before = await game.item('ITKELOCKPICK').value();
+await game.trade.request('ITKELOCKPICK', 2);
+await game.trade.offer('ITMINUGGET', 20);
+const deal = await game.trade.inspect();
+if (deal.mode !== 'barter' || deal.offeredValue < deal.requestedValue) {
+  throw Error('Expected a balanced barter offer');
+}
+await game.trade.accept();
+await expect(game.item('ITKELOCKPICK')).toBe(before + 2);
+```
+
+In a barter snapshot, `requested` contains the merchant's proposed goods and `offered` contains the hero's payment. Each stack has `instance`, `amount` and `value`. A gold snapshot has only `mode` and `stock`.

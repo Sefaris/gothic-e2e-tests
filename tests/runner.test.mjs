@@ -1,0 +1,878 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, writeFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { inflateSync } from 'node:zlib';
+import { Connection } from '../src/transport/connection.ts';
+import { launch, waitForGame } from '../src/transport/launcher.ts';
+import { expect, Game, hooks, beforeAll, beforeEach, afterAll, afterEach } from '../src/index.ts';
+import { Debugger } from '../src/execution/debugger.ts';
+import { execute, runSuite } from '../src/execution/suite.ts';
+import { saveReport, serve } from '../src/studio/server.ts';
+import { png } from '../src/transport/png.ts';
+import { Studio } from '../src/studio/controller.ts';
+import { discover } from '../src/execution/discovery.ts';
+import { initProject } from '../src/project/init.ts';
+import { executable, resolveEngine } from '../src/project/engine.ts';
+import { gameOptions, validate, standard } from '../src/project/settings.ts';
+import { unlockBackground } from '../src/transport/renderer.ts';
+
+const shot = png({ width: 1, height: 1 }, Buffer.from([1, 2, 3, 0]));
+const logger = { log() {}, warn() {}, error() {} };
+
+function mock() {
+  let frame = 0;
+  const calls = [];
+  return {
+    calls,
+    close: async () => calls.push('close'),
+    async request(cmd) {
+      calls.push(cmd);
+      if (cmd === 'shot') return shot;
+      if (cmd === 'npc HERO') return [{ hp: 100 }];
+      if (cmd === 'global CHAPTER') return 2;
+      if (cmd === 'item GOLD') return 11;
+      if (cmd === 'advance 1') ++frame;
+      return { world: 'EXAMPLE', frame, hero: { hp: frame }, hud: ['OK'] };
+    },
+  };
+}
+
+test('engine discovery prefers the mod executable for Classic and respects an explicit edition', async (t) => {
+  const system = await mkdtemp(join(tmpdir(), 'gothic-system-'));
+  t.after(() => rm(system, { recursive: true, force: true }));
+  await writeFile(join(system, 'GothicMod.exe'), '');
+  assert.equal(resolveEngine(system), 'g1');
+  assert.equal(executable(system, 'g1'), 'GothicMod.exe');
+  await writeFile(join(system, 'Gothic.exe'), '');
+  assert.equal(executable(system, 'g1'), 'GothicMod.exe');
+  await writeFile(join(system, 'Gothic2.exe'), '');
+  assert.equal(resolveEngine(system), 'g2');
+  assert.equal(executable(system, 'g2'), 'Gothic2.exe');
+  assert.equal(resolveEngine(system, 'g1'), 'g1');
+  await rm(join(system, 'GothicMod.exe'));
+  assert.equal(executable(system, 'g1'), 'Gothic.exe');
+  assert.throws(() => validate({ engine: 'g3' }));
+});
+
+test('newGame uses the profile instead of a slot and publishes the initial state', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, perform) => perform(), { slot: 7 });
+  const first = await game.newGame();
+  assert.equal(first.world, 'EXAMPLE');
+  assert.equal(game.current, first);
+  assert.throws(() => game.load(0));
+  await game.load();
+  assert.deepEqual(session.calls, ['newgame', 'load 7']);
+});
+
+async function setup(t) {
+  const folder = await mkdtemp(join(tmpdir(), 'GothicTest-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  return { folder, url: import.meta.url };
+}
+
+test('BGRX to PNG including filter byte', () => {
+  assert.equal(shot.subarray(1, 4).toString(), 'PNG');
+  assert.deepEqual(inflateSync(shot.subarray(41, -16)), Buffer.from([0, 3, 2, 1]));
+  assert.throws(() => png({ width: 20, height: 5 }, Buffer.alloc(20)));
+});
+
+test('GD3D11 temporary background setting preserves bytes, other sections and concurrent edits', async (t) => {
+  const { folder } = await setup(t);
+  unlockBackground(folder)();
+  await mkdir(join(folder, 'GD3D11'));
+  const file = join(folder, 'GD3D11', 'UserSettings.ini');
+  const prefix = '[Display]\r\nEnableInactiveFpsLock=1\r\n[GENERAL]\r\n  EnableInactiveFpsLock = ';
+  const suffix = ' ; \xff\x99\r\nFpsLimit=120\r\n';
+  await writeFile(file, prefix + '1' + suffix, 'latin1');
+  const restore = unlockBackground(folder);
+  try {
+    assert.equal(await readFile(file, 'latin1'), prefix + '0' + suffix);
+    await writeFile(file, prefix + '0' + suffix + 'New=1', 'latin1');
+    unlockBackground(folder)();
+  } finally {
+    restore();
+  }
+  assert.equal(await readFile(file, 'latin1'), prefix + '1' + suffix + 'New=1');
+});
+
+test('settings find game profiles and populated save slots relative to the project', async (t) => {
+  const { folder } = await setup(t);
+  await Promise.all(
+    ['System/Autorun', 'saves_test/savegame3'].map((d) =>
+      mkdir(join(folder, d), { recursive: true }),
+    ),
+  );
+  await Promise.all(
+    [
+      'System/Test.ini',
+      'System/SystemPack.ini',
+      'System/Gothic2.exe',
+      'System/Autorun/GothicTest.dll',
+      'saves_test/savegame3/SAVEINFO.SAV',
+    ].map((file, i) => writeFile(join(folder, file), i ? '' : '[FILES]\r\n[SETTINGS]')),
+  );
+  const input = { game: '.', profile: 'Test.ini' };
+  const options = await gameOptions(join(folder, 'config.json'), input);
+  assert.deepEqual(options.profiles, ['Test.ini']);
+  assert.deepEqual(options.slots, [3]);
+  assert.ok(options.missing.includes('System/Autorun/GothicTest.dll'));
+  assert.ok(options.missing.includes('System/Shw32.dll'));
+  assert.ok(!options.missing.includes('System/Test.ini'));
+  assert.equal(validate(input).timeMultiplier, 5);
+  assert.equal(validate({ speed: 2 }).timeMultiplier, 2);
+  assert.equal(Object.hasOwn(validate({ speed: 4 }), 'speed'), false);
+  assert.equal(validate({ speed: 2, timeMultiplier: 5 }).timeMultiplier, 5);
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8])
+    assert.equal(validate({ timeMultiplier: n }).timeMultiplier, n);
+  for (const n of [0, 9, 2.5, '5', null]) assert.throws(() => validate({ timeMultiplier: n }));
+  assert.throws(() => validate({ reuseGame: 'true' }));
+  assert.equal(validate(input).reuseGame, true);
+});
+
+test('process reuse requires a load and discards a failed or still interacting session', async (t) => {
+  const opts = await setup(t);
+  const sessions = [];
+  const report = { tests: [] };
+  const load = async ({ game }) => {
+    await game.load();
+  };
+  const tests = [
+    load,
+    load,
+    async ({ game }) => game.global('CHAPTER').value(),
+    async ({ game }) => {
+      await load({ game });
+      game.current.dialog = true;
+    },
+    load,
+  ];
+  await runSuite(
+    tests.map((fn, id) => ({ fn, id, name: String(id) })),
+    report,
+    { ...opts, reuseGame: true, logger },
+    async () => {
+      const s = mock();
+      sessions.push(s);
+      return s;
+    },
+  );
+  assert.deepEqual(
+    report.tests.map((t) => t.starts),
+    [1, 0, 0, 1, 1],
+  );
+  assert.match(report.tests[2].error, /game.load/);
+  assert.deepEqual(
+    sessions.map((s) => s.calls),
+    [
+      ['load 1', 'load 1', 'close'],
+      ['load 1', 'close'],
+      ['load 1', 'close'],
+    ],
+  );
+});
+
+test('play runs only the chosen spec and hands off after successful hooks, including setVar', async (t) => {
+  const { folder } = await setup(t);
+  let bad = false;
+  const calls = [];
+  const group = {
+    file: 'one.spec.ts',
+    fileIndex: 0,
+    source: [],
+    hooks: {
+      beforeEach: [
+        async ({ game }) => {
+          await game.load();
+        },
+      ],
+      afterEach: [() => calls.push('afterEach')],
+      beforeAll: [],
+      afterAll: [
+        () => {
+          calls.push('afterAll');
+          if (bad) throw Error('cleanup');
+        },
+      ],
+    },
+    specs: [
+      { id: 1, name: 'other', fileIndex: 0, fn: () => calls.push('wrong test') },
+      {
+        id: 2,
+        name: 'chosen',
+        fileIndex: 0,
+        fn: async ({ game }) => {
+          await game.setVar('kapitel', 2);
+        },
+      },
+    ],
+  };
+  const studio = new Studio(
+    { ...standard, out: folder, headed: false },
+    [group],
+    (specs, report, options) => {
+      assert.equal(options.headed, true);
+      assert.equal(options.timeMultiplier, 5);
+      assert.equal(options.screenshots, report.screenshots);
+      return runSuite(specs, report, { ...options, logger }, async () => ({
+        request: async (cmd) => {
+          calls.push(cmd);
+          return cmd.startsWith('setglobal ') ? Number(cmd.split(' ')[2]) : {};
+        },
+        close: async () => calls.push('close'),
+        play: async () => calls.push('play'),
+      }));
+    },
+  );
+  assert.equal(studio.start([], 'play', 'off'), false);
+  assert.equal(studio.start([1, 2], 'play', 'off'), false);
+  assert.equal(studio.start([], 'variables', 'off'), false);
+  assert.ok(studio.start([2], 'play', 'off'));
+  await studio.pending;
+  assert.equal(studio.report.handedOff, true);
+  assert.equal(studio.report.tests[0].forced, true);
+  assert.equal(studio.report.tests[0].status, 'passed');
+  assert.equal(studio.report.tests[0].steps[1].name, "game.setVar('KAPITEL', 2)");
+  assert.deepEqual(calls.splice(0), [
+    'load 1',
+    'setglobal KAPITEL 2',
+    'afterEach',
+    'afterAll',
+    'play',
+  ]);
+  bad = true;
+  assert.ok(studio.start([2], 'play', 'manual'));
+  await studio.pending;
+  assert.equal(studio.report.handedOff, false);
+  assert.deepEqual(calls, ['load 1', 'setglobal KAPITEL 2', 'afterEach', 'afterAll', 'close']);
+});
+
+test('Run, Debug and Play share the saved multiplier, dialogue and capture policy', async (t) => {
+  const { folder } = await setup(t);
+  const config = join(folder, 'settings.json');
+  const options = { ...standard, config, settings: standard, out: folder, headed: true };
+  const group = {
+    file: 'one.spec.ts',
+    fileIndex: 0,
+    source: [],
+    specs: [{ id: 1, name: 'one', fileIndex: 0 }],
+  };
+  const seen = [];
+  const studio = new Studio(options, [group], async (specs, report, run) => {
+    seen.push([
+      run.timeMultiplier,
+      report.timeMultiplier,
+      run.screenshots,
+      run.skipDialogs,
+      run.headed,
+    ]);
+  });
+  for (const multiplier of [5, 3]) {
+    await studio.configure({ ...standard, out: folder, timeMultiplier: multiplier });
+    assert.equal(JSON.parse(await readFile(config, 'utf8')).timeMultiplier, multiplier);
+    for (const mode of ['run', 'debug', 'play']) {
+      assert.equal(studio.start([1], mode, 'manual', true, false), true);
+      await studio.pending;
+    }
+    assert.deepEqual(
+      seen.splice(0),
+      Array(3).fill([multiplier, multiplier, 'manual', false, true]),
+    );
+  }
+});
+
+test('setVar checks names, int32 bounds and engine readback, setGlobal stays compatible', async () => {
+  const calls = [];
+  const game = new Game(
+    async (cmd) => {
+      calls.push(cmd);
+      return -2147483648;
+    },
+    (_, run) => run(),
+  );
+  for (const bad of [2.5, '2', NaN, 2147483648, -2147483649])
+    assert.throws(() => game.setVar('X', bad));
+  assert.throws(() => game.setVar('HERO.X', 2));
+  assert.deepEqual(calls, []);
+  assert.equal(await game.setVar('foo', -2147483648), -2147483648);
+  assert.equal(await game.setGlobal('foo', -2147483648), -2147483648);
+  await assert.rejects(game.setVar('foo', 2), /Could not set/);
+  assert.deepEqual(calls, [
+    'setglobal FOO -2147483648',
+    'setglobal FOO -2147483648',
+    'setglobal FOO 2',
+  ]);
+});
+
+test('takeover can only release a loaded window and leaves the current test incomplete', async (t) => {
+  const opts = await setup(t);
+  const report = { tests: [], source: [], headed: true };
+  const debug = new Debugger(report);
+  const session = mock();
+  session.play = async () => session.calls.push('play');
+  const pending = runSuite(
+    [
+      {
+        name: 'pause',
+        fn: async ({ game }) => {
+          await game.load();
+          await game.advance(3);
+        },
+      },
+    ],
+    report,
+    { ...opts, logger, debug, headed: true, screenshots: 'off' },
+    async () => session,
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(debug.control('takeover'), false);
+  debug.control('next');
+  await new Promise((resolve) => setImmediate(resolve));
+  report.headed = false;
+  assert.equal(debug.control('takeover'), false);
+  report.headed = true;
+  assert.equal(debug.control('takeover'), true);
+  await pending;
+  assert.equal(report.handedOff, true);
+  assert.equal(report.tests[0].status, 'stopped');
+  assert.deepEqual(session.calls, ['load 1', 'play']);
+});
+
+test('framing, fragmented replies, errors and disconnect', async () => {
+  const pipe = new Connection();
+  const socket = Object.assign(new EventEmitter(), { write() {}, destroy() {} });
+  pipe.attach(socket);
+  function reply(value, pixels = Buffer.alloc(0)) {
+    const body = Buffer.from(JSON.stringify(value));
+    const sizes = Buffer.alloc(8);
+    sizes.writeUInt32LE(body.length);
+    sizes.writeUInt32LE(pixels.length, 4);
+    for (const byte of Buffer.concat([sizes, body, pixels]))
+      socket.emit('data', Buffer.from([byte]));
+  }
+  const image = pipe.request('shot');
+  await assert.rejects(pipe.request('state'), /previous/);
+  reply({ width: 1, height: 1 }, Buffer.from([1, 2, 3, 4]));
+  assert.deepEqual(await image, shot);
+  const bad = pipe.request('load 19');
+  reply({ error: 'Empty save slot' });
+  await assert.rejects(bad, /Empty/);
+  const waiting = pipe.request('state');
+  socket.emit('close');
+  await assert.rejects(waiting, /disconnected/);
+  await assert.rejects(pipe.request('state'), /disconnected/);
+});
+
+test('a failed pipe write releases its timer and rejects future requests', async () => {
+  const pipe = new Connection();
+  await assert.rejects(pipe.request('state'), /not connected/);
+  let closed = false;
+  const socket = Object.assign(new EventEmitter(), {
+    write() {
+      throw Error('pipe closed');
+    },
+    destroy() {
+      closed = true;
+    },
+  });
+  pipe.attach(socket);
+  await assert.rejects(pipe.request('state'), /pipe closed/);
+  assert.ok(closed);
+  await assert.rejects(pipe.request('state'), /pipe closed/);
+});
+
+test('Stop interrupts a polling assertion before it advances another frame', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, run) => run(), { stopped: () => true });
+  await assert.rejects(
+    game.waitFor(() => false),
+    /Stopped by user/,
+  );
+  assert.deepEqual(session.calls, []);
+});
+
+test('malformed DLL replies fail in the operation that received them', async () => {
+  const game = new Game(
+    async () => '0',
+    (_, run) => run(),
+  );
+  await assert.rejects(game.item('Gold').value(), /Invalid response to item GOLD/);
+  await assert.rejects(game.dialog.offers('DIA_A').value(), /Invalid response to offers DIA_A/);
+  await assert.rejects(game.npc('Guard').value(), /Invalid response to npc GUARD/);
+  await assert.rejects(game.journal.topics().value(), /Invalid journal/);
+  await assert.rejects(game.load(), /Invalid game state after load 1/);
+  assert.equal(game.current, undefined);
+});
+
+test('timeout stops the connection', async () => {
+  const pipe = new Connection();
+  await assert.rejects(pipe.request(null, 5), /Timeout/);
+});
+
+test('a concurrent game delays startup and Stop cancels the wait', async () => {
+  const status = [];
+  const options = { logger, onBusy: (busy) => status.push(busy), debug: {} };
+  let busy = true;
+  await waitForGame(
+    options,
+    () => busy,
+    () => {
+      busy = false;
+    },
+  );
+  assert.deepEqual(status, [true, false]);
+  options.debug.stopped = true;
+  await assert.rejects(
+    waitForGame(options, () => true),
+    /Stopped/,
+  );
+});
+
+test('only an early exit before connection may retry, with a fixed limit', async () => {
+  let attempts = 0;
+  const attempt = async () => {
+    attempts++;
+    throw Object.assign(Error('start'), { startupExit: true });
+  };
+  const waits = [];
+  await assert.rejects(
+    launch({ logger }, attempt, (ms) => waits.push(ms)),
+    /start/,
+  );
+  assert.deepEqual(waits, [1000, 2000, 3000, 4000]);
+  assert.equal(attempts, 5);
+  await assert.rejects(
+    launch({}, async () => {
+      attempts++;
+      throw Error('crash');
+    }),
+    /crash/,
+  );
+  assert.equal(attempts, 6);
+});
+
+test('time, equipment and simulated kills stay separate from variable and inventory injection', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, fn) => fn());
+  await game.waitUntil(0, 30);
+  await game.waitUntil(9);
+  await game.gotoWaypoint('camp');
+  await game.gotoWaypoint('camp', { settleFrames: 5 });
+  await game.simulateKill('wolf');
+  await game.equip('itmw_schwert1');
+  assert.throws(() => game.waitUntil(24));
+  assert.throws(() => game.waitUntil(8, 60));
+  assert.throws(() => game.waitUntil(-1));
+  assert.throws(() => game.waitUntil(1.5));
+  assert.throws(() => game.gotoWaypoint('camp', { settleFrames: 0 }));
+  assert.throws(() => game.simulateKill('wolf 10'));
+  assert.throws(() => game.equip(''));
+  assert.deepEqual(session.calls, [
+    'waituntil 0 30',
+    'waituntil 9 0',
+    'goto CAMP',
+    'goto CAMP 5',
+    'simulatekill WOLF',
+    'equip ITMW_SCHWERT1',
+  ]);
+});
+
+test('report counts successful simulated hits separately from forced globals', async (t) => {
+  const opts = await setup(t);
+  const result = await execute(
+    {
+      name: 'hunt',
+      fn: async ({ game }) => {
+        await game.load();
+        await game.simulateKill('wolf');
+        await game.simulateKill('wolf');
+      },
+    },
+    { tests: [] },
+    { ...opts, screenshots: 'off' },
+    async () => mock(),
+  );
+  assert.equal(result.status, 'passed');
+  assert.equal(result.simulatedKills, 2);
+  assert.equal(result.forced, undefined);
+});
+
+test('locators poll by advancing the game and validate input', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, fn) => fn());
+  await expect(game.locator('hero.hp')).toBeGreaterThan(1);
+  assert.equal(game.current.frame, 2);
+  await expect(game.locator('hud')).toContain('OK');
+  await expect(game.npc('Hero')).toHaveCount(1);
+  await expect(game.npc('Hero').field('0.hp')).toBe(100);
+  await expect(game.item('Gold')).toBe(11);
+  await expect(game.global('chapter')).toBe(2);
+  await assert.rejects(
+    game.waitFor(() => false, { maxFrames: 2 }),
+    /after 2 frames/,
+  );
+  await assert.rejects(expect(game.locator('hero.hp')).toBe(0, { timeout: 0 }), /Received 4/);
+  assert.throws(() => game.keyboard.press('W\nquit'));
+  assert.throws(() => game.load(-1));
+  assert.throws(() => game.advance(301));
+});
+
+test('headless skips breakpoints, saves named and failure screenshots and still closes', async (t) => {
+  const opts = await setup(t);
+  const session = mock();
+  const report = { tests: [] };
+  const result = await execute(
+    {
+      name: 'failure',
+      async fn({ game }) {
+        await game.load(1);
+        await game.pause();
+        await game.screenshot('../../shot');
+        await expect(game.locator('hero.hp')).toBe(8, { timeout: 0 });
+      },
+    },
+    report,
+    opts,
+    async () => session,
+  );
+  assert.equal(result.status, 'failed');
+  assert.equal(session.calls.at(-1), 'close');
+  const last = result.steps.at(-1);
+  assert.ok(last.line);
+  assert.equal(last.state.hero.hp, 0);
+  assert.match(last.error, /Received 0/);
+  for (const step of result.steps.slice(-2)) {
+    assert.doesNotMatch(step.image, /\.\.|[/\\]/);
+    assert.deepEqual(await readFile(join(opts.folder, step.image)), shot);
+  }
+  report.source = ['</script><script>unsafe()'];
+  await saveReport(opts.folder, report);
+  const html = await readFile(join(opts.folder, 'report.html'), 'utf8');
+  assert.ok(!html.includes('</script><script>unsafe()'));
+});
+
+test('a JS assertion failure has its own source line and preserves the last good step', async (t) => {
+  const opts = await setup(t);
+  const result = await execute(
+    {
+      name: 'custom',
+      async fn({ game }) {
+        const state = await game.load(1);
+        assert.equal(state.world, 'OTHER');
+      },
+    },
+    { tests: [] },
+    opts,
+    async () => mock(),
+  );
+  const [load, failure] = result.steps;
+  assert.equal(load.status, 'passed');
+  assert.equal(failure.status, 'failed');
+  assert.equal(failure.line, load.line + 1);
+  assert.ok(failure.image);
+});
+
+test('hooks run in order, even after failure, and method mocks stay local to one test', async (t) => {
+  const options = await setup(t);
+  t.after(() => {
+    for (const list of Object.values(hooks)) list.length = 0;
+  });
+  const report = { tests: [], profile: 'Example.ini' };
+  const calls = [];
+  const prices = { fee: () => 100 };
+  beforeAll(({ total }) => calls.push('start ' + total));
+  beforeEach(async ({ name, game }) => {
+    calls.push('before ' + name);
+    await game.load(1);
+  });
+  afterEach(({ name }) => calls.push('after ' + name));
+  afterAll(() => calls.push('finish'));
+  const specs = [
+    {
+      name: 'first',
+      fn({ mock }) {
+        mock.method(prices, 'fee', () => 90);
+        assert.equal(prices.fee(), 90);
+        throw Error('intentional');
+      },
+    },
+    {
+      name: 'second',
+      fn() {
+        assert.equal(prices.fee(), 100);
+      },
+    },
+  ];
+  await runSuite(specs, report, { ...options, logger }, async () => mock());
+  assert.deepEqual(calls, [
+    'start 2',
+    'before first',
+    'after first',
+    'before second',
+    'after second',
+    'finish',
+  ]);
+  assert.deepEqual(
+    report.tests.map((t) => t.status),
+    ['failed', 'passed'],
+  );
+  assert.match(report.tests[0].error, /intentional/);
+});
+
+test('dialogue waits for the real choice window and resolves after exit', async () => {
+  const events = [];
+  const game = new Game(
+    async (command) => {
+      events.push(command);
+      if (command === 'talk GUARD') return { dialog: true, selecting: false };
+      if (command === 'skip') return { dialog: true, selecting: true };
+      if (command === 'choose EXIT') return { dialog: false, selecting: false };
+      throw Error('Unexpected request');
+    },
+    (_, run) => run(),
+  );
+  await game.dialog.talk('Guard');
+  await game.dialog.choose('Exit');
+  assert.deepEqual(events, ['talk GUARD', 'skip', 'choose EXIT']);
+  assert.throws(() => game.gotoPosition({ x: Infinity, y: 0, z: 0 }));
+  assert.throws(() => game.walkTo('WP', -1));
+  assert.throws(() => game.giveItem('GOLD', 0));
+});
+
+test('a late NPC can start once ready without a second greeting after exit', async () => {
+  let greetings = 0;
+  const game = new Game(
+    async (command) => {
+      if (command === 'talk GUARD') return { dialog: ++greetings === 2, selecting: false };
+      assert.equal(command, 'skip');
+      return { dialog: false, selecting: false };
+    },
+    (_, run) => run(),
+  );
+  await game.dialog.talk('Guard');
+  assert.equal(greetings, 2);
+});
+
+test('windowed dialogue renders instead of skipping and inspects real menu options', async () => {
+  const calls = [],
+    progress = [];
+  const game = new Game(
+    async (command) => {
+      calls.push(command);
+      if (command === 'talk GUARD') return { dialog: true, selecting: false };
+      if (command === 'offers PERMIT') return false;
+      if (command === 'choose EXIT') return { dialog: false, selecting: false };
+      return { dialog: true, selecting: true };
+    },
+    (_, fn) => fn(),
+    { headed: true, onState: (state) => progress.push(state.selecting) },
+  );
+  await game.dialog.talk('guard');
+  await expect(game.dialog.offers('permit')).toBe(false, { timeout: 0 });
+  await game.dialog.choose('exit');
+  assert.deepEqual(calls, [
+    'talk GUARD',
+    'advance 8',
+    'offers PERMIT',
+    'advance 24',
+    'choose EXIT',
+  ]);
+  assert.deepEqual(progress, [false, true, true, false]);
+});
+
+test('studio forwards the requested game window mode for each run', async (t) => {
+  const { folder } = await setup(t);
+  const modes = [];
+  const studio = new Studio(
+    { out: folder, headed: true },
+    [
+      {
+        file: 'one.spec.ts',
+        fileIndex: 0,
+        source: [],
+        specs: [{ id: 1, name: 'one', fileIndex: 0 }],
+      },
+    ],
+    async (_, report, options) => {
+      modes.push(options.headed);
+      report.tests.push({ status: 'passed', steps: [] });
+    },
+  );
+  assert.equal(studio.start([1], 'run', 'manual', 'yes'), false);
+  for (const headed of [true, false]) {
+    assert.ok(studio.start([1], 'run', 'manual', headed));
+    await studio.pending;
+    assert.equal(studio.report.headed, headed);
+  }
+  assert.deepEqual(modes, [true, false]);
+});
+
+test('init adds npm commands once and leaves existing tests and scripts alone', async (t) => {
+  const { folder } = await setup(t);
+  const file = join(folder, 'package.json');
+  await writeFile(file, JSON.stringify({ scripts: { test: 'other' } }));
+  await initProject(folder);
+  const example = join(folder, 'tests/hero.spec.ts');
+  assert.match(await readFile(example, 'utf8'), /@sefaris\/gothic-e2e-tests/);
+  await writeFile(example, 'custom');
+  await initProject(folder);
+  const { scripts } = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(scripts.test, 'other');
+  assert.equal(scripts['tests:studio'], 'gothic-test studio');
+  assert.equal(await readFile(example, 'utf8'), 'custom');
+  await writeFile(file, JSON.stringify({ scripts: { 'tests:studio': 'custom' } }));
+  await assert.rejects(initProject(folder), /already exists/);
+});
+
+test('breakpoint, Next, Run, Pause and Stop through the local inspector', async (t) => {
+  const { folder } = await setup(t);
+  const report = { tests: [], source: ['a', 'b', 'c'] };
+  const debug = new Debugger(report);
+  const panel = await serve({ folder, report, control: debug.control.bind(debug) });
+  t.after(panel.close);
+  const origin = new URL(panel.url).origin;
+  const post = (name, from = origin) =>
+    fetch(panel.url + name, { method: 'POST', headers: { Origin: from } });
+  assert.equal((await post('run', 'https://other.invalid')).status, 404);
+  assert.equal((await fetch(origin + '/report')).status, 404);
+  assert.equal((await post('toggle/3')).status, 200);
+  assert.deepEqual((await (await fetch(panel.url + 'report')).json()).breakpoints, [3]);
+  async function paused(line, action) {
+    const step = { line };
+    const pending = debug.before(step);
+    assert.equal(step.status, 'paused');
+    assert.equal((await post(action)).status, 200);
+    await pending;
+  }
+  await paused(1, 'next');
+  await paused(2, 'run');
+  await debug.before({ line: 2 });
+  await paused(3, 'run');
+  await post('pause');
+  await paused(2, 'run');
+  await post('stop');
+  await assert.rejects(debug.before({ line: 1 }), /Stopped/);
+});
+
+test('capture policy covers explicit, step and failure shots independently', async (t) => {
+  const options = await setup(t);
+  for (const [screenshots, expected] of [
+    ['all', 3],
+    ['manual', 2],
+    ['failure', 1],
+    ['off', 0],
+  ]) {
+    const session = mock();
+    const result = await execute(
+      {
+        name: screenshots,
+        async fn({ game }) {
+          await game.load(1);
+          const path = await game.screenshot('example');
+          assert.equal(!!path, screenshots === 'all' || screenshots === 'manual');
+          throw Error('intentional');
+        },
+      },
+      { tests: [] },
+      { ...options, screenshots },
+      async () => session,
+    );
+    assert.match(result.error, /intentional/);
+    assert.equal(session.calls.filter((c) => c === 'shot').length, expected);
+    assert.equal(result.steps.filter((s) => s.image).length, expected);
+  }
+});
+
+test('studio discovers files, isolates hooks, reloads, queues a selection and preserves old reports', async (t) => {
+  const { folder } = await setup(t);
+  const api = new URL('../src/index.ts', import.meta.url).href;
+  const source = (slot) => `import {test, beforeEach} from '${api}';
+beforeEach(async ({game}) => { await game.load(${slot}); });
+test("first", async ({game}) => { await game.screenshot('example'); });
+test("second", async ({game}) => { await game.state(); });`;
+  await Promise.all(
+    ['a.spec.ts', 'b.spec.mjs', 'ignored.test.ts'].map((file, i) =>
+      writeFile(join(folder, file), source(i + 1)),
+    ),
+  );
+  const sessions = [];
+  const runner = (specs, report, options) =>
+    runSuite(specs, report, { ...options, logger }, async () => {
+      const session = mock();
+      sessions.push(session);
+      return session;
+    });
+  const studio = new Studio(
+    { input: folder, out: folder, screenshots: 'all' },
+    await discover(folder),
+    runner,
+  );
+  const panel = await serve(studio);
+  t.after(panel.close);
+  const post = (route, data) =>
+    fetch(panel.url + route, {
+      method: 'POST',
+      headers: { Origin: new URL(panel.url).origin },
+      body: JSON.stringify(data),
+    });
+  assert.equal(studio.report.catalog.length, 4);
+  assert.deepEqual(
+    studio.report.catalog.map((s) => s.line),
+    [3, 4, 3, 4],
+  );
+  assert.equal(sessions.length, 0);
+  assert.equal((await post('start', { ids: [1, 1], mode: 'run', screenshots: 'all' })).status, 409);
+  assert.equal((await post('toggle/3/1')).status, 200);
+  assert.equal((await post('start', { ids: [3, 2], mode: 'run', screenshots: 'all' })).status, 200);
+  await studio.pending;
+  assert.equal(studio.report.passed, true);
+  assert.deepEqual(
+    studio.report.tests.map((t) => t.id),
+    [2, 3],
+  );
+  assert.deepEqual(
+    sessions.map((s) => s.calls[0]),
+    ['load 1', 'load 2'],
+  );
+  const image = studio.report.tests[0].steps[0].image;
+  assert.ok(studio.start([1], 'run', 'off'));
+  assert.equal(studio.start([2], 'run', 'all'), false);
+  await studio.pending;
+  assert.equal(
+    (await readdir(studio.folder)).some((f) => f.endsWith('.png')),
+    false,
+  );
+  assert.equal((await fetch(panel.url + 'runs/1/' + image)).status, 200);
+  assert.equal((await fetch(panel.url + 'runs/2/' + image)).status, 404);
+  assert.equal((await fetch(panel.url + 'runs/1/report.html')).status, 200);
+  assert.equal((await fetch(panel.url + 'runs/1/report.json')).status, 404);
+  await writeFile(join(folder, 'a.spec.ts'), source(3).replace('"first"', '"changed"'));
+  assert.equal((await post('reload')).status, 200);
+  assert.equal(studio.report.catalog[0].name, 'changed');
+  assert.equal(studio.report.mode, 'idle');
+});
+
+test('debug stops at a step and cancelling prevents the next launch', async (t) => {
+  const opts = await setup(t);
+  const report = { tests: [], source: [] };
+  const debug = new Debugger(report);
+  let count = 0;
+  const pending = runSuite(
+    ['one', 'two'].map((name) => ({ name, fn: ({ game }) => game.load(1) })),
+    report,
+    { ...opts, debug, logger },
+    async () => {
+      count++;
+      return mock();
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(report.tests[0].steps[0].status, 'paused');
+  debug.control('stop');
+  await pending;
+  assert.equal(report.tests[0].status, 'stopped');
+  assert.equal(count, 1);
+});

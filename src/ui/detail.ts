@@ -1,0 +1,172 @@
+let lastFile: number | null = null,
+  lastLine: number | null = null,
+  lastStep: string | undefined;
+function codeLine(text: string, index: number, fileIndex: number) {
+  const number = index + 1;
+  const row = el('div', '', 'line');
+  const button = el('button', number);
+  button.title = strings.breakpoint + ' ' + number;
+  button.disabled = !!offline;
+  button.onclick = () => send('toggle/' + number + '/' + fileIndex);
+  row.append(button);
+  if (!offline) {
+    const spec = report.catalog.find((s) => s.fileIndex === fileIndex && s.line === number);
+    if (spec) addTestActions(row, spec, true);
+  }
+  const tokens =
+    /(\/\/.*|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`|\b(?:import|from|const|let|if|return|function|await|async|export|type|true|false|new|throw|test|beforeAll|beforeEach|afterAll|afterEach)\b)/g;
+  const code = el('span');
+  text.split(tokens).forEach((part, i) => {
+    if (i % 2 === 0) code.append(document.createTextNode(part));
+    else
+      code.append(
+        el(
+          'span',
+          part,
+          part.startsWith('//') ? 'comment' : /^['"`]/.test(part) ? 'string' : 'keyword',
+        ),
+      );
+  });
+  row.append(code);
+  return row;
+}
+function source(fileIndex: number, line: number | null) {
+  const file = report.files[fileIndex]!;
+  const view = get('source');
+  if (fileIndex !== lastFile) {
+    get('file').textContent = file.file;
+    view.replaceChildren(...file.source.map((text, i) => codeLine(text, i, fileIndex)));
+    lastFile = fileIndex;
+    lastLine = null;
+  }
+  for (const [i, row] of Array.from(view.children).entries()) {
+    row.classList.toggle('active', i + 1 === line);
+    const enabled = file.breakpoints.includes(i + 1);
+    for (const action of row.querySelectorAll<HTMLButtonElement>('.inlineRun'))
+      action.disabled = busy();
+    row.firstElementChild!.classList.toggle('point', enabled);
+    row.firstElementChild!.setAttribute('aria-pressed', String(enabled));
+  }
+  get('points').hidden = !!offline || !file.breakpoints.length;
+  get('points').textContent = strings.clear + ' (' + file.breakpoints.length + ')';
+  get('points').onclick = () => send('clear/0/' + fileIndex);
+  if (line && line !== lastLine) {
+    const row = view.children[line - 1];
+    if (row) {
+      const offset = row.getBoundingClientRect().top - view.getBoundingClientRect().top;
+      if (!lastLine || offset < 0 || offset > view.clientHeight - 32)
+        view.scrollTop += offset - view.clientHeight * 0.3;
+    }
+  }
+  lastLine = line;
+}
+
+/* exported details */
+function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResult) {
+  const steps = test?.steps ?? [];
+  const step =
+    steps.find((s) => s.id === pinnedStep) ??
+    (report.done && test?.status === 'failed' ? steps.find((s) => s.status === 'failed') : null) ??
+    steps.at(-1);
+  source(spec.fileIndex, step?.line || spec.line);
+  const list = get('steps');
+  const top = list.scrollTop;
+  list.replaceChildren();
+  for (const entry of steps) {
+    const row = el('button', '', 'row ' + entry.status + (entry === step ? ' selected' : ''));
+    row.append(
+      el('b', String(entry.id).padStart(2, '0')),
+      icon(entry.status),
+      el('span', entry.name),
+      el(
+        'small',
+        entry.skippedCapture ? strings.noPng : duration(entry.ms) || labels[entry.status],
+      ),
+    );
+    row.title = labels[entry.status] + (entry.line ? ' · ' + strings.line + ' ' + entry.line : '');
+    row.onclick = () => inspect(spec.id, entry.id);
+    list.append(row);
+  }
+  list.scrollTop = pinnedStep ? top : list.scrollHeight;
+  const selected = list.querySelector('.selected');
+  if (!pinnedStep && selected && step !== steps.at(-1))
+    list.scrollTop += selected.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  get('stepCount').textContent = String(steps.length);
+  get('time').textContent = duration(test?.ms);
+  const previous = step && steps[steps.indexOf(step) - 1];
+  const snapshot = step?.state ? step : previous;
+  const state = snapshot?.state;
+  const zoom = get('zoom');
+  zoom.hidden = !snapshot?.image;
+  if (snapshot?.image) {
+    const url = (offline ? '' : 'runs/' + report.run + '/') + snapshot.image;
+    if (get('image').getAttribute('src') !== url) zoom.href = get('image').src = url;
+  }
+  get('empty').hidden = !zoom.hidden;
+  get('empty').textContent = state
+    ? strings.noShot
+    : test?.status === 'stopped'
+      ? strings.testStopped
+      : test?.error
+        ? strings.loadFailed
+        : strings.awaitLoad;
+  get('frame').textContent = state
+    ? strings.frame + ' ' + state.frame + (snapshot !== step ? ' ' + strings.beforeStep : '')
+    : '';
+  get('world').textContent = state?.world || '';
+  const message = [step?.error || (step === steps.at(-1) && test?.error), step?.screenshotError]
+    .filter(Boolean)
+    .join('\n');
+  get('error').hidden = !message;
+  get('error').textContent = message;
+  const stats = get('stats');
+  stats.replaceChildren();
+  if (state) {
+    const h = state.hero;
+    for (const [key, val] of Object.entries({
+      [strings.health]: h.hp + ' / ' + h.maxHp,
+      [strings.mana]: h.mana + ' / ' + h.maxMana,
+      [strings.level]: h.level,
+      [strings.xp]: h.xp,
+      [strings.lp]: h.lp,
+      [strings.strength]: h.strength,
+      [strings.weaponSkill]: h.oneHanded + '%',
+      [strings.time]:
+        String(state.hour).padStart(2, '0') + ':' + String(state.minute).padStart(2, '0'),
+      X: h.x.toFixed(1),
+      Y: h.y.toFixed(1),
+      Z: h.z.toFixed(1),
+      [strings.dialog]: state.dialog ? strings.yes : strings.no,
+      [strings.inventory]: state.inventoryOpen ? strings.open : strings.shut,
+    })) {
+      const pair = el('div');
+      pair.append(el('dt', key), el('dd', val));
+      stats.append(pair);
+    }
+  }
+  get('value').textContent = [
+    state?.dialogNpc && strings.talk + '  ' + state.dialogNpc,
+    state?.hero.melee && strings.weapon + '  ' + state.hero.melee,
+    state?.hero.armor && strings.armor + '  ' + state.hero.armor,
+    ...(state?.choices || []),
+    state?.focus && strings.target + '  ' + state.focus,
+    ...(state?.hud || []),
+    step?.value !== undefined && JSON.stringify(step.value, null, 2),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const key = [spec.id, step?.id].join('/');
+  if (lastStep !== key) get('info').scrollTop = 0;
+  lastStep = key;
+}
+
+if (offline) {
+  document.body.classList.add('offline');
+  get('product').textContent = strings.report;
+  for (const id of ['sessionBar', 'settings', 'close', 'reload', 'selection'])
+    get(id).hidden = true;
+  receive(offline);
+} else {
+  setInterval(clock, 500);
+  poll();
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gothic E2E"
+  short_description: "Write and debug typed Gothic I and II scenarios"
+  default_prompt: "Use $gothic-e2e to write and verify a TypeScript gameplay test with success and refusal cases."

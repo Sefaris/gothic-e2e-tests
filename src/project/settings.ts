@@ -1,0 +1,202 @@
+import { isResolution, type Resolution } from './resolution.ts';
+import type { EngineSetting } from './engine.ts';
+import { inspectInstallation, isProfile } from './installation.ts';
+import { steamFolders } from './steam.ts';
+import { messages, isLanguage, type Language, type GameLanguage } from '../i18n/index.ts';
+import { existsSync } from 'node:fs';
+import { readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { basename, dirname, join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+export const captures = ['all', 'manual', 'failure', 'off'] as const;
+export type Capture = (typeof captures)[number];
+/** Local settings persisted by Studio. Relative paths resolve from the configuration file. */
+export interface ProjectSettings {
+  /** Language of Studio, reports and standard CLI messages. */
+  language: Language;
+  /** Game text encoding override. Auto reads the Union language from SystemPack.ini. */
+  gameLanguage: GameLanguage;
+  /** Game installation root containing System and Data. */
+  game: string;
+  /** Select an edition or detect it from the installed executables. */
+  engine: EngineSetting;
+  /** Requested game dimensions, default `640x480`. */
+  resolution: Resolution;
+  /** INI filename under System, for example `GothicGame.ini`. */
+  profile: string;
+  /** Default save for game.load(), from 1 to 20. */
+  slot: number;
+  /** Parent folder for timestamped reports and screenshots. */
+  out: string;
+  /** Startup and world loading timeout in milliseconds. */
+  timeout: number;
+  /** Studio launch mode. CLI test runs default to headless. */
+  mode: 'window' | 'headless';
+  /** Select automatic capture, explicit captures, failures or no images. */
+  screenshots: Capture | 'auto';
+  /** Advance past spoken lines while preserving choices. */
+  skipDialogs: boolean;
+  /** Visible playback speed from 1 to 8. Defaults to 5. */
+  timeMultiplier: number;
+  /** Reuse the game process for compatible tests within one file. */
+  reuseGame: boolean;
+}
+
+export const standard: ProjectSettings = {
+  language: 'en',
+  gameLanguage: 'auto',
+  engine: 'auto',
+  resolution: '640x480',
+  game: 'game',
+  profile: 'GothicGame.ini',
+  slot: 1,
+  out: 'gothic-results',
+  timeout: 90000,
+  mode: 'window',
+  screenshots: 'auto',
+  skipDialogs: true,
+  timeMultiplier: 5,
+  reuseGame: true,
+};
+
+export function validate(data: unknown): ProjectSettings {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error(messages('en').badJson);
+  // Read legacy projects, but write only the canonical option on the next save.
+  const { speed, ...values } = data as Record<string, unknown>;
+  const t = messages(values.language);
+  if (!Object.hasOwn(values, 'timeMultiplier') && speed !== undefined)
+    values.timeMultiplier = speed;
+  for (const key of Object.keys(values)) {
+    if (!Object.hasOwn(standard, key)) throw Error(t.unknownKey + ' ' + key);
+  }
+  const s = { ...standard, ...values };
+  if (!isLanguage(s.language) || (s.gameLanguage !== 'auto' && !isLanguage(s.gameLanguage)))
+    throw Error(t.badLanguage);
+  for (const key of ['game', 'out'] as const) {
+    if (typeof s[key] !== 'string' || !s[key].trim() || /[\0\n\r]/.test(s[key]))
+      throw Error(t.badPath + ' ' + key);
+  }
+  if (typeof s.profile !== 'string' || !/^[\w.-]+\.ini$/i.test(s.profile))
+    throw Error(t.badProfile);
+  if (!isResolution(s.resolution)) throw Error(t.badResolution);
+  if (!Number.isInteger(s.slot) || s.slot < 1 || s.slot > 20) throw Error(t.badSlot);
+  if (!Number.isInteger(s.timeout) || s.timeout < 1000 || s.timeout > 1800000)
+    throw Error(t.badTimeout);
+  if (!Number.isInteger(s.timeMultiplier) || s.timeMultiplier < 1 || s.timeMultiplier > 8)
+    throw Error(t.badSpeed);
+  if (
+    !['auto', 'g1', 'g2'].includes(s.engine) ||
+    !['window', 'headless'].includes(s.mode) ||
+    typeof s.skipDialogs !== 'boolean' ||
+    typeof s.reuseGame !== 'boolean' ||
+    (s.screenshots !== 'auto' && !captures.includes(s.screenshots))
+  )
+    throw Error(t.badOptions);
+  return s;
+}
+
+export const configName = 'gothic-test.config.json';
+export const exampleName = 'gothic-test.config.example.json';
+
+export async function readSettings(file: string, required = false): Promise<ProjectSettings> {
+  const example = join(dirname(file), exampleName);
+  const local = existsSync(file);
+  const source = !local && basename(file) === configName && existsSync(example) ? example : file;
+  if (!required && !local && source === file) return { ...standard };
+  try {
+    return validate(JSON.parse((await readFile(source, 'utf8')).replace(/^\uFEFF/, '')));
+  } catch (error) {
+    throw Error(source + ' — ' + (error instanceof Error ? error.message : String(error)), {
+      cause: error,
+    });
+  }
+}
+
+export function runtime(file: string, settings: ProjectSettings) {
+  const { game, out, mode, screenshots, ...rest } = settings;
+  const headed = mode === 'window';
+  const capture: Capture = screenshots === 'auto' ? (headed ? 'manual' : 'all') : screenshots;
+  return {
+    ...rest,
+    headed,
+    screenshots: capture,
+    game: resolve(dirname(file), game),
+    out: resolve(dirname(file), out),
+  };
+}
+
+export async function describeSettings(file: string, values: ProjectSettings) {
+  const { game, out } = runtime(file, values);
+  const [installation, steam] = await Promise.all([
+    inspectInstallation(game, values.engine, values.profile),
+    steamFolders(),
+  ]);
+  return { file, values, game, out, ...installation, steam };
+}
+
+export async function pickDirectory(file: string, initial: string, language: Language = 'en') {
+  if (typeof initial !== 'string' || /[\0\n\r]/.test(initial))
+    throw Error(messages(language).badPath);
+  const helper =
+    process.env.GOTHIC_TEST_DESKTOP || join(import.meta.dirname, '../GothicDesktop.exe');
+  const path = resolve(dirname(file), initial);
+  let start = path;
+  while (!existsSync(start) && dirname(start) !== start) start = dirname(start);
+  try {
+    const { stdout } = await promisify(execFile)(helper, ['--pick-folder', start], {
+      windowsHide: true,
+    });
+    return stdout || null;
+  } catch {
+    throw Error(messages(language).badPicker);
+  }
+}
+
+export async function gameOptions(
+  file: string,
+  input: { game: string; profile: string; engine?: EngineSetting },
+  language: Language = 'en',
+) {
+  const { game, profile } = validate({
+    language,
+    engine: input.engine ?? standard.engine,
+    game: input.game,
+    profile: input.profile,
+  });
+  const root = resolve(dirname(file), game);
+  const system = join(root, 'System');
+  const [names, installation] = await Promise.all([
+    readdir(system, { withFileTypes: true }).catch(() => []),
+    inspectInstallation(root, input.engine ?? 'auto', profile),
+  ]);
+  const candidates = names.filter((f) => f.isFile() && /^[\w.-]+\.ini$/i.test(f.name));
+  const profiles = (
+    await Promise.all(
+      candidates.map(async ({ name }) => ((await isProfile(join(system, name))) ? name : '')),
+    )
+  )
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, language, { numeric: true }));
+  const saves = join(root, 'saves_' + profile.slice(0, -4).toLowerCase());
+  const slots = Array.from({ length: 20 }, (_, i) => i + 1).filter((id) =>
+    existsSync(join(saves, 'savegame' + id, 'SAVEINFO.SAV')),
+  );
+  return { root, profiles, slots, ...installation };
+}
+
+export async function writeSettings(file: string, input: unknown): Promise<ProjectSettings> {
+  const data = validate(input);
+  if (basename(file).toLowerCase() === exampleName)
+    throw Error(messages(data.language).exampleReadOnly);
+  const temp = file + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(temp, JSON.stringify(data, null, 2) + '\n', { flag: 'wx' });
+    await rename(temp, file);
+  } catch (error) {
+    await unlink(temp).catch(() => {});
+    throw error;
+  }
+  return data;
+}

@@ -1,0 +1,111 @@
+# Writing tests
+
+A spec registers tests synchronously. Each selected file owns a suite. Commands run in declaration order, and the runner waits for each one to finish. Use `await` for every game operation.
+
+## Group tests by the state they share
+
+```ts
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  test,
+} from '@sefaris/gothic-e2e-tests';
+
+describe('Saved game', () => {
+  beforeAll(({ total }) => {
+    console.log('Selected tests', total);
+  });
+  beforeEach(async ({ game }) => {
+    await game.load();
+  });
+
+  it('starts with a living hero', async ({ game }) => {
+    await expect(game.locator('hero.hp')).toBeGreaterThan(0);
+  });
+
+  describe('Inventory', () => {
+    test('opens with Tab', async ({ game }) => {
+      await game.keyboard.press('Tab');
+      await expect(game.locator('inventoryOpen')).toBe(true);
+      await game.screenshot('Inventory');
+    });
+
+    afterEach(async ({ game }) => {
+      if (game.current?.inventoryOpen) await game.keyboard.press('Tab');
+    });
+  });
+});
+```
+
+`it` is an alias for `test`. The named exports `describe`, `beforeAll`, `beforeEach`, `afterEach` and `afterAll` also work as properties on `test`. Use a synchronous callback for each group. Hooks and tests may be asynchronous. Titles must be unique within a group. Filter on the full path with `--grep "Saved game › Inventory"` or select a group in Studio.
+
+`beforeAll` and `afterAll` run once per selected scope and receive the profile, slot, selected count, language and text helper. `beforeEach` runs from the outermost scope inward. `afterEach` runs from the innermost scope outward. Test callbacks and per-test hooks receive a fresh `game` and the Node test runner's `mock`. Mocks reset after each test. A failed group setup skips its contents and still runs teardown.
+
+## Set up the installation
+
+In Studio open **Settings** and pick the game edition. The Steam selector offers library folders from the Windows Steam installation and `steamapps/libraryfolders.vdf`. Installed editions appear first. Suggestions are starting points for selecting a test copy. **Browse** accepts a folder outside Steam. Select the root that contains `System` and `Data`.
+
+The checks below the folder show the detected executable, Union loader and resources, the separate `System/Autorun/GothicTest.dll`, the selected profile and core runtime files. Hover over a check for its paths. The CLI runs the same checks before launch. File checks cannot establish whether a mod's world, scripts and save match. The DLL confirms protocol compatibility when it connects.
+
+Studio saves all settings locally in `gothic-test.config.json`. Share the `gothic-test.config.example.json` template through Git. In CI, supply `GOTHIC_TEST_GAME` or `--game`. Use `--resolution 800x600` for one run or change the local preset in Studio. The default is 640×480.
+
+## Start a game
+
+Choose a dedicated installation in Studio. Use `--engine g1` for Gothic I Classic or `--engine g2` for Gothic II Night of the Raven. Automatic selection checks the executables in `System`. If both editions are present, it selects Gothic II. Each test must establish its own starting state, even when reusing the process.
+
+```ts
+import { expect, test } from '@sefaris/gothic-e2e-tests';
+
+test('enters the starting world', async ({ game }) => {
+  const start = await game.newGame();
+  await expect(game.locator('hero.hp')).toBeGreaterThan(0);
+  await game.advance(20);
+  await expect(game.locator('frame')).toBeGreaterThan(start.frame);
+});
+```
+
+The INI profile supplies the initial world in `[SETTINGS]`. Scripts, waypoints, items and dialogue identifiers vary across editions and mods. In Gothic I the one-handed value is a talent rank. Gothic II reports a hit chance. Headless runs omit videos and silence the game. Use a game window for audio and cinematics.
+
+## Inspect game state
+
+| Operation                              | Result                                                                 |
+| -------------------------------------- | ---------------------------------------------------------------------- |
+| `await game.newGame()`                 | Start the initial world without a saved game.                          |
+| `await game.load()`                    | Load the configured slot. Pass a number to override it.                |
+| `await game.state()`                   | Read a fresh snapshot. `game.current` holds the last snapshot.         |
+| `game.locator('hero.hp')`              | Read a typed field or pass the locator to `expect`.                    |
+| `game.item('ITMI_GOLD')`               | Count an item by its script identifier.                                |
+| `game.global('KAPITEL')`               | Read an integer script variable.                                       |
+| `game.npc(instance).field('0.active')` | Read the first matching NPC's active state.                            |
+| `game.journal.status(topic)`           | Read a mission status. Pass a title or a TOPIC_ symbol.                |
+| `game.journal.hasEntry(text, topic)`   | Match an entry by string or regular expression. The topic is optional. |
+
+Use `await locator.value()` for an immediate read. Assertions such as `toBe`, `toContain`, `toHaveCount` and `toBeGreaterThan` can advance the simulation between attempts. Pass `{ timeout: 0 }` to check the current frame or `{ maxFrames: 120 }` to bound the wait. Prefer waiting for an observable condition over a fixed delay.
+
+See [trading](api.md#trading) for merchant stock, gold purchases and barter.
+
+## Control the game
+
+Use `gotoWaypoint`, `gotoPosition`, `walkTo`, `advance`, `waitUntil` and `keyboard.press` for movement and timing. Use `game.dialog.talk(instance)`, `game.dialog.offers(info)` and `game.dialog.choose(info)` with identifiers from the tested scripts. Use `equip` for owned equipment. `giveItem`, `setVar` and `simulateKill` change the test state directly. A forced variable alone does not complete the underlying quest.
+
+Studio runs the selected tests in sequence. Debug pauses before the first step. Click a line number to toggle a breakpoint. Use F10 to step and F8 to resume. The gamepad runs one test in a visible window and hands it to the player after successful teardown. Taking control at a breakpoint stops the test without running its remaining steps or per-test teardown. The game is never saved automatically.
+
+## Language and reports
+
+`language` selects the interface, standard CLI messages and report language. `gameLanguage` selects the encoding of strings read by the native bridge. The default `auto` reads `[CORE] Language` from `System/SystemPack.ini` and otherwise keeps the system code page. A test can select a string using the detected language.
+
+```ts
+test('finds a translated entry', async ({ game, text }) => {
+  await game.load();
+  const word = text({ en: 'tower', de: 'Turm', pl: 'wieża', ru: 'башня' });
+  await expect(game.journal.hasEntry(word)).toBe(true, { timeout: 0 });
+});
+```
+
+Use a save with the expected journal entry. If detection is inconclusive, `text` uses the interface language. The runner leaves game assets, test titles, assertions and native diagnostics in their original language.
+
+Each run gets its own directory. Keep `report.html` beside its PNG files to review the run offline. `report.json` keeps stable machine-readable status codes and records both languages. Reports may contain test source and screenshots. Review them before sharing.
