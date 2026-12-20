@@ -8,6 +8,7 @@ type RunMode = import('../execution/report.ts').Mode;
 type SettingsResponse = Awaited<
   ReturnType<typeof import('../project/settings.ts').describeSettings>
 >;
+type BridgeResult = Awaited<ReturnType<typeof import('../project/bridge.ts').installBridge>>;
 type GameOptions = Awaited<ReturnType<typeof import('../project/settings.ts').gameOptions>>;
 declare const offline: RunReport | null;
 

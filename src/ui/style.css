@@ -909,6 +909,22 @@ dialog .actions button {
 #gameCheck .problem {
   color: var(--signal);
 }
+#gameCheck .installBridge {
+  color: var(--signal);
+  padding: 3px 8px;
+  min-height: 26px;
+  font-size: 12px;
+}
+#gameCheck .bridgeActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  flex-basis: 100%;
+}
+#gameCheck .bridgeResult {
+  color: #86c899;
+}
 #gameCheck .problem {
   flex-basis: 100%;
 }

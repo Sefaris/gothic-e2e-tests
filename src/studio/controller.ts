@@ -1,3 +1,4 @@
+import { installBridge } from '../project/bridge.ts';
 import { resolveEngine } from '../project/engine.ts';
 import { messages } from '../i18n/index.ts';
 import { resolveGameLanguage } from '../i18n/game.ts';
@@ -11,6 +12,7 @@ import { runSuite } from '../execution/suite.ts';
 import { saveReport } from './server.ts';
 import {
   standard,
+  validate,
   captures,
   describeSettings,
   runtime,
@@ -109,6 +111,17 @@ export class Studio {
 
   settings() {
     return describeSettings(this.options.config, this.options.settings);
+  }
+
+  async installBridge(input: Pick<ProjectSettings, 'game' | 'engine' | 'profile'>) {
+    if (this.active) throw Error(messages(this.options.language).wait);
+    this.active = true;
+    try {
+      const settings = validate({ ...this.options.settings, ...input });
+      return await installBridge(runtime(this.options.config, settings));
+    } finally {
+      this.active = false;
+    }
   }
 
   async configure(input: unknown) {

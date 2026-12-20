@@ -1,14 +1,20 @@
 # Gothic E2E Tests
 
+[![npm version](https://img.shields.io/npm/v/@sefaris/gothic-e2e-tests)](https://www.npmjs.com/package/@sefaris/gothic-e2e-tests)
+[![GothicTest bridge](https://img.shields.io/github/v/release/Sefaris/GothicTest?label=GothicTest)](https://github.com/Sefaris/GothicTest/releases/latest)
+[![Build and publish](https://github.com/Sefaris/gothic-e2e-tests/actions/workflows/release.yml/badge.svg?branch=master)](https://github.com/Sefaris/gothic-e2e-tests/actions/workflows/release.yml)
+[![Node.js](https://img.shields.io/node/v/@sefaris/gothic-e2e-tests)](https://nodejs.org/en/download)
+[![License](https://img.shields.io/npm/l/@sefaris/gothic-e2e-tests)](https://github.com/Sefaris/gothic-e2e-tests/blob/master/LICENSE)
+
 Write TypeScript tests that run inside Gothic. Start a new game or load a real save, drive the hero, inspect script state and pause at the step that failed. Gothic E2E Studio includes a test tree, breakpoints, a state inspector and offline HTML reports.
 
-The runner, CLI, report UI and Rust desktop host live in this project. The npm package includes the Studio window and the Windows desktop helper. The GothicTest Union DLL is a separate release.
+The runner, CLI, report UI and Rust desktop host live in this project. The npm package includes the Studio window and the Windows desktop helper. The runner installs the [GothicTest Union DLL](https://github.com/Sefaris/GothicTest) separately for each game folder.
 
 ## Quick start
 
 Use Windows, Node.js 22.18 or newer, and a dedicated copy of the game with Union. Use Gothic I Classic (1.08k_mod) or Gothic II Night of the Raven (2.6 fix). Launch the test installation manually once and finish any first-run dialogs. The generated example uses a save in slot 1. To start without a save, replace `await game.load()` with `await game.newGame()`. Only run trusted test files.
 
-Once the package is published, run this from an empty project directory.
+Start in an empty project directory.
 
 ```powershell
 npx @sefaris/gothic-e2e-tests init
@@ -23,17 +29,24 @@ npx gothic-test init
 
 Initialization adds npm scripts, a TypeScript example, local settings, a shareable template and Git ignore rules. It also installs the [Gothic E2E skill](skills/gothic-e2e/SKILL.md) and links it from `AGENTS.md`. Existing tests and local skill edits are preserved. Use `init --no-install` to prepare files and install dependencies later.
 
-With the game closed, back up any previous test DLL outside `System/Autorun`. Download `GothicTest.dll` directly from the native bridge's GitHub Releases and copy that single file into the game. Keep both runner executables in the npm package.
+## Install or update the bridge
+
+Close the game. Run `npm run tests:studio`, open **Settings** and select the game folder. Click **Install DLL** next to the file checks. For an existing installation, use **Update DLL**. The button applies immediately to the selected folder. Choose a profile and save slot, then click **Save**.
+
+From the command line, use the same command for the first installation and subsequent updates.
 
 ```powershell
-$game = 'D:\Games\Gothic-Test'
-$bridge = './GothicTest.dll'
-New-Item -ItemType Directory -Force "$game/System/Autorun" | Out-Null
-Copy-Item $bridge "$game/System/Autorun/"
-npm run tests:studio
+npx gothic-test install-bridge --game "D:\Games\Gothic-Test"
 ```
 
-Open **Settings** and select Gothic I or Gothic II. Choose a suggested Steam library or use **Browse** to select the root of your test copy. Studio checks the executable, Union, GothicTest.dll, profile and game data. Select the profile and save slot, choose the report folder, then click **Save**. Run the generated test. The browser UI is available with `npm run tests:studio -- --browser`.
+With a game folder saved in Studio, omit `--game`. Add `--check` to compare against the latest release without changing the installation.
+
+```powershell
+npx gothic-test install-bridge --check
+npx gothic-test install-bridge
+```
+
+The installer verifies the SHA-256 digest and x86 DLL format before replacing `System/Autorun/GothicTest.dll`. It keeps the previous file in `System/GothicTest-backups/`. For offline installation, download the DLL from [GothicTest Releases](https://github.com/Sefaris/GothicTest/releases/latest) and copy it to `System/Autorun/`. See the [installation guide](docs/guide.md#set-up-the-installation) for path selection and rollback.
 
 ## Optional Codex skill
 
@@ -72,14 +85,15 @@ See the [API reference](docs/api.md) for commands, assertions, purchasing and ba
 
 ## Commands
 
-| Command                                                | Purpose                                            |
-| ------------------------------------------------------ | -------------------------------------------------- |
-| `npm run tests:list`                                   | Discover specs without launching the game.         |
-| `npm run tests:studio`                                 | Select tests, debug or take control after a run.   |
-| `npm run tests:run -- --headless`                      | Run on a separate Windows desktop.                 |
-| `npm run tests:run -- --headed --grep "Saved game"`    | Watch a group in the game window.                  |
-| `npm run tests:run -- --lang de --screenshots failure` | Generate a German report with failure screenshots. |
-| `npx gothic-test --help`                               | List command-line options.                         |
+| Command                                                | Purpose                                                  |
+| ------------------------------------------------------ | -------------------------------------------------------- |
+| `npm run tests:bridge`                                 | Install or update GothicTest.dll in the configured game. |
+| `npm run tests:list`                                   | Discover specs without launching the game.               |
+| `npm run tests:studio`                                 | Select tests, debug or take control after a run.         |
+| `npm run tests:run -- --headless`                      | Run on a separate Windows desktop.                       |
+| `npm run tests:run -- --headed --grep "Saved game"`    | Watch a group in the game window.                        |
+| `npm run tests:run -- --lang de --screenshots failure` | Generate a German report with failure screenshots.       |
+| `npx gothic-test --help`                               | List command-line options.                               |
 
 ## Project settings
 

@@ -49,6 +49,14 @@ describe('Saved game', () => {
 
 In Studio open **Settings** and pick the game edition. The Steam selector offers library folders from the Windows Steam installation and `steamapps/libraryfolders.vdf`. Installed editions appear first. Suggestions are starting points for selecting a test copy. **Browse** accepts a folder outside Steam. Select the root that contains `System` and `Data`.
 
+Close Gothic and click **Install DLL** or **Update DLL** below the selected game folder. This action writes immediately to that folder, even before you save project settings. The button is available when Studio detects the game executable and Union. Opening Settings, running tests and installing the npm package never trigger a download.
+
+The CLI command `npx gothic-test install-bridge` uses the same installer without discovering or running tests. Newly initialized projects also provide `npm run tests:bridge`. An explicit `--game` overrides `GOTHIC_TEST_GAME`, which overrides the local project setting. Relative command-line paths start at the current directory. Relative settings start at the directory containing the configuration file. Use `--config` to select a different project and `--engine g1` or `--engine g2` to check the edition.
+
+The installer compares the local SHA-256 digest with the DLL in the [latest published release](https://github.com/Sefaris/GothicTest/releases/latest). Matching files are left untouched. A different file, including a custom build, is backed up before replacement. The read-only `--check` option requests release metadata only. It exits with code 0 for a match, 1 for a missing or different file, and 2 for an installation or download error.
+
+To roll back, close the game and copy the desired `.bak` file from `System/GothicTest-backups/` over `System/Autorun/GothicTest.dll`. Use that exact DLL filename and keep all other copies outside `Autorun`.
+
 The checks below the folder show the detected executable, Union loader and resources, the separate `System/Autorun/GothicTest.dll`, the selected profile and core runtime files. Hover over a check for its paths. The CLI runs the same checks before launch. File checks cannot establish whether a mod's world, scripts and save match. The DLL confirms protocol compatibility when it connects.
 
 Studio saves all settings locally in `gothic-test.config.json`. Share the `gothic-test.config.example.json` template through Git. In CI, supply `GOTHIC_TEST_GAME` or `--game`. Use `--resolution 800x600` for one run or change the local preset in Studio. The default is 640×480.

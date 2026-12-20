@@ -1,3 +1,5 @@
+import { installBridge } from './project/bridge.ts';
+import { message } from './errors.ts';
 import { installRunner } from './project/dependency.ts';
 import { installSkill } from './project/skill.ts';
 import { messages } from './i18n/index.ts';
@@ -13,6 +15,8 @@ import { serve } from './studio/server.ts';
 function usage(t: ReturnType<typeof messages>) {
   return `gothic-test init [--no-install]
 gothic-test install-skill
+gothic-test install-bridge [--check] [--game <path>] [--config <file.json>]
+  ${t.bridgeHelp}
 gothic-test list [file|directory] [--grep text]
 gothic-test studio [file|directory] [--browser | --no-open]
 gothic-test test [file|directory]
@@ -36,6 +40,7 @@ gothic-test test [file|directory]
 
 /**
  * Run the CLI from a Node.js script. Test runs set process.exitCode and Studio starts a local server.
+ * Use install-bridge to install or update the DLL without loading any test files. Add --check for a read-only comparison.
  * @param args Arguments after the executable name, typically process.argv.slice(2).
  * @param defaultSpec Test file or directory used when the user omits a path. Defaults to tests.
  * @param defaults Project-specific defaults for a wrapper script. An explicit --config takes precedence.
@@ -51,13 +56,15 @@ export async function runCli(
   } = {},
 ): Promise<void> {
   const command =
-    args[0] && ['test', 'studio', 'list', 'init', 'install-skill'].includes(args[0])
+    args[0] &&
+    ['test', 'studio', 'list', 'init', 'install-skill', 'install-bridge'].includes(args[0])
       ? args[0]
       : undefined;
   const { values, positionals } = parseArgs({
     args: command ? args.slice(1) : args,
     allowPositionals: true,
     options: {
+      check: { type: 'boolean' },
       'no-install': { type: 'boolean' },
       lang: { type: 'string' },
       language: { type: 'string' },
@@ -101,7 +108,9 @@ export async function runCli(
     values.help ||
     !input ||
     positionals.length > 1 ||
-    ((command === 'init' || command === 'install-skill') && positionals.length > 0) ||
+    ((command === 'init' || command === 'install-skill' || command === 'install-bridge') &&
+      positionals.length > 0) ||
+    (values.check && command !== 'install-bridge') ||
     (values['skip-dialogs'] && values['full-dialogs']) ||
     (values['reuse-game'] && values.isolate) ||
     (values.headless && values.headed) ||
@@ -124,7 +133,28 @@ export async function runCli(
     });
     await initProject(process.cwd(), settings);
     if (!values['no-install']) await installRunner(process.cwd());
-    console.log(t.cliInit + ' npm run tests:studio, npm run tests:run, npm run tests:list.');
+    console.log(
+      t.cliInit +
+        ' npm run tests:studio, npm run tests:bridge, npm run tests:run, npm run tests:list.',
+    );
+    return;
+  }
+  const game = values.game ?? process.env.GOTHIC_TEST_GAME;
+  if (command === 'install-bridge') {
+    try {
+      const destination = validate({
+        ...preferred,
+        engine: values.engine ?? preferred.engine,
+        game: game === undefined ? saved.game : resolve(game),
+      });
+      const result = await installBridge(runtime(config, destination), values.check);
+      console.log(result.message + ' · ' + result.target);
+      if (result.backup) console.log(t.bridgeBackup + ' · ' + result.backup);
+      if (!result.current) process.exitCode = 1;
+    } catch (error) {
+      console.error(message(error));
+      process.exitCode = 2;
+    }
     return;
   }
   const suites = await discover(input, values.grep);
@@ -135,7 +165,6 @@ export async function runCli(
     return;
   }
 
-  const game = values.game ?? process.env.GOTHIC_TEST_GAME;
   const settings = validate({
     ...preferred,
     engine: values.engine ?? preferred.engine,

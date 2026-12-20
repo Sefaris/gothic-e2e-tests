@@ -7,11 +7,14 @@ if ($manifest.name -cne '@sefaris/gothic-e2e-tests' -or $manifest.version -cne $
     throw 'Unexpected release package name, version or visibility'
 }
 if ($manifest.repository.url -cne $package.repository.url) { throw 'Incorrect source repository' }
+if (!$manifest.keywords.Count -or $manifest.homepage -cne $package.homepage -or $manifest.bugs.url -cne $package.bugs.url) {
+    throw 'Missing npm discovery or project links'
+}
 if ($env:GOTHIC_RELEASE_VERSION -and (!$env:GITHUB_SHA -or $manifest.releaseCommit -cne $env:GITHUB_SHA)) {
     throw 'Release package does not match the source commit'
 }
 $files = tar.exe -tf $archive
-foreach ($file in 'GothicDesktop.exe','GothicTestStudio.exe','index.d.ts','api/game.d.ts','skills/gothic-e2e/SKILL.md','docs/guide.md') {
+foreach ($file in 'GothicDesktop.exe','GothicTestStudio.exe','index.d.ts','api/game.d.ts','project/bridge.js','project/bridge-release.js','skills/gothic-e2e/SKILL.md','docs/guide.md') {
     if ($files -notcontains "package/$file") { throw "Missing $file" }
 }
 if ($files -match '\.dll$|gothic-test\.config\.json$') { throw 'Unexpected game DLL or local configuration' }
@@ -28,6 +31,8 @@ try {
     foreach ($path in '.agents/skills/gothic-e2e/SKILL.md','AGENTS.md','gothic-test.config.json','gothic-test.config.example.json','tests/hero.spec.ts') {
         if (!(Test-Path -LiteralPath $path)) { throw "Missing $path" }
     }
+    $help = & ./node_modules/.bin/gothic-test.cmd install-bridge --help
+    if ($LASTEXITCODE -or !($help -match 'install-bridge')) { throw 'Missing bridge command' }
     npm.cmd run tests:list
     if ($LASTEXITCODE) { throw 'Example discovery failed' }
 } finally {

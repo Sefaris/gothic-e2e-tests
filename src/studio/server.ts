@@ -75,7 +75,7 @@ export async function serve(studio: Studio) {
           server.close();
           return send('true');
         }
-        if (['start', 'reload', 'settings', 'pick', 'options'].includes(route)) {
+        if (['start', 'reload', 'settings', 'pick', 'options', 'bridge'].includes(route)) {
           try {
             if (route === 'reload') {
               if (await studio.reload()) return send('true');
@@ -90,7 +90,7 @@ export async function serve(studio: Studio) {
               if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error(t.badJson);
               if (route === 'settings') return send(JSON.stringify(await studio.configure(body)));
               const input = body as Record<string, unknown>;
-              if (route === 'options') {
+              if (route === 'options' || route === 'bridge') {
                 const { game, profile, engine = 'auto' } = input;
                 if (
                   typeof game !== 'string' ||
@@ -98,6 +98,11 @@ export async function serve(studio: Studio) {
                   (engine !== 'auto' && engine !== 'g1' && engine !== 'g2')
                 )
                   throw Error(t.badOptions);
+                if (route === 'bridge') {
+                  return send(
+                    JSON.stringify(await studio.installBridge({ game, profile, engine })),
+                  );
+                }
                 return send(
                   JSON.stringify(
                     await gameOptions(studio.options.config, { game, profile, engine }, language),

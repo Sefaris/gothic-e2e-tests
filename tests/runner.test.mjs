@@ -722,6 +722,7 @@ test('init adds npm commands once and leaves existing tests and scripts alone', 
   const { scripts } = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(scripts.test, 'other');
   assert.equal(scripts['tests:studio'], 'gothic-test studio');
+  assert.equal(scripts['tests:bridge'], 'gothic-test install-bridge');
   assert.equal(await readFile(example, 'utf8'), 'custom');
   await writeFile(file, JSON.stringify({ scripts: { 'tests:studio': 'custom' } }));
   await assert.rejects(initProject(folder), /already exists/);

@@ -59,14 +59,16 @@ await Promise.all([
   ),
 ]);
 
-const { name, version, description, license, engines, repository } = JSON.parse(
-  await readFile(join(root, 'package.json'), 'utf8'),
-);
+const { name, version, description, license, engines, repository, homepage, bugs, keywords } =
+  JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const pkg = {
   name,
   version: process.env.GOTHIC_RELEASE_VERSION || version,
   ...(process.env.GOTHIC_RELEASE_VERSION && { releaseCommit: process.env.GITHUB_SHA }),
   repository,
+  homepage,
+  bugs,
+  keywords,
   description,
   license,
   engines,

@@ -15,6 +15,7 @@ export async function initProject(root: string, settings = standard) {
     'tests:studio': 'gothic-test studio',
     'tests:run': 'gothic-test test',
     'tests:list': 'gothic-test list',
+    'tests:bridge': 'gothic-test install-bridge',
   };
   for (const [name, command] of Object.entries(commands)) {
     if (pkg.scripts[name] && pkg.scripts[name] !== command)

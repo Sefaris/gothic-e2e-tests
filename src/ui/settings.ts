@@ -27,6 +27,10 @@ async function postJson(
   route: 'options',
   body: { game: string; profile: string; engine: string },
 ): Promise<GameOptions>;
+async function postJson(
+  route: 'bridge',
+  body: { game: string; profile: string; engine: string },
+): Promise<BridgeResult>;
 async function postJson(route: 'pick', body: { initial: string }): Promise<string | null>;
 async function postJson(route: string, body: unknown): Promise<unknown> {
   const res = await fetch(route, {
@@ -41,6 +45,9 @@ async function postJson(route: string, body: unknown): Promise<unknown> {
 function setupSettings() {
   const box = get('settingsBox');
   const form = get('settingsForm');
+  box.oncancel = (e) => {
+    if (form.inert) e.preventDefault();
+  };
   function field(name: 'skipDialogs' | 'reuseGame' | 'seconds'): HTMLInputElement;
   function field(name: string): HTMLInputElement | HTMLSelectElement;
   function field(name: string) {
@@ -69,7 +76,10 @@ function setupSettings() {
     );
     steamSelect.title = paths.join('\n');
   }
-  function showChecks(data: Pick<GameOptions, 'checks' | 'binary' | 'missing' | 'root'>) {
+  function showChecks(
+    data: Pick<GameOptions, 'checks' | 'binary' | 'missing' | 'root'>,
+    result?: BridgeResult,
+  ) {
     const labels = {
       game: data.binary,
       union: 'Union',
@@ -86,6 +96,40 @@ function setupSettings() {
         return row;
       }),
     );
+    if (data.checks.every((c) => (c.key !== 'game' && c.key !== 'union') || c.ok)) {
+      const installed = data.checks.some((c) => c.key === 'bridge' && c.ok);
+      const button = el(
+        'button',
+        installed ? strings.bridgeUpdate : strings.bridgeInstall,
+        'installBridge',
+      );
+      button.type = 'button';
+      button.title = data.root + '/System/Autorun/GothicTest.dll';
+      button.onclick = async () => {
+        if (form.inert) return;
+        form.inert = true;
+        button.textContent = strings.bridgeBusy;
+        showError('');
+        try {
+          const result = await postJson('bridge', {
+            game: data.root,
+            profile: field('profile').value,
+            engine: field('engine').value,
+          });
+          await scan(result);
+        } catch (e) {
+          showError(reason(e));
+        } finally {
+          form.inert = false;
+          button.textContent = installed ? strings.bridgeUpdate : strings.bridgeInstall;
+        }
+      };
+      const actions = el('div', '', 'bridgeActions');
+      actions.append(button);
+      if (result) actions.append(el('span', result.message, 'bridgeResult'));
+      panel.append(actions);
+      if (result?.backup) panel.append(el('div', strings.bridgeBackup + ' · ' + result.backup));
+    }
     if (data.missing.length)
       panel.append(el('div', strings.missing + ' · ' + data.missing.join(', '), 'problem'));
     else if (data.root !== field('game').value) panel.append(el('div', data.root));
@@ -102,8 +146,10 @@ function setupSettings() {
     );
     field('slot').value = String(selected);
   }
-  async function scan() {
+  async function scan(result?: BridgeResult) {
+    clearTimeout(scanTimer);
     const request = ++version;
+    get('gameCheck').replaceChildren();
     const game = field('game').value.trim(),
       profile = field('profile').value;
     if (!game) {
@@ -121,7 +167,7 @@ function setupSettings() {
       field('profile').replaceChildren(...profiles.map((p) => new Option(p, p)));
       field('profile').value = match || profile;
       slots(data.slots, field('slot').value);
-      showChecks(data);
+      showChecks(data, result);
     } catch (e) {
       if (request === version) showError(reason(e));
     }
@@ -221,7 +267,7 @@ function setupSettings() {
     }
     void scan();
   };
-  field('profile').onchange = field('game').onchange = scan;
+  field('profile').onchange = field('game').onchange = () => scan();
   let scanTimer: ReturnType<typeof setTimeout>;
   field('game').oninput = () => {
     ++version;

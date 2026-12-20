@@ -7,6 +7,21 @@
     "type": "git",
     "url": "git+https://github.com/Sefaris/gothic-e2e-tests.git"
   },
+  "homepage": "https://github.com/Sefaris/gothic-e2e-tests#readme",
+  "bugs": {
+    "url": "https://github.com/Sefaris/gothic-e2e-tests/issues"
+  },
+  "keywords": [
+    "gothic",
+    "gothic-1",
+    "gothic-2",
+    "union",
+    "e2e",
+    "testing",
+    "game-testing",
+    "typescript",
+    "windows"
+  ],
   "private": true,
   "type": "module",
   "engines": {
