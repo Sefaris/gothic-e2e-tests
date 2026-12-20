@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
+import { checkPublicDocs } from './check-docs.ts';
 import { browserScript } from '../src/studio/html.ts';
 
 const { values } = parseArgs({
@@ -45,6 +46,7 @@ await run(
   ],
   { cwd: root },
 );
+checkPublicDocs(folder);
 const ui = join(folder, 'ui');
 await mkdir(ui, { recursive: true });
 await Promise.all([
@@ -57,12 +59,14 @@ await Promise.all([
   ),
 ]);
 
-const { name, version, description, license, engines } = JSON.parse(
+const { name, version, description, license, engines, repository } = JSON.parse(
   await readFile(join(root, 'package.json'), 'utf8'),
 );
 const pkg = {
   name,
-  version,
+  version: process.env.GOTHIC_RELEASE_VERSION || version,
+  ...(process.env.GOTHIC_RELEASE_VERSION && { releaseCommit: process.env.GITHUB_SHA }),
+  repository,
   description,
   license,
   engines,

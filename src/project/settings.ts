@@ -10,7 +10,9 @@ import { promisify } from 'node:util';
 import { basename, dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+/** Valid explicit screenshot policies. Auto resolves to a policy before a session starts. */
 export const captures = ['all', 'manual', 'failure', 'off'] as const;
+/** Capture all steps, manual requests and failures, failures alone, or no screenshots. */
 export type Capture = (typeof captures)[number];
 /** Local settings persisted by Studio. Relative paths resolve from the configuration file. */
 export interface ProjectSettings {
@@ -30,7 +32,7 @@ export interface ProjectSettings {
   slot: number;
   /** Parent folder for timestamped reports and screenshots. */
   out: string;
-  /** Startup and world loading timeout in milliseconds. */
+  /** Startup and world loading timeout in milliseconds, from 1000 to 1800000. Defaults to 90000. */
   timeout: number;
   /** Studio launch mode. CLI test runs default to headless. */
   mode: 'window' | 'headless';

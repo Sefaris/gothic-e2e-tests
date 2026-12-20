@@ -47,6 +47,11 @@ export function describe(title: string, define: () => void): void {
   }
 }
 
+/**
+ * Register a unique test in the current group. The runner awaits the callback during execution.
+ * @param title Local name shown in Studio and combined with parent titles for filtering.
+ * @param fn Receives the test's game, mock tracker and language helpers.
+ */
 function register(title: string, fn: Hook<TestContext>): void {
   const name = [...path.map((group) => group.title), title].join(' › ');
   if (!title.trim() || typeof fn !== 'function' || cases.some((t) => t.name === name))
@@ -54,8 +59,22 @@ function register(title: string, fn: Hook<TestContext>): void {
   cases.push({ name, title, groups: [...path], fn, location: new Error().stack ?? '' });
 }
 
+/** Registration aliases available on both test and it. */
+type RegisterTest = typeof register & {
+  /** Group scenarios synchronously. Equivalent to the named describe export. */
+  describe: typeof describe;
+  /** Run setup once per selected scope, before opening a game. */
+  beforeAll: typeof beforeAll;
+  /** Run teardown once after the selected scope finishes. */
+  afterAll: typeof afterAll;
+  /** Prepare each case with its own game wrapper and mock tracker. */
+  beforeEach: typeof beforeEach;
+  /** Clean up each case before the game session is released. */
+  afterEach: typeof afterEach;
+};
+
 /** Register one scenario. The callback receives a fresh game wrapper, mocks and suite metadata. */
-export const test = Object.assign(register, {
+export const test: RegisterTest = Object.assign(register, {
   describe,
   beforeAll,
   afterAll,
@@ -63,4 +82,4 @@ export const test = Object.assign(register, {
   afterEach,
 });
 /** Alias for {@link test} with the same typed context and lifecycle hooks. */
-export const it = test;
+export const it: RegisterTest = test;

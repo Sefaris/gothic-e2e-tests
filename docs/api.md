@@ -43,12 +43,12 @@ await game.advance(10);
 await expect(health).toBe(before, { timeout: 0 });
 ```
 
-| Observed type | Matchers                                        |
-| ------------- | ----------------------------------------------- |
-| Any           | `toBe` uses strict deep equality                |
-| Number        | `toBeLessThan`, `toBeGreaterThan`               |
-| String        | `toContain` checks a case-sensitive substring   |
-| Array         | `toHaveCount`, `toContain` checks deep equality |
+| Observed type | Matchers                                                                                      |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| Any           | `toBe` uses strict deep equality                                                              |
+| Number        | `toBeLessThan`, `toBeGreaterThan`                                                             |
+| String        | `toContain` checks a case-sensitive substring                                                 |
+| Array         | `toHaveCount` checks length. `toContain` uses `includes()` and compares objects by reference. |
 
 Each failed read advances the game one frame. The default limits are 3000 ms and 180 frames. The first limit reached ends polling. Use `{ timeout: 0 }` to assert an immediate precondition. A successful matcher returns the observed value. Await operations sequentially because one game process accepts one command at a time.
 
@@ -70,6 +70,22 @@ Each failed read advances the game one frame. The default limits are 3000 ms and
 | `pause(label?)`, `screenshot(label?)`                           | Mark a debug breakpoint or request a screenshot under the current capture policy.                   |
 
 Other locators include `npc(instance).field('0.active')`, `item(instance)`, `global(symbol)`, `distanceTo(waypoint)`, `dialog.offers(id)`, `dialog.knows(id)`, `journal.topics()`, `journal.topic(title)`, `journal.status(title)` and `journal.hasEntry(textOrPattern, title?)`. Pass a title or a `TOPIC_` symbol. Text matching for journal entries is case-insensitive for strings and follows the flags of a regular expression.
+
+## Reading a snapshot
+
+Hover over the fields of `GameState`, `TestContext`, `Character`, `TradeState` or `ProjectSettings` in a TypeScript editor for their units, defaults and conditions. A locator evaluates its query again on every read. The snapshot returned by a command records one point in time.
+
+```ts
+const before = await game.state();
+await game.waitFor((state) => state.dialogNpc === 'PC_THIEF', { timeout: 5000 });
+const after = await game.state();
+console.log(before.frame, after.frame, after.choices);
+```
+
+- `world` and `dialogNpc` are script identifiers. `choices` and `hud` contain localized text. Use `dialog.offers(id)` for a script-level choice check.
+- Coordinates are in world units. `distanceTo` measures the horizontal X/Z plane. Y is height. Check `active` before using a distant NPC's position.
+- `hero.oneHanded` is a talent rank in Gothic I and a hit chance in Gothic II. `hero.melee` and `hero.armor` can be null.
+- `trade` is null until a merchant window opens. Narrow the inspected offer by `mode` before accessing barter trays.
 
 ## Trading
 

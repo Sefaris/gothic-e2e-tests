@@ -6,25 +6,43 @@ import type { Game } from './game.ts';
 
 /** A hero or NPC snapshot. Coordinates use the active world's engine units. */
 export interface Character {
+  /** Current hit points. Compare with maxHp after healing or damage. */
   readonly hp: number;
+  /** Hit point cap from the character’s current attributes. */
   readonly maxHp: number;
+  /** Mana currently available for spells. */
   readonly mana: number;
+  /** Maximum mana from the current attributes. */
   readonly maxMana: number;
+  /** Numeric guild ID. Compare with the active scripts’ GIL_* constants. */
   readonly guild: number;
+  /** Current character level, including level zero. */
   readonly level: number;
+  /** Accumulated experience points. Compare before and after the reward. */
   readonly xp: number;
+  /** Unspent learning points available for training. */
   readonly lp: number;
+  /** Current strength attribute, including active bonuses. */
   readonly strength: number;
   /** One-handed talent value in Gothic I, hit chance including equipment in Gothic II. */
   readonly oneHanded: number;
+  /** True when the NPC is currently attached to the loaded world. Distant NPCs may be inactive. */
   readonly active: boolean;
+  /** True when the engine reports the swimming body state. */
   readonly swimming: boolean;
+  /** Numeric engine body state. Use swimming for a portable swim check. */
   readonly bodyState: number;
+  /** Horizontal X position in world units. Inactive NPCs may have no usable position. */
   readonly x: number;
+  /** Vertical position in world units. Higher values are above lower ones. */
   readonly y: number;
+  /** Horizontal Z position in world units. Together with X it defines the walking plane. */
   readonly z: number;
+  /** Snapshot of AI script variables. Read the correct index from a script constant such as AIV_PASSGATE. */
   readonly aivar: readonly number[];
+  /** Whether the engine is configured to draw the model. This does not guarantee visibility on screen. */
   readonly showVisual: boolean;
+  /** Raw dynamic shadow setting from the character’s world object. */
   readonly castDynShadow: number;
 }
 
@@ -32,36 +50,60 @@ export interface Character {
 export type JournalStatus = 'free' | 'running' | 'success' | 'failed' | 'obsolete' | 'unknown';
 /** A journal topic with its localized title and entries in engine order. */
 export interface JournalTopic {
+  /** Localized journal heading as displayed by the game. */
   readonly title: string;
+  /** Whether the log manager stores this as a quest or a note. */
   readonly section: 'mission' | 'note';
+  /** Current quest state. A missing topic is handled separately by journal.status(). */
   readonly status: JournalStatus;
+  /** Localized entry text in the order returned by the log manager. */
   readonly entries: readonly string[];
 }
 
 /** Snapshot after one game command. Use a locator to track values over time. */
 export interface GameState {
+  /** Current in-game day counter, as reported by the engine. */
   readonly day: number;
+  /** Hour of the in-game day, from 0 to 23. */
   readonly hour: number;
+  /** Minute within the current in-game hour, from 0 to 59. */
   readonly minute: number;
   /** Frames rendered by this session since the last load or new game. */
   readonly frame: number;
+  /** World identifier reported by the active game, for example WORLD or NEWWORLD. */
   readonly world: string;
-  readonly hero: Character & { readonly melee: string | null; readonly armor: string | null };
+  /** Hero attributes, position and equipped items at the time of this snapshot. */
+  readonly hero: Character & {
+    /** Equipped melee weapon instance, or null when unarmed. */
+    readonly melee: string | null;
+    /** Equipped armor instance, or null when no armor is worn. */
+    readonly armor: string | null;
+  };
+  /** Up to 128 text lines from the game’s UI tree. Use screenshots to check visible rendering. */
   readonly hud: readonly string[];
+  /** Script instance name of the NPC in focus, or null when no NPC is targeted. */
   readonly focus: string | null;
+  /** True while the hero’s inventory is open. */
   readonly inventoryOpen: boolean;
   /** Active merchant window. Returns null during ordinary dialogue. */
   readonly trade: 'barter' | 'gold' | null;
+  /** Whether a conversation is in progress, including speech and merchant interactions. */
   readonly dialog: boolean;
+  /** Instance of the current conversation partner, or null outside a conversation. */
   readonly dialogNpc: string | null;
+  /** Name of the active dialogue information record, or null if none is active. */
   readonly dialogInfo: string | null;
   /** True while the player can choose a dialogue response. */
   readonly selecting: boolean;
+  /** Localized lines in the active choice window. Select answers using script IDs with dialog.choose(). */
   readonly choices: readonly string[];
   /** Whether the renderer supplied a Direct3D frame for capture. */
   readonly dxFrame: boolean;
+  /** Whether physics simulation is enabled for the hero. */
   readonly physics: boolean;
+  /** Whether the hero checks collisions against static world geometry. */
   readonly staticCollision: boolean;
+  /** Whether the hero checks collisions against dynamic world objects. */
   readonly dynamicCollision: boolean;
 }
 
@@ -106,22 +148,27 @@ export type Key =
   | '2'
   | '3';
 
+/** Add a parent key to the supported nested paths of its value. */
 type Append<K extends string, T> = K | `${K}.${Path<T>}`;
+/** Valid dotted paths into a snapshot, including numeric array indices. */
 export type Path<T> = T extends readonly (infer U)[]
   ? Append<`${number}`, U>
   : T extends object
     ? { [K in keyof T & string]: Append<K, T[K]> }[keyof T & string]
     : never;
 
+/** Resolve one locator path component, including an array index. */
 type Value<T, K extends string> = T extends readonly (infer U)[]
   ? U
   : K extends keyof T
     ? T[K]
     : never;
+/** Type of the value at a dotted path in a locator. */
 export type At<T, P extends string> = P extends `${infer K}.${infer Tail}`
   ? At<Value<T, K>, Tail>
   : Value<T, P>;
 
+/** Compare a value to the expected operand and resolve to the actual observed value. */
 type Match<T, V> = (wanted: V, options?: WaitOptions) => Promise<T>;
 /** Only operations supported by the locator's value type are exposed. */
 export type Matchers<T> = {
@@ -143,7 +190,7 @@ export type Matchers<T> = {
     : unknown) &
   (T extends readonly (infer U)[]
     ? {
-        /** Wait for an element that is deeply equal to the expected value. */
+        /** Wait for an array element using includes(). Objects match by reference. */
         toContain: Match<T, U>;
         /** Wait for the exact array length. */
         toHaveCount: Match<T, number>;
@@ -153,14 +200,20 @@ export type Matchers<T> = {
 /** Input is held for rendered game frames, independently of desktop focus. */
 export interface Keyboard {
   /** Press a supported key for 1–300 frames. The default is one frame. */
-  press(key: Key | Uppercase<Key>, options?: { frames?: number }): Promise<GameState>;
+  press(
+    key: Key | Uppercase<Key>,
+    options?: {
+      /** Hold for 1–300 rendered frames. One additional frame is rendered after release. */
+      frames?: number;
+    },
+  ): Promise<GameState>;
 }
 
 /** Dialogue identifiers are Daedalus symbols from the active game scripts. */
 export interface Dialogue {
-  /** Start a conversation with a nearby NPC and wait for choices or its end. */
+  /** Start a conversation with a nearby NPC and wait for a choice, merchant window or dialogue end. */
   talk(npc: string): Promise<GameState>;
-  /** Select an available info symbol and wait for the next decision or dialogue end. */
+  /** Select an available info symbol and wait for the next choice, merchant window or dialogue end. */
   choose(option: string): Promise<GameState>;
   /** Check whether the player can currently select this response. */
   offers(option: string): Locator<boolean>;
@@ -180,66 +233,108 @@ export interface Journal {
   hasEntry(text: string | RegExp, title?: string): Locator<boolean>;
 }
 
+/** Synchronous result or a promise for the same result. */
 export type Awaitable<T> = T | Promise<T>;
 /** Metadata available to suite hooks even before a game process exists. */
 export interface SuiteContext {
+  /** Resolved edition for this run. Use g1 for Classic and g2 for Night of the Raven. */
   readonly engine: Engine;
+  /** Language used for Studio and the report. */
   readonly language: Language;
+  /** Game text language after detection. An unresolved auto uses the system code page. */
   readonly gameLanguage: GameLanguage;
   /** Pick a game string. Fall back to the interface language if detection was inconclusive. */
   readonly text: <T>(translations: Localized<T>) => T;
+  /** Configured save slot used by game.load() when called without arguments. */
   readonly slot: number;
+  /** INI filename selected from the game’s System directory. */
   readonly profile: string;
-  /** Number of selected tests in this scope. */
+  /** Selected count for the current scope in suite hooks, or the full run in a test. */
   readonly total: number;
 }
 /** Each selected test receives a new Game wrapper and a scoped Node.js mock tracker. */
 export interface TestContext extends SuiteContext {
+  /** Full scenario title including enclosing groups, as shown in the report. */
   readonly name: string;
+  /** Session for this test. Start with load() or newGame() before reading the world. */
   readonly game: Game;
+  /** Node.js mock tracker for test-side functions. The runner resets it between tests. */
   readonly mock: typeof mock;
 }
+/** Setup or teardown callback bound to a suite or an individual test. */
 export type Hook<C> = (context: C) => Awaitable<void>;
+/** Registered lifecycle callbacks for a file or describe group, in registration order. */
 export interface Hooks {
+  /** Callbacks run once when the selected scope begins. */
   beforeAll: Hook<SuiteContext>[];
+  /** Callbacks run once when the selected scope ends, including after setup errors. */
   afterAll: Hook<SuiteContext>[];
+  /** Setup callbacks run for each selected case, outermost scope first. */
   beforeEach: Hook<TestContext>[];
+  /** Cleanup callbacks run for each selected case, innermost scope first. */
   afterEach: Hook<TestContext>[];
 }
+/** A describe block retained by each scenario declared inside it. */
 export interface Group {
+  /** Title of this group only, excluding parent names. */
   title: string;
+  /** Lifecycle hooks declared directly in this group. */
   hooks: Hooks;
 }
+/** Registered test definition before execution. */
 export interface Spec {
+  /** Full test path including parent groups. Used for filtering and reporting. */
   name: string;
+  /** Local title supplied to test() or it(). */
   title?: string;
+  /** Enclosing groups, ordered from outermost to innermost. */
   groups?: readonly Group[];
+  /** Callback invoked with this test’s session and mock tracker. */
   fn: Hook<TestContext>;
+  /** Registration stack used to map the scenario to its source line in Studio. */
   location?: string;
 }
+/** Optional controls for a low-level report step. */
 export interface StepFlags {
+  /** Request a pause before the operation when debugging. */
   pause?: boolean;
+  /** Receives the report image filename, or undefined when capture is skipped. */
   screenshot?: (path: string | undefined) => void;
 }
 
+/** Record one operation with its title and result. Await each operation before starting the next. */
 export type Step = <T>(name: string, run: () => Awaitable<T>, flags?: StepFlags) => Promise<T>;
+/** Send one command to the bridge. The caller validates the decoded response. */
 export type Request = (command: string) => Promise<unknown>;
 /** A stack in a merchant's inventory or in a Classic barter tray. */
 export interface TradeItem {
+  /** Daedalus item instance used by trade.item(), buy(), sell(), request() and offer(). */
   readonly instance: string;
+  /** Number of units in this stack. The merchant may have several stacks of one item. */
   readonly amount: number;
   /** Base item value before merchant-specific multipliers. */
   readonly value: number;
 }
 
 /** Narrow on mode before inspecting Gothic I's two barter trays. */
-export type TradeState = { readonly stock: readonly TradeItem[] } & (
-  | { readonly mode: 'gold' }
+export type TradeState = {
+  /** Stacks currently available in the merchant window, excluding goods in the barter tray. */
+  readonly stock: readonly TradeItem[];
+} & (
   | {
+      /** Gothic II settles each accepted purchase or sale immediately in gold. */
+      readonly mode: 'gold';
+    }
+  | {
+      /** Gothic I holds both trays until the merchant accepts or the exchange is reset. */
       readonly mode: 'barter';
+      /** Goods moved from merchant stock into the pending exchange. */
       readonly requested: readonly TradeItem[];
+      /** Payment moved from the hero’s inventory into the pending exchange. */
       readonly offered: readonly TradeItem[];
+      /** Engine valuation of all goods requested from the merchant. */
       readonly requestedValue: number;
+      /** Engine valuation of the hero’s offer. Compare with requestedValue before accepting. */
       readonly offeredValue: number;
     }
 );

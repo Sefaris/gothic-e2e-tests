@@ -34,11 +34,22 @@ gothic-test test [file|directory]
   --out <directory>           ${t.output}`;
 }
 
+/**
+ * Run the CLI from a Node.js script. Test runs set process.exitCode and Studio starts a local server.
+ * @param args Arguments after the executable name, typically process.argv.slice(2).
+ * @param defaultSpec Test file or directory used when the user omits a path. Defaults to tests.
+ * @param defaults Project-specific defaults for a wrapper script. An explicit --config takes precedence.
+ * @example
+ * await runCli(['list', '--grep', 'Inventory']);
+ */
 export async function runCli(
   args: string[],
   defaultSpec = 'tests',
-  defaults: { config?: string } = {},
-) {
+  defaults: {
+    /** Path to the default configuration file, relative to the working directory. */
+    config?: string;
+  } = {},
+): Promise<void> {
   const command =
     args[0] && ['test', 'studio', 'list', 'init', 'install-skill'].includes(args[0])
       ? args[0]

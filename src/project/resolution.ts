@@ -1,3 +1,4 @@
+/** Game width and height in pixels, for example `640x480`. Settings accept 640×480 through 5120×2880. */
 export type Resolution = `${number}x${number}`;
 
 export function isResolution(value: unknown): value is Resolution {

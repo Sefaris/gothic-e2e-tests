@@ -1,39 +1,47 @@
 name: Release Gothic E2E
 on:
   push:
-    tags: ['v*.*.*']
+    branches: [master]
 
 permissions:
   contents: read
-concurrency: release-${{ github.ref }}
+
+# Serialize version selection through publication, including closely spaced pushes.
+concurrency:
+  group: gothic-e2e-publish
+  queue: max
 
 jobs:
-  build:
-    uses: ./.github/workflows/ci.yml
-  release:
-    needs: build
-    runs-on: windows-latest
-    permissions:
-      contents: write
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      published: ${{ steps.plan.outputs.published }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
         with:
-          name: gothic-e2e-windows
-          path: release
-      - name: Verify the tag and create a draft GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $archive = Get-Item -LiteralPath "release/sefaris-gothic-e2e-tests-$($env:GITHUB_REF_NAME.TrimStart('v')).tgz" -ErrorAction Stop
-          $manifest = tar.exe -xOf $archive.FullName package/package.json | ConvertFrom-Json
-          if ("v$($manifest.version)" -cne $env:GITHUB_REF_NAME -or $manifest.name -cne '@sefaris/gothic-e2e-tests') { throw 'Unexpected release package or tag' }
-          gh release create $env:GITHUB_REF_NAME $archive.FullName release/gothic-e2e-skill.zip --repo $env:GITHUB_REPOSITORY --verify-tag --draft --generate-notes
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Choose the next available stable version
+        id: plan
+        run: node scripts/release-version.ts >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
   npm:
-    if: vars.PUBLISH_TO_NPM == 'true'
-    needs: release
+    needs: [version, build]
+    if: needs.version.outputs.published == 'false'
     environment: npm
     runs-on: windows-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
@@ -41,13 +49,43 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+          registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: actions/download-artifact@v8
         with:
           name: gothic-e2e-windows
           path: release
-      - name: Publish the verified tarball using npm trusted publishing
+      - name: Publish the tested tarball
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NODE_AUTH_TOKEN }}
         run: |
-          $archive = Get-Item -LiteralPath "release/sefaris-gothic-e2e-tests-$($env:GITHUB_REF_NAME.TrimStart('v')).tgz" -ErrorAction Stop
-          npm publish $archive.FullName --access public --provenance --ignore-scripts
+          $archive = Get-Item -LiteralPath "release/sefaris-gothic-e2e-tests-$env:RELEASE_VERSION.tgz" -ErrorAction Stop
+          npm publish $archive.FullName --access public --tag latest --provenance --ignore-scripts
+
+  draft:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: gothic-e2e-windows
+          path: release
+      - name: Draft a GitHub release independently of npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tag="v$RELEASE_VERSION"
+          if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" == true ]]; then
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+              gh release upload "$tag" --repo "$GITHUB_REPOSITORY" release/* --clobber
+            fi
+          else
+            gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --generate-notes
+          fi

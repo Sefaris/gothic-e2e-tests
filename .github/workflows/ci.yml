@@ -2,9 +2,14 @@ name: Check Gothic E2E
 on:
   pull_request:
   push:
-    branches: ['**']
+    branches-ignore: [master]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        description: npm version selected for this push
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -13,6 +18,8 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      GOTHIC_RELEASE_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:

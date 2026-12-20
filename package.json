@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "description": "Typed end-to-end tests, interactive debugging and offline reports for Gothic I and Gothic II.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sefaris/gothic-e2e-tests.git"
+  },
   "private": true,
   "type": "module",
   "engines": {

@@ -13,11 +13,14 @@ export function field<T, P extends Path<T>>(object: T, path: P): At<T, P> {
 
 /** A lazy query bound to a game session. Pass it to {@link expect} to wait for a matching value. */
 export class Locator<T> {
+  /** Session that advances frames between unsuccessful assertions. */
   readonly game: Game;
+  /** Human-readable query label used in the report and timeout errors. */
   readonly name: string;
   /** Read directly for a composed locator. Use value() for a standalone step. */
   readonly read: () => Promise<T>;
 
+  /** Build a custom locator from a session, a report label and a repeatable read function. */
   constructor(game: Game, name: string, read: () => Promise<T>) {
     this.game = game;
     this.name = name;
@@ -27,7 +30,11 @@ export class Locator<T> {
   value(): Promise<T> {
     return this.game.step(this.name, this.read);
   }
-  /** Select a typed subfield such as `0.active` on a collection of NPCs. */
+  /**
+   * Select a typed subfield. A missing field throws when read.
+   * @example
+   * await expect(game.npc('PC_THIEF').field('0.active')).toBe(true);
+   */
   field<P extends Path<T>>(path: P): Locator<At<T, P>> {
     return new Locator(this.game, this.name + '.' + path, async () =>
       field<T, P>(await this.read(), path),

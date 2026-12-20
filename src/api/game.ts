@@ -26,11 +26,17 @@ interface Queries {
   knows: boolean;
 }
 
+/** Controls for a custom Game transport. Most tests use the wrapper supplied by the runner. */
 interface Playback {
+  /** Whether a visible window is driving playback and intermediate state updates. */
   headed?: boolean;
+  /** Default slot for load(). Falls back to slot 1. */
   slot?: number;
+  /** Evaluate before each dialogue tick so Studio can change the setting during speech. */
   skipDialogs?: () => boolean;
+  /** Return true to interrupt long dialogue and assertion loops. */
   stopped?: () => boolean;
+  /** Observe state updates in a visible run, including intermediate dialogue frames. */
   onState?: (state: GameState) => void;
 }
 
@@ -159,7 +165,13 @@ export class Game {
   newGame(): Promise<GameState> {
     return this.action('newgame');
   }
-  /** Load slot 1–20 and return its first ready frame. Omitting the slot uses the project setting. */
+  /**
+   * Load a save and return the first ready snapshot. This resets the frame counter.
+   * @param slot Slot from 1 to 20. Defaults to the project slot.
+   * @throws If the slot is empty or the world cannot be loaded.
+   * @example
+   * beforeEach(async ({ game }) => { await game.load(); });
+   */
   load(slot = this.playback.slot ?? 1): Promise<GameState> {
     return this.action('load ' + bounded(slot, 20));
   }
@@ -167,7 +179,7 @@ export class Game {
   advance(frames = 1): Promise<GameState> {
     return this.action('advance ' + bounded(frames, 300));
   }
-  /** Skip ahead on the world clock without healing or changing quest variables. */
+  /** Set the in-game clock (00:00–23:59). An earlier time advances to the next day. */
   waitUntil(hour: number, minute = 0): Promise<GameState> {
     return this.action('waituntil ' + bounded(hour, 23, 0) + ' ' + bounded(minute, 59, 0));
   }
@@ -184,11 +196,19 @@ export class Game {
     return this.action('state');
   }
   /** Teleport to a named waypoint and settle for 60 frames by default. Finish any dialogue first. */
-  gotoWaypoint(wp: string, { settleFrames }: { settleFrames?: number } = {}): Promise<GameState> {
+  gotoWaypoint(
+    wp: string,
+    {
+      settleFrames,
+    }: {
+      /** Frames to simulate after teleporting, from 1 to 300. Defaults to 60. */
+      settleFrames?: number;
+    } = {},
+  ): Promise<GameState> {
     const wait = settleFrames === undefined ? '' : ' ' + bounded(settleFrames, 300);
     return this.action('goto ' + identifier(wp) + wait);
   }
-  /** Place the hero at integer world coordinates and refresh nearby NPCs. */
+  /** Place the hero at integer world coordinates (±1,000,000) and render 20 frames. Y is the height. */
   gotoPosition({ x, y, z }: Pick<Character, 'x' | 'y' | 'z'>): Promise<GameState> {
     return this.action('place ' + [x, y, z].map((n) => bounded(n, 1000000, -1000000)).join(' '));
   }
@@ -219,7 +239,12 @@ export class Game {
     return this.step(name, () => {}, { pause: true });
   }
 
-  /** Locate a typed snapshot field such as `hero.hp`. Each read fetches fresh state. */
+  /**
+   * Locate a typed snapshot field. Each read fetches fresh state.
+   * @param path A dotted path into GameState, including array indices.
+   * @example
+   * await expect(game.locator('hero.hp')).toBeGreaterThan(0);
+   */
   locator<P extends Path<GameState>>(path: P): Locator<At<GameState, P>> {
     return new Locator(this, path, async () => field(await this.update('state'), path));
   }
@@ -249,7 +274,14 @@ export class Game {
   global(name: string): Locator<number> {
     return this.query('global', name);
   }
-  /** Write a mutable Daedalus int in the loaded game and verify its value. */
+  /**
+   * Force a signed 32-bit Daedalus integer and verify the result. The report flags the intervention.
+   * @param name Writable global symbol from the active profile.
+   * @param value Integer from -2147483648 to 2147483647.
+   * @returns The value confirmed by the game. No quest actions or rewards are triggered by the runner.
+   * @example
+   * await game.setVar('KAPITEL', 2);
+   */
   setVar(name: string, value: number): Promise<number> {
     const key = identifier(name);
     bounded(value, 2147483647, -2147483648);
@@ -263,12 +295,20 @@ export class Game {
   setGlobal(name: string, value: number): Promise<number> {
     return this.setVar(name, value);
   }
-  /** Locate the hero’s distance to a waypoint in world units. */
+  /** Locate the horizontal X/Z distance to a waypoint in world units. Height is ignored. */
   distanceTo(wp: string): Locator<number> {
     return this.query('distance', wp);
   }
 
-  /** Read successive snapshots until the predicate succeeds or a polling limit is reached. */
+  /**
+   * Read successive snapshots until the predicate succeeds or a polling limit is reached.
+   * @param predicate Return true when the snapshot satisfies the condition.
+   * @param options Stop at the first elapsed time or frame limit.
+   * @returns The first matching snapshot.
+   * @throws If the condition is still false when a limit is reached.
+   * @example
+   * await game.waitFor(state => state.dialogNpc === 'PC_THIEF', { timeout: 5000 });
+   */
   waitFor(
     predicate: (s: GameState) => Awaitable<boolean>,
     options?: WaitOptions,

@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Added merchant stock inspection, immediate purchases and sales in Gothic II, and barter offers, resets and acceptance in Gothic I.
-- Added TypeScript API documentation, editor JSDoc, ESLint, Prettier, game-independent CI and tag-based release packaging.
+- Added TypeScript API documentation, editor JSDoc, ESLint, Prettier, game-independent CI and a build check for missing public documentation.
+- Publish the tested Windows package to npm after a successful push to `master`. GitHub drafts are independent.
 - Added a project-local Codex skill and AGENTS.md to `init`, plus `install-skill` and a standalone skill ZIP.
 
 - Added Steam library suggestions, manual selection and installation checks for both game editions.

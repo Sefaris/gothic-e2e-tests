@@ -23,11 +23,11 @@ npx gothic-test init
 
 Initialization adds npm scripts, a TypeScript example, local settings, a shareable template and Git ignore rules. It also installs the [Gothic E2E skill](skills/gothic-e2e/SKILL.md) and links it from `AGENTS.md`. Existing tests and local skill edits are preserved. Use `init --no-install` to prepare files and install dependencies later.
 
-With the game closed, back up any previous test DLL outside `System/Autorun`. Extract the separate GothicTest x86 release and install its DLL. Keep both runner executables in the npm package.
+With the game closed, back up any previous test DLL outside `System/Autorun`. Download `GothicTest.dll` directly from the native bridge's GitHub Releases and copy that single file into the game. Keep both runner executables in the npm package.
 
 ```powershell
 $game = 'D:\Games\Gothic-Test'
-$bridge = './GothicTest/System/Autorun/GothicTest.dll'
+$bridge = './GothicTest.dll'
 New-Item -ItemType Directory -Force "$game/System/Autorun" | Out-Null
 Copy-Item $bridge "$game/System/Autorun/"
 npm run tests:studio
@@ -146,7 +146,7 @@ The first command builds `native/GothicTestStudio.exe` and `native/GothicDesktop
 | `src/i18n`             | Typed translation catalogs and game language detection               |
 | `studio`               | Rust desktop shell, WebView2 integration and isolated desktop helper |
 
-Run `npm run format` to apply Prettier, `npm run lint` for ESLint and `npm run check` for formatting, lint, type checks and tests. The [release guide](docs/releasing.md) covers GitHub Actions, local game tests, standalone archives and optional npm publishing.
+Run `npm run format` to apply Prettier, `npm run lint` for ESLint and `npm run check` for formatting, lint, type checks and tests. The [release guide](docs/releasing.md) covers GitHub Actions, local game tests, standalone archives and automatic npm publishing from `master`.
 
 ## License
 

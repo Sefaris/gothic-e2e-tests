@@ -1,6 +1,15 @@
 $ErrorActionPreference = 'Stop'
 $package = Get-Content -Raw package.json | ConvertFrom-Json
-$archive = (Get-Item -LiteralPath "dist/sefaris-gothic-e2e-tests-$($package.version).tgz").FullName
+$version = if ($env:GOTHIC_RELEASE_VERSION) { $env:GOTHIC_RELEASE_VERSION } else { $package.version }
+$archive = (Get-Item -LiteralPath "dist/sefaris-gothic-e2e-tests-$version.tgz").FullName
+$manifest = tar.exe -xOf $archive package/package.json | ConvertFrom-Json
+if ($manifest.name -cne '@sefaris/gothic-e2e-tests' -or $manifest.version -cne $version -or $manifest.private) {
+    throw 'Unexpected release package name, version or visibility'
+}
+if ($manifest.repository.url -cne $package.repository.url) { throw 'Incorrect source repository' }
+if ($env:GOTHIC_RELEASE_VERSION -and (!$env:GITHUB_SHA -or $manifest.releaseCommit -cne $env:GITHUB_SHA)) {
+    throw 'Release package does not match the source commit'
+}
 $files = tar.exe -tf $archive
 foreach ($file in 'GothicDesktop.exe','GothicTestStudio.exe','index.d.ts','api/game.d.ts','skills/gothic-e2e/SKILL.md','docs/guide.md') {
     if ($files -notcontains "package/$file") { throw "Missing $file" }

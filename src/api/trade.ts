@@ -49,13 +49,14 @@ function isTrade(value: unknown): value is TradeState {
 /**
  * Controls a real merchant window. Gothic II charges gold immediately, while
  * Gothic I holds the two sides of an offer until acceptance or cancellation.
- * An attempted transfer may be refused. Assert the resulting inventories.
+ * Counts default to one unit and must fit one stack (1–10000). A merchant can refuse a transfer. Assert the resulting inventories.
  */
 export class Trade {
   private readonly game: Game;
   private readonly read: Request;
   private readonly act: (command: string) => Promise<GameState>;
 
+  /** Bind trade commands to an existing session. In scenarios use game.trade directly. */
   constructor(game: Game, read: Request, act: (command: string) => Promise<GameState>) {
     this.game = game;
     this.read = read;
@@ -93,32 +94,39 @@ export class Trade {
     return this.act(op + ' ' + identifier(instance) + ' ' + bounded(count, 10000));
   }
 
-  /** Gothic II. Attempt an immediate purchase with gold. */
-  buy(instance: string, count = 1) {
+  /**
+   * Gothic II. Attempt an immediate purchase with gold.
+   * @param instance Script identifier in the merchant's stock.
+   * @param count Units to buy from one stack. Defaults to one.
+   * @returns Game state after the attempt. Check inventory and gold to confirm success.
+   * @example
+   * await game.trade.buy('ITFO_WINE', 2);
+   */
+  buy(instance: string, count = 1): Promise<GameState> {
     return this.transfer('buy', instance, count);
   }
   /** Gothic II. Attempt an immediate sale at the merchant's buying rate. */
-  sell(instance: string, count = 1) {
+  sell(instance: string, count = 1): Promise<GameState> {
     return this.transfer('sell', instance, count);
   }
   /** Gothic I. Move goods from the merchant to the requested tray. */
-  request(instance: string, count = 1) {
+  request(instance: string, count = 1): Promise<GameState> {
     return this.transfer('request', instance, count);
   }
   /** Gothic I. Move the hero's goods to the offered tray. */
-  offer(instance: string, count = 1) {
+  offer(instance: string, count = 1): Promise<GameState> {
     return this.transfer('offer', instance, count);
   }
   /** Gothic I. Ask the merchant to settle the exchange. A rejected offer leaves the window open. */
-  accept() {
+  accept(): Promise<GameState> {
     return this.act('accepttrade');
   }
   /** Gothic I. Return both pending trays to their owners. */
-  reset() {
+  reset(): Promise<GameState> {
     return this.act('resettrade');
   }
   /** Close the window and discard pending barter offers. Completed transactions stand. */
-  close() {
+  close(): Promise<GameState> {
     return this.act('closetrade');
   }
 }

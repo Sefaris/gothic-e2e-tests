@@ -1,9 +1,12 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-const engines = { g1: 'Gothic.exe', g2: 'Gothic2.exe' } as const;
-export type Engine = keyof typeof engines;
+/** Resolved game edition. g1 selects Gothic I Classic and g2 selects Gothic II Night of the Raven. */
+export type Engine = 'g1' | 'g2';
+/** Choose an edition or detect it from System. Auto prefers Gothic II when both executables exist. */
 export type EngineSetting = Engine | 'auto';
+
+const engines = { g1: 'Gothic.exe', g2: 'Gothic2.exe' } as const satisfies Record<Engine, string>;
 
 export function executable(system: string, engine: Engine) {
   if (engine === 'g1' && existsSync(join(system, 'GothicMod.exe'))) return 'GothicMod.exe';
