@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 — 2026-12-21
+
+### Fixed
+
+- Headless tests now disable sound effects and music at engine startup in Gothic I and Gothic II. Windowed tests still use the game's audio settings. The fix is in the runner's desktop helper and requires no DLL update.
+
 ## 0.1.1 — 2026-12-20
 
 ### Bridge installation and updates

@@ -76,7 +76,9 @@ test('enters the starting world', async ({ game }) => {
 });
 ```
 
-The INI profile supplies the initial world in `[SETTINGS]`. Scripts, waypoints, items and dialogue identifiers vary across editions and mods. In Gothic I the one-handed value is a talent rank. Gothic II reports a hit chance. Headless runs omit videos and silence the game. Use a game window for audio and cinematics.
+The INI profile supplies the initial world in `[SETTINGS]`. Scripts, waypoints, items and dialogue identifiers vary across editions and mods. In Gothic I the one-handed value is a talent rank. Gothic II reports a hit chance.
+
+Headless runs launch the game with `-zNoSound -zNoMusic` and skip video playback. These switches apply only to the test process. Windowed runs use the game's normal audio settings. If a custom `GOTHIC_TEST_DESKTOP` path points to an older helper, update that executable or unset the override to use the bundled helper.
 
 ## Inspect game state
 

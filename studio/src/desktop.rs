@@ -33,6 +33,11 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+fn headless_command_line(exe: &str, args: &[String]) -> Vec<u16> {
+    // Both engines read the z-prefixed switches before the bridge reaches the menu.
+    wide(&format!("{exe} {} -zNoSound -zNoMusic", args.join(" ")))
+}
+
 fn run_game(id: &str, engine: &str, args: &[String]) -> Result<u32> {
     let Some(exe) = executable(engine) else {
         return Ok(2);
@@ -54,7 +59,7 @@ fn run_game(id: &str, engine: &str, args: &[String]) -> Result<u32> {
     env::set_var("GOTHIC_TEST_HEADLESS", "1");
     let desktop = format!("GothicTest-{id}");
     let mut name = wide(&desktop);
-    let mut line = wide(&format!("{exe} {} -nosound -nomusic", args.join(" ")));
+    let mut line = headless_command_line(exe, args);
     // Keep both UTF-16 buffers alive through CreateProcessW. Owned drops the job
     // and its child before the isolated desktop, even on an early return.
     unsafe {
@@ -127,6 +132,17 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disables_effects_and_music_at_engine_startup() {
+        let args = ["-game:GothicGame.ini".into(), "-zRes:640,480,32".into()];
+        for engine in ["g1", "g1mod", "g2"] {
+            let exe = executable(engine).unwrap();
+            let expected =
+                format!("{exe} -game:GothicGame.ini -zRes:640,480,32 -zNoSound -zNoMusic");
+            assert_eq!(headless_command_line(exe, &args), wide(&expected));
+        }
+    }
 
     #[test]
     fn only_known_engines_and_local_profile_names() {
