@@ -322,7 +322,8 @@ function renderCatalog() {
         labels[status] +
           (result?.ms == null ? '' : ' · ' + duration(result.ms)) +
           (result?.forced ? ' · ' + strings.forced : '') +
-          (result?.simulatedKills ? ' · ' + strings.kills + ' ' + result.simulatedKills : ''),
+          (result?.simulatedKills ? ' · ' + strings.kills + ' ' + result.simulatedKills : '') +
+          (result?.simulatedHits ? ' · ' + strings.hits + ' ' + result.simulatedHits : ''),
         status,
       );
       note.prepend(icon(status));

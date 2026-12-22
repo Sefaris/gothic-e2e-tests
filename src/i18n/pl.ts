@@ -92,6 +92,7 @@ export const pl = {
   select: 'Zaznacz',
   forced: 'wymuszenie',
   kills: 'symulowane zabicia',
+  hits: 'symulowane ciosy',
   slotShort: 'Slot',
   handedOff: 'Przekazano grę',
   success: 'Zaliczono',

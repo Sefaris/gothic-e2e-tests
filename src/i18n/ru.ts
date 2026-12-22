@@ -92,6 +92,7 @@ export const ru = {
   select: 'Выбрать',
   forced: 'состояние задано',
   kills: 'имитации убийств',
+  hits: 'имитации ударов',
   slotShort: 'Слот',
   handedOff: 'Управление передано',
   success: 'Пройдено',

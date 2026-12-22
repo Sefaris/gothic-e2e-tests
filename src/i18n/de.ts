@@ -92,6 +92,7 @@ export const de = {
   select: 'Auswählen',
   forced: 'Erzwungener Zustand',
   kills: 'simulierte Kills',
+  hits: 'simulierte Treffer',
   slotShort: 'Platz',
   handedOff: 'Spiel übergeben',
   success: 'Bestanden',

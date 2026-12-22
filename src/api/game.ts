@@ -191,6 +191,26 @@ export class Game {
   simulateKill(monster: string): Promise<GameState> {
     return this.action('simulatekill ' + identifier(monster));
   }
+  /** Simulate a high damage hit on a nearby NPC, including talking opponents. Check the outcome separately. */
+  simulateHit(npc: string): Promise<GameState> {
+    return this.action('simulatehit ' + identifier(npc));
+  }
+  /** Pick up an existing loose item within 350 world units. */
+  takeItem(instance: string): Promise<GameState> {
+    return this.action('take ' + identifier(instance));
+  }
+  /** Transfer one item from the nearest dead or unconscious NPC carrying it within 600 world units. */
+  lootItem(instance: string): Promise<GameState> {
+    return this.action('loot ' + identifier(instance));
+  }
+  /** Use an item the hero already owns. The animation can take several frames. */
+  useItem(instance: string): Promise<GameState> {
+    return this.action('useitem ' + identifier(instance));
+  }
+  /** Start interacting with a nearby object such as an alchemy bench by its scheme name. */
+  useMob(scheme: string): Promise<GameState> {
+    return this.action('usemob ' + identifier(scheme));
+  }
   /** Read a fresh snapshot without advancing the simulation. */
   state(): Promise<GameState> {
     return this.action('state');

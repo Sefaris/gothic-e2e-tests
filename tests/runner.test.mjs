@@ -489,6 +489,7 @@ test('report counts successful simulated hits separately from forced globals', a
         await game.load();
         await game.simulateKill('wolf');
         await game.simulateKill('wolf');
+        await game.simulateHit('bandit');
       },
     },
     { tests: [] },
@@ -497,6 +498,7 @@ test('report counts successful simulated hits separately from forced globals', a
   );
   assert.equal(result.status, 'passed');
   assert.equal(result.simulatedKills, 2);
+  assert.equal(result.simulatedHits, 1);
   assert.equal(result.forced, undefined);
 });
 

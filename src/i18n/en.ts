@@ -90,6 +90,7 @@ export const en = {
   select: 'Select',
   forced: 'forced state',
   kills: 'simulated kills',
+  hits: 'simulated hits',
   slotShort: 'Slot',
   handedOff: 'Control transferred',
   success: 'Passed',

@@ -32,6 +32,7 @@ export interface TestResult {
   reused?: boolean;
   forced?: boolean;
   simulatedKills?: number;
+  simulatedHits?: number;
   ms?: number;
 }
 

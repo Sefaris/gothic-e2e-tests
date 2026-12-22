@@ -149,6 +149,8 @@ export async function execute(
       const reply = await activeSession.request(command);
       if (command.startsWith('simulatekill '))
         result.simulatedKills = (result.simulatedKills ?? 0) + 1;
+      if (command.startsWith('simulatehit '))
+        result.simulatedHits = (result.simulatedHits ?? 0) + 1;
       return reply;
     };
     game = new Game(request, step, {
