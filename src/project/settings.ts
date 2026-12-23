@@ -30,7 +30,7 @@ export interface ProjectSettings {
   profile: string;
   /** Default save for game.load(), from 1 to 20. */
   slot: number;
-  /** Parent folder for timestamped reports and screenshots. */
+  /** Parent folder for timestamped reports, screenshots and MP4 clips. */
   out: string;
   /** Startup and world loading timeout in milliseconds, from 1000 to 1800000. Defaults to 90000. */
   timeout: number;

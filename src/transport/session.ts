@@ -12,6 +12,7 @@ export interface Session {
 
 export interface LaunchOptions {
   game: string;
+  folder?: string;
   engine?: EngineSetting;
   resolution?: Resolution;
   language?: Language;

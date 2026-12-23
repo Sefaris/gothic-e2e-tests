@@ -67,6 +67,7 @@ export const en = {
   removePoints: 'Remove all breakpoints in this file',
   hint: 'Click a line number to set a breakpoint',
   preview: 'Game preview',
+  downloadVideo: 'Download MP4',
   image: 'Game frame',
   steps: 'Steps',
   state: 'Game state',

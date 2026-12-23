@@ -80,7 +80,11 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
       el('span', entry.name),
       el(
         'small',
-        entry.skippedCapture ? strings.noPng : duration(entry.ms) || labels[entry.status],
+        entry.video
+          ? 'MP4'
+          : entry.skippedCapture
+            ? strings.noPng
+            : duration(entry.ms) || labels[entry.status],
       ),
     );
     row.title = labels[entry.status] + (entry.line ? ' · ' + strings.line + ' ' + entry.line : '');
@@ -97,12 +101,24 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
   const snapshot = step?.state ? step : previous;
   const state = snapshot?.state;
   const zoom = get('zoom');
-  zoom.hidden = !snapshot?.image;
+  const base = offline ? '' : 'runs/' + report.run + '/';
+  const video = get('video');
+  video.hidden = get('mp4').hidden = !step?.video;
+  if (step?.video) {
+    const url = base + step.video;
+    if (video.getAttribute('src') !== url) get('mp4').href = video.src = url;
+  } else if (video.hasAttribute('src')) {
+    video.removeAttribute('src');
+    video.load();
+  }
+  zoom.hidden = !snapshot?.image || !video.hidden;
+  get('png').hidden = !snapshot?.image || video.hidden;
   if (snapshot?.image) {
-    const url = (offline ? '' : 'runs/' + report.run + '/') + snapshot.image;
+    const url = base + snapshot.image;
+    get('png').href = url;
     if (get('image').getAttribute('src') !== url) zoom.href = get('image').src = url;
   }
-  get('empty').hidden = !zoom.hidden;
+  get('empty').hidden = !zoom.hidden || !video.hidden;
   get('empty').textContent = state
     ? strings.noShot
     : test?.status === 'stopped'
@@ -110,9 +126,12 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
       : test?.error
         ? strings.loadFailed
         : strings.awaitLoad;
-  get('frame').textContent = state
-    ? strings.frame + ' ' + state.frame + (snapshot !== step ? ' ' + strings.beforeStep : '')
-    : '';
+  const clip = step?.videoInfo;
+  get('frame').textContent = clip
+    ? `${clip.width}×${clip.height} · ${clip.fps} fps`
+    : state
+      ? strings.frame + ' ' + state.frame + (snapshot !== step ? ' ' + strings.beforeStep : '')
+      : '';
   get('world').textContent = state?.world || '';
   const message = [step?.error || (step === steps.at(-1) && test?.error), step?.screenshotError]
     .filter(Boolean)

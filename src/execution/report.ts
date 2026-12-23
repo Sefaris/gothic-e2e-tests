@@ -15,6 +15,8 @@ export interface StepResult {
   state?: GameState | undefined;
   value?: unknown;
   image?: string;
+  video?: string;
+  videoInfo?: { width: number; height: number; frames: number; fps: number };
   skippedCapture?: boolean;
   screenshotError?: string;
   error?: string;

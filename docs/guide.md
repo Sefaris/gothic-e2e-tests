@@ -104,6 +104,30 @@ Use `gotoWaypoint`, `gotoPosition`, `walkTo`, `advance`, `waitUntil` and `keyboa
 
 Studio runs the selected tests in sequence. Debug pauses before the first step. Click a line number to toggle a breakpoint. Use F10 to step and F8 to resume. The gamepad runs one test in a visible window and hands it to the player after successful teardown. Taking control at a breakpoint stops the test without running its remaining steps or per-test teardown. The game is never saved automatically.
 
+## Record gameplay
+
+Use a GothicTest.dll build with `startvideo` support. Windows Media Foundation encodes a silent H.264 MP4 at the game's actual resolution. Choose even dimensions, for example `--resolution 1920x1080`. The game view includes any HUD or renderer overlay you see in a screenshot.
+
+```ts
+import { test } from '@sefaris/gothic-e2e-tests';
+
+test('record a walk', async ({ game }) => {
+  await game.load();
+  await game.startVideo('Walk');
+  await game.keyboard.press('W', { frames: 120 });
+  await game.screenshot('Arrival');
+  await game.advance(40);
+  const file = await game.stopVideo();
+  console.log(file);
+});
+```
+
+By default the bridge renders **60 distinct engine steps per second** of normal gameplay. `advance(40)` still represents one second. The shorter physics step can affect movement and triggers. For a regression test that needs the original physics step, use `await game.startVideo('Walk', { fps: 40 })`. Recording can take longer than playback. The clip follows the simulation even in headless mode and at accelerated window speeds. Use `--full-dialogs` to keep speech animations at normal speed.
+
+The name is optional. You can start before loading, use the calls in hooks or record several clips in sequence. Include at least one action that renders gameplay between start and stop. Loading, debugger pauses, screenshots and state queries add no frames. The screenshot policy, including `--screenshots off`, only controls PNGs.
+
+Select the step marked **MP4** to play or download the clip in Studio or the offline report. `stopVideo()` returns the file name relative to the report directory. If you leave a recording open, the runner finalizes it after `afterEach` and attaches it to the last step, including after an assertion failure. A game crash or forced process termination can prevent finalization.
+
 ## Language and reports
 
 `language` selects the interface, standard CLI messages and report language. `gameLanguage` selects the encoding of strings read by the native bridge. The default `auto` reads `[CORE] Language` from `System/SystemPack.ini` and otherwise keeps the system code page. A test can select a string using the detected language.
@@ -118,4 +142,4 @@ test('finds a translated entry', async ({ game, text }) => {
 
 Use a save with the expected journal entry. If detection is inconclusive, `text` uses the interface language. The runner leaves game assets, test titles, assertions and native diagnostics in their original language.
 
-Each run gets its own directory. Keep `report.html` beside its PNG files to review the run offline. `report.json` keeps stable machine-readable status codes and records both languages. Reports may contain test source and screenshots. Review them before sharing.
+Each run gets its own directory. Keep `report.html` beside its PNG and MP4 files to review the run offline. `report.json` keeps stable machine-readable status codes and records both languages. Review test source and captures before sharing.

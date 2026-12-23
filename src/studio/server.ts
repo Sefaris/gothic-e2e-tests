@@ -1,6 +1,8 @@
 import { messages } from '../i18n/index.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFile, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { captures, gameOptions, pickDirectory } from '../project/settings.ts';
@@ -12,6 +14,28 @@ import type { Report } from '../execution/report.ts';
 
 export async function saveReport(folder: string, report: Report): Promise<void> {
   await writeFile(join(folder, 'report.html'), await html(report));
+}
+
+// Video players seek through a recording with single byte-range requests.
+async function streamVideo(path: string, range: string | undefined, res: ServerResponse) {
+  const { size } = await stat(path);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', 'video/mp4');
+  const match = range?.match(/^bytes=(\d*)-(\d*)$/);
+  let start = 0,
+    end = size - 1;
+  if (match && (match[1] || match[2])) {
+    start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+    if (match[1] && match[2]) end = Math.min(end, Number(match[2]));
+    if (start > end) {
+      res.writeHead(416, { 'Content-Range': 'bytes */' + size }).end();
+      return;
+    }
+    res.statusCode = 206;
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+  }
+  res.setHeader('Content-Length', end - start + 1);
+  await pipeline(createReadStream(path, { start, end }), res);
 }
 
 export async function serve(studio: Studio) {
@@ -51,18 +75,23 @@ export async function serve(studio: Studio) {
         }
         if (route === 'report') return send(JSON.stringify(studio.report));
         if (route === 'settings') return send(JSON.stringify(await studio.settings()));
-        const match = route.match(/^runs\/(\d+)\/(report\.html|\d+-\d+-[\w-]+\.png)$/);
+        const match = route.match(/^runs\/(\d+)\/(report\.html|\d+-\d+-[\w-]+\.(?:png|mp4))$/);
         if (match) {
           const run = Number(match[1]),
             file = match[2]!;
           const archive = studio.archives.get(run);
           const active = run === studio.report.run && studio.folder;
           const allowed = archive
-            ? file === 'report.html' || archive.images.has(file)
-            : active && studio.report.tests.some((t) => t.steps.some((s) => s.image === file));
+            ? file === 'report.html' || archive.media.has(file)
+            : active &&
+              studio.report.tests.some((t) =>
+                t.steps.some((s) => s.image === file || s.video === file),
+              );
           if (allowed) {
             try {
-              const bytes = await readFile(join(archive?.folder ?? studio.folder, file));
+              const path = join(archive?.folder ?? studio.folder, file);
+              if (file.endsWith('.mp4')) return await streamVideo(path, req.headers.range, res);
+              const bytes = await readFile(path);
               return send(bytes, file === 'report.html' ? 'text/html' : 'image/png');
             } catch {
               /* missing */

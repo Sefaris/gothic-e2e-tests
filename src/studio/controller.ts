@@ -29,7 +29,7 @@ interface Options extends ReturnType<typeof runtime> {
 }
 interface Archive {
   folder: string;
-  images: Set<string>;
+  media: Set<string>;
 }
 
 function emptyReport(suites: Suites, options: Options): Report {
@@ -263,10 +263,13 @@ export class Studio {
       writeFile(join(folder, 'report.json'), JSON.stringify(snapshot, null, 2)),
       saveReport(folder, snapshot),
     ]);
-    const images = new Set<string>();
+    const media = new Set<string>();
     for (const test of report.tests)
-      for (const step of test.steps) if (step.image) images.add(step.image);
-    this.archives.set(report.run, { folder, images });
+      for (const step of test.steps) {
+        if (step.image) media.add(step.image);
+        if (step.video) media.add(step.video);
+      }
+    this.archives.set(report.run, { folder, media });
     console.log(join(folder, 'report.html'));
   }
 }

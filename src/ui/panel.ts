@@ -414,7 +414,8 @@ function draw() {
   document.body.classList.toggle('idle', !test?.steps.length);
   document.body.classList.toggle(
     'noShots',
-    report.screenshots === 'off' || (report.headed && !offline),
+    (report.screenshots === 'off' || (report.headed && !offline)) &&
+      !test?.steps.some((s) => s.video),
   );
   get('controls').hidden = !busy() || !!offline;
   get('takeover').hidden = !paused || !report.headed || !live?.steps.some((s) => s.state);

@@ -128,6 +128,7 @@ Example configuration
 - Default game resolution is `640x480` in both modes. Choose a preset in Studio or use `--resolution 1280x720` to override it once. Custom dimensions range from 640×480 to 5120×2880. The runner temporarily applies the display overrides to GD3D11 during startup.
 - Playback in a visible window ranges from 1× to 8×. Headless runs omit frame pacing. The startup and load timeout is in milliseconds.
 - Screenshot policies are `all`, `manual`, `failure`, `off` and the config default `auto`. Manual capture also saves failed steps.
+- [Record gameplay](docs/guide.md#record-gameplay) with `await game.startVideo('Walk')` and `await game.stopVideo()`. The MP4 uses the entire game view at 60 fps and is independent of the screenshot policy.
 - Reuse reloads a save in the same process within a file when safe. Use `--isolate` when testing a plugin with process-wide state.
 
 ## Develop independently

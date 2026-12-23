@@ -69,6 +69,7 @@ export const pl = {
   removePoints: 'Usuń breakpointy z pliku',
   hint: 'Kliknij numer linii, by ustawić breakpoint',
   preview: 'Podgląd gry',
+  downloadVideo: 'Pobierz MP4',
   image: 'Klatka z gry',
   steps: 'Kroki',
   state: 'Stan gry',

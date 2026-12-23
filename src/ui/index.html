@@ -227,9 +227,12 @@
           <section id="preview">
             <div class="bar">
               <h2>{{preview}}</h2>
+              <a id="png" target="_blank" rel="noopener" hidden>PNG</a>
+              <a id="mp4" download hidden>{{downloadVideo}}</a>
               <span id="frame"></span>
             </div>
             <div id="screen">
+              <video id="video" controls playsinline preload="metadata" hidden></video>
               <a id="zoom" target="_blank" rel="noopener" hidden
                 ><img id="image" alt="{{image}}" /></a
               ><span id="empty"></span>

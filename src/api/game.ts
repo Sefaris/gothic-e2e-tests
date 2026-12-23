@@ -14,6 +14,7 @@ import type {
   Path,
   Request,
   Step,
+  VideoOptions,
   WaitOptions,
 } from './types.ts';
 
@@ -38,6 +39,10 @@ interface Playback {
   stopped?: () => boolean;
   /** Observe state updates in a visible run, including intermediate dialogue frames. */
   onState?: (state: GameState) => void;
+  /** Start a named report recording, using the active test and step for its file name. */
+  startVideo?: (name: string, options: Required<VideoOptions>) => Promise<void>;
+  /** Finalize the MP4 and return its report-relative file name. */
+  stopVideo?: () => Promise<string>;
 }
 
 /**
@@ -175,7 +180,7 @@ export class Game {
   load(slot = this.playback.slot ?? 1): Promise<GameState> {
     return this.action('load ' + bounded(slot, 20));
   }
-  /** Render 1–300 simulation frames. Use waitFor when the target state is known. */
+  /** Advance 1–300 simulation ticks. Normal gameplay uses 40 ticks per second at either recording rate. */
   advance(frames = 1): Promise<GameState> {
     return this.action('advance ' + bounded(frames, 300));
   }
@@ -253,6 +258,29 @@ export class Game {
       },
     });
     return image;
+  }
+  /**
+   * Record gameplay until stopVideo() or test cleanup. Captures rendered frames between
+   * commands, excludes loading and debugger pauses, and works independently of screenshots.
+   * @example
+   * await game.startVideo('Harbor');
+   * await game.advance(80);
+   * const clip = await game.stopVideo();
+   */
+  startVideo(name = 'video', { fps = 60 }: VideoOptions = {}): Promise<void> {
+    if (typeof name !== 'string' || !name.trim()) throw Error('Expected a video name');
+    if (fps !== 40 && fps !== 60) throw RangeError('Expected video fps 40 or 60');
+    return this.step('startVideo ' + name, () => {
+      if (!this.playback.startVideo) throw Error('Video recording requires the test runner');
+      return this.playback.startVideo(name, { fps });
+    });
+  }
+  /** Finish the active clip and return its MP4 file name relative to the report directory. */
+  stopVideo(): Promise<string> {
+    return this.step('stopVideo', () => {
+      if (!this.playback.stopVideo) throw Error('Video recording requires the test runner');
+      return this.playback.stopVideo();
+    });
   }
   /** Pause before this step in Debug mode. Regular runs continue through it. */
   pause(name = 'Breakpoint'): Promise<void> {

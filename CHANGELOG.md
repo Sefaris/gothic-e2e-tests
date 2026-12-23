@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Record full-frame MP4s with `game.startVideo()` and `game.stopVideo()`. Play or download them from Studio and offline reports. Recording requires a matching GothicTest.dll with video support.
+
 ## 0.1.2 — 2026-12-21
 
 ### Fixed

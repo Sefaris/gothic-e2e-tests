@@ -69,6 +69,7 @@ export const de = {
   removePoints: 'Alle Haltepunkte dieser Datei entfernen',
   hint: 'Zeilennummer anklicken, um einen Haltepunkt zu setzen',
   preview: 'Spielvorschau',
+  downloadVideo: 'MP4 herunterladen',
   image: 'Spielbild',
   steps: 'Schritte',
   state: 'Spielzustand',

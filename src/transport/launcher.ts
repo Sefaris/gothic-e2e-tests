@@ -17,6 +17,7 @@ import { hasFlag } from '../errors.ts';
 
 async function start({
   game,
+  folder,
   profile = 'GothicGame.ini',
   headed = false,
   timeout = 90000,
@@ -79,6 +80,7 @@ async function start({
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
         GOTHIC_TEST_SPEED: String(timeMultiplier),
         GOTHIC_TEST_CAPTURE: screenshots === 'off' ? '0' : '1',
+        GOTHIC_TEST_VIDEO_DIR: folder ? resolve(folder) : '',
       },
     });
   } catch (error) {

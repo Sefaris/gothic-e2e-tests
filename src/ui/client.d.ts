@@ -25,6 +25,9 @@ interface PanelElements {
   report: HTMLAnchorElement;
   zoom: HTMLAnchorElement;
   image: HTMLImageElement;
+  video: HTMLVideoElement;
+  mp4: HTMLAnchorElement;
+  png: HTMLAnchorElement;
   settingsBox: HTMLDialogElement;
   settingsForm: HTMLFormElement;
 }

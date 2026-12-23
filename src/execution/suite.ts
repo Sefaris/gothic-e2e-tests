@@ -1,5 +1,5 @@
 import { messages, type Localized } from '../i18n/index.ts';
-import { writeFile } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock } from 'node:test';
 import { Game, hooks } from '../index.ts';
@@ -43,11 +43,11 @@ function localeContext(report: Report) {
   };
 }
 
-function filename(index: number, step: StepResult) {
-  const slug = String(step.name)
+function filename(index: number, step: StepResult, label = step.name) {
+  const slug = String(label)
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
     .slice(0, 60);
-  return [index, String(step.id).padStart(3, '0'), slug].join('-') + '.png';
+  return [index, String(step.id).padStart(3, '0'), slug].join('-');
 }
 
 export async function execute(
@@ -73,11 +73,43 @@ export async function execute(
   let game: Game;
   let context: TestContext | undefined;
   let busy = false;
+  let recording: { file: string; fps: number } | undefined;
+
+  async function stopVideo(): Promise<string> {
+    if (!recording) throw Error('Call game.startVideo() before game.stopVideo()');
+    const { file, fps } = recording;
+    recording = undefined;
+    const info = await session?.request('stopvideo');
+    if (
+      !info ||
+      typeof info !== 'object' ||
+      !('width' in info) ||
+      !('height' in info) ||
+      !('frames' in info) ||
+      !('fps' in info) ||
+      info.fps !== fps
+    )
+      throw Error('Invalid video response from GothicTest.dll');
+    const { width, height, frames } = info;
+    if (
+      typeof width !== 'number' ||
+      typeof height !== 'number' ||
+      typeof frames !== 'number' ||
+      ![width, height, frames].every((n) => Number.isSafeInteger(n) && n > 0)
+    )
+      throw Error('Invalid video dimensions or frame count');
+    const output = await stat(join(folder, file));
+    if (!output.isFile() || !output.size) throw Error('Missing MP4 recording');
+    const last = result.steps.at(-1)!;
+    last.video = file;
+    last.videoInfo = { width, height, frames, fps };
+    return file;
+  }
 
   async function screenshot(step: StepResult) {
     if (result.reused && !game.current)
       throw Error('Call game.load(slot) first or start a new game with game.newGame()');
-    const file = filename(index, step);
+    const file = filename(index, step) + '.png';
     const bytes = await session?.request('shot');
     if (!Buffer.isBuffer(bytes)) throw Error('Expected screenshot bytes from GothicTest.dll');
     await writeFile(join(folder, file), bytes);
@@ -154,6 +186,25 @@ export async function execute(
       return reply;
     };
     game = new Game(request, step, {
+      startVideo: async (name, { fps }) => {
+        if (recording) throw Error('Video recording already active. Call game.stopVideo() first');
+        const stem = filename(index, result.steps.at(-1)!, name);
+        // A clip may be armed before load, including when reusing the process.
+        // The bridge only writes frames rendered by subsequent gameplay commands.
+        try {
+          if ((await activeSession.request(`startvideo ${stem} ${fps}`)) !== true)
+            throw Error('Invalid video response from GothicTest.dll');
+        } catch (error) {
+          // Older protocol-1 parsers can reject the arguments before checking the verb.
+          if (['Unknown command', 'Unexpected argument'].includes(message(error)))
+            throw Error('Update GothicTest.dll to a build with video recording support', {
+              cause: error,
+            });
+          throw error;
+        }
+        recording = { file: stem + '.mp4', fps };
+      },
+      stopVideo,
       headed: options.headed,
       slot: options.slot ?? 1,
       skipDialogs: () => report.skipDialogs ?? options.skipDialogs ?? !options.headed,
@@ -211,6 +262,14 @@ export async function execute(
           result.error = [result.error, 'afterEach: ' + describe(error)].filter(Boolean).join('\n');
         }
       }
+    if (recording) {
+      try {
+        await stopVideo();
+      } catch (error) {
+        result.status = 'failed';
+        result.error = [result.error, 'stopVideo: ' + describe(error)].filter(Boolean).join('\n');
+      }
+    }
     mock.reset();
     if (debug?.stopped) {
       result.status = 'stopped';

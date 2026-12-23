@@ -68,7 +68,7 @@ export interface GameState {
   readonly hour: number;
   /** Minute within the current in-game hour, from 0 to 59. */
   readonly minute: number;
-  /** Frames rendered by this session since the last load or new game. */
+  /** Logical game ticks since the last load or new game, independent of recording rate. */
   readonly frame: number;
   /** World identifier reported by the active game, for example WORLD or NEWWORLD. */
   readonly world: string;
@@ -294,6 +294,12 @@ export interface Spec {
   /** Registration stack used to map the scenario to its source line in Studio. */
   location?: string;
 }
+/** Settings for a silent MP4 recording of the game renderer. */
+export interface VideoOptions {
+  /** Render 60 frames per second by default. Choose 40 to preserve the normal simulation step. */
+  fps?: 40 | 60;
+}
+
 /** Optional controls for a low-level report step. */
 export interface StepFlags {
   /** Request a pause before the operation when debugging. */

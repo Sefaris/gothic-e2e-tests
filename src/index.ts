@@ -25,6 +25,7 @@ export type {
   Key,
   SuiteContext,
   TestContext,
+  VideoOptions,
   WaitOptions,
 } from './api/types.ts';
 export { languages, type Language, type GameLanguage, type Localized } from './i18n/index.ts';
