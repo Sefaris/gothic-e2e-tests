@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.1.5 — 2026-12-23
 
-- Add `audio: true` to `game.startVideo()` for real-time stereo AAC from Gothic in windowed runs. Silent recordings retain their existing defaults and work with video-only builds of GothicTest.dll.
+- Add `audio: true` to `game.startVideo()` for real-time stereo AAC from Gothic in windowed runs. Audio requires [GothicTest 0.1.1-build.6](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.1-build.6) or later. Silent recording remains the default.
 
-- Record full-frame MP4s with `game.startVideo()` and `game.stopVideo()`. Play or download them from Studio and offline reports. Recording requires a matching GothicTest.dll with video support.
+## 0.1.4 — 2026-12-23
+
+- Record silent, full-frame MP4s at 60 or 40 fps with `game.startVideo()` and `game.stopVideo()`. Play or download them from Studio and offline reports. Recording requires [GothicTest 0.1.1-build.5](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.1-build.5) or later.
+
+## 0.1.3 — 2026-12-22
+
+- Add `game.takeItem()`, `game.lootItem()`, `game.useItem()`, `game.useMob()` and `game.simulateHit()`. These methods require [GothicTest 0.1.1-build.4](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.1-build.4) or later.
+- Show simulated NPC hits separately from monster kills and forced state changes in Studio and offline reports.
 
 ## 0.1.2 — 2026-12-21
 
