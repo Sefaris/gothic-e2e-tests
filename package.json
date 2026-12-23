@@ -20,7 +20,9 @@
     "testing",
     "game-testing",
     "typescript",
-    "windows"
+    "windows",
+    "linux",
+    "wine"
   ],
   "private": true,
   "type": "module",

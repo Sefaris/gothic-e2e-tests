@@ -12,7 +12,7 @@ The runner, CLI, report UI and Rust desktop host live in this project. The npm p
 
 ## Quick start
 
-Use Windows, Node.js 22.18 or newer, and a dedicated copy of the game with Union. Use Gothic I Classic (1.08k_mod) or Gothic II Night of the Raven (2.6 fix). Launch the test installation manually once and finish any first-run dialogs. The generated example uses a save in slot 1. To start without a save, replace `await game.load()` with `await game.newGame()`. Only run trusted test files.
+Use Windows or [Linux with Wine](#linux), Node.js 22.18 or newer, and a dedicated copy of the game with Union. Use Gothic I Classic (1.08k_mod) or Gothic II Night of the Raven (2.6 fix). Launch the test installation manually once and finish any first-run dialogs. The generated example uses a save in slot 1. To start without a save, replace `await game.load()` with `await game.newGame()`. Only run trusted test files.
 
 Start in an empty project directory.
 
@@ -90,7 +90,7 @@ See the [API reference](docs/api.md) for commands, assertions, purchasing and ba
 | `npm run tests:bridge`                                 | Install or update GothicTest.dll in the configured game. |
 | `npm run tests:list`                                   | Discover specs without launching the game.               |
 | `npm run tests:studio`                                 | Select tests, debug or take control after a run.         |
-| `npm run tests:run -- --headless`                      | Run on a separate Windows desktop.                       |
+| `npm run tests:run -- --headless`                      | Run on a hidden desktop.                                 |
 | `npm run tests:run -- --headed --grep "Saved game"`    | Watch a group in the game window.                        |
 | `npm run tests:run -- --lang de --screenshots failure` | Generate a German report with failure screenshots.       |
 | `npx gothic-test --help`                               | List command-line options.                               |
@@ -131,6 +131,18 @@ Example configuration
 - [Record gameplay](docs/guide.md#record-gameplay) with `await game.startVideo('Walk')` and `await game.stopVideo()`. The MP4 uses the entire game view at 60 fps and is independent of the screenshot policy. To include game audio, use `await game.startVideo('Walk', { audio: true })` in a windowed run.
 - Reuse reloads a save in the same process within a file when safe. Use `--isolate` when testing a plugin with process-wide state.
 
+## Linux
+
+The same package runs Gothic through Wine. Hidden games need Wine 11 or newer. Create a 64-bit prefix for tests and start the game in it once, because Union shows a message on the first start and a hidden game would wait for a click. Then use the commands above from the same environment.
+
+```sh
+export WINEPREFIX="$HOME/.local/share/gothic-tests"
+npx gothic-test install-bridge --game ~/Games/Gothic-Test
+npx gothic-test test --headless
+```
+
+Studio opens in the default browser. The [Linux guide](docs/guide.md#run-on-linux) covers renderers, NVIDIA cards and wrapper scripts.
+
 ## Develop independently
 
 Run these commands from this directory. The TypeScript build and tests need no game files, SDK, Rust toolchain or native checkout.
@@ -142,14 +154,14 @@ npm run build
 node dist/runner/run.js --help
 ```
 
-Building the two Windows executables requires Rust, Cargo and MSVC. Studio also uses the WebView2 runtime. From this checkout run the following commands.
+Building the two Windows executables requires Rust, Cargo and MSVC. Studio also uses the WebView2 runtime. On Linux, `build:studio` needs Wine, MinGW-w64 and the Rust target `x86_64-pc-windows-gnu`. From this checkout run the following commands.
 
 ```powershell
 npm run build:studio
 npm run pack:tests
 ```
 
-The first command builds `native/GothicTestStudio.exe` and `native/GothicDesktop.exe` with the committed Cargo lockfile. The desktop helper launches headless games on an isolated Windows desktop and opens the folder picker. Both programs stay with the runner. Packaging places compiled JavaScript, declarations, browser assets, documentation and both executables in the npm archive under `dist`. Building and packaging do not require a Gothic installation, DLL, Union SDK or native bridge checkout.
+The first command builds `native/GothicTestStudio.exe` and `native/GothicDesktop.exe` with the committed Cargo lockfile. The desktop helper launches headless games on an isolated Windows desktop and opens the folder picker. In Wine it also relays the game's pipe to the runner. Both programs stay with the runner. Packaging places compiled JavaScript, declarations, browser assets, documentation and both executables in the npm archive under `dist`. Building and packaging do not require a Gothic installation, DLL, Union SDK or native bridge checkout.
 
 | Folder                 | Responsibility                                                       |
 | ---------------------- | -------------------------------------------------------------------- |

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { locate } from '../project/locate.ts';
 import type { GameLanguage, Language } from './index.ts';
 
 const aliases: Record<string, Language> = {
@@ -36,7 +36,7 @@ export async function resolveGameLanguage(
 ): Promise<GameLanguage> {
   if (setting !== 'auto' || !game) return setting;
   try {
-    return systemLanguage(await readFile(join(game, 'System', 'SystemPack.ini'), 'latin1'));
+    return systemLanguage(await readFile(locate(game, 'System', 'SystemPack.ini'), 'latin1'));
   } catch {
     // Older installs and custom code pages keep the system ANSI default.
     return 'auto';

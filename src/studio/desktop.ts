@@ -13,13 +13,15 @@ interface Panel {
 // The CLI owns both the server and its desktop client. Closing the window
 // cancels any in-flight run through the same cleanup path as Studio's Stop.
 export function openStudio(studio: Studio, panel: Panel, browser: boolean) {
-  if (process.platform !== 'win32') return;
+  const windows = process.platform === 'win32';
   const openBrowser = () => {
-    const client = spawn(
-      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'rundll32.exe'),
-      ['url.dll,FileProtocolHandler', panel.url],
-      { windowsHide: true, stdio: 'ignore' },
-    );
+    const client = windows
+      ? spawn(
+          join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'rundll32.exe'),
+          ['url.dll,FileProtocolHandler', panel.url],
+          { windowsHide: true, stdio: 'ignore' },
+        )
+      : spawn('xdg-open', [panel.url], { stdio: 'ignore' });
     client.on('error', () =>
       console.warn(messages(studio.options.language).cliFallback + ' ' + panel.url),
     );
@@ -27,7 +29,7 @@ export function openStudio(studio: Studio, panel: Panel, browser: boolean) {
   };
   const host =
     process.env.GOTHIC_TEST_STUDIO || join(import.meta.dirname, '../GothicTestStudio.exe');
-  if (browser || !existsSync(host)) return openBrowser();
+  if (!windows || browser || !existsSync(host)) return openBrowser();
 
   const client = spawn(host, [panel.url], { stdio: 'ignore' });
   let closing = false;

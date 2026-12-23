@@ -73,7 +73,7 @@ const pkg = {
   license,
   engines,
   type: 'module',
-  os: ['win32'],
+  os: ['win32', 'linux'],
   bin: { 'gothic-test': './run.js' },
   exports: {
     '.': { types: './index.d.ts', import: './index.js' },

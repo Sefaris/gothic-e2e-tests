@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { locate } from '../project/locate.ts';
 import type { Resolution } from '../project/resolution.ts';
 
 interface Override {
@@ -40,9 +40,9 @@ function patch(text: string, changes: Override[], restore: boolean) {
 }
 
 export function prepareDisplay(system: string, resolution: Resolution) {
-  const folder = join(system, 'GD3D11');
+  const folder = locate(system, 'GD3D11');
   if (!existsSync(folder)) return () => {};
-  const path = join(folder, 'UserSettings.ini');
+  const path = locate(folder, 'UserSettings.ini');
   const [width, height] = resolution.split('x');
   const changes = [
     { key: 'Width', value: width! },
@@ -78,7 +78,7 @@ export function prepareDisplay(system: string, resolution: Resolution) {
 // Gothic II can persist a 16-bit fallback for -zRes:640,480,32. Restore just
 // the three video mode keys the engine may save, keeping other INI edits.
 export function rememberVideoMode(system: string, resolution: Resolution) {
-  const path = join(system, 'Gothic.ini');
+  const path = locate(system, 'Gothic.ini');
   const mode = /^([ \t]*zVidResFullscreen(X|Y|BPP)[ \t]*=[ \t]*)(\d+)/gim;
   const before = new Map<string, string>();
   for (const match of readFileSync(path, 'latin1').matchAll(mode))

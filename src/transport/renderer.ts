@@ -1,6 +1,6 @@
 import { readFileSync, openSync, writeSync, closeSync } from 'node:fs';
 import { message } from '../errors.ts';
-import { join } from 'node:path';
+import { locate } from '../project/locate.ts';
 
 // GD3D11 reads this switch before Union enters the main menu. Change only
 // the single ASCII digit in an existing [General] entry. The rest of the
@@ -29,7 +29,7 @@ export function unlockBackground(
   system: string,
   logger: Pick<Console, 'warn'> = console,
 ): () => void {
-  const path = join(system, 'GD3D11', 'UserSettings.ini');
+  const path = locate(system, 'GD3D11', 'UserSettings.ini');
   const warn = (error: unknown) => logger.warn('GD3D11 EnableInactiveFpsLock: ' + message(error));
   try {
     if (!toggle(path, '1', '0')) return () => {};

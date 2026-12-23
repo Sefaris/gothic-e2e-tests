@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Run tests on Linux through Wine, including hidden headless games, Studio in the browser and bridge installation. See the [Linux guide](docs/guide.md#run-on-linux) for requirements and NVIDIA cards. Use a GothicTest build newer than 0.1.1-build.6. Older ones fail to enter Gothic II worlds above 1200 frames per second and take black screenshots of DirectDraw and Vulkan renderers.
+
 ## 0.1.5 — 2026-12-23
 
 - Add `audio: true` to `game.startVideo()` for real-time stereo AAC from Gothic in windowed runs. Audio requires [GothicTest 0.1.1-build.6](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.1-build.6) or later. Silent recording remains the default.

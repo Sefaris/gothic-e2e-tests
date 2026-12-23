@@ -1,10 +1,13 @@
 import { prepareDisplay, rememberVideoMode } from './display.ts';
 import { inspectInstallation } from '../project/installation.ts';
+import { locate } from '../project/locate.ts';
+import { windowsPath, windowsProgram } from '../project/wine.ts';
 import { messages } from '../i18n/index.ts';
 import { createServer } from 'node:net';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
+import { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -29,9 +32,10 @@ async function start({
   resolution = standard.resolution,
   language,
 }: LaunchOptions): Promise<Session> {
-  if (process.platform !== 'win32') throw Error('Gothic requires Windows');
+  const windows = process.platform === 'win32';
+  if (!windows && process.platform !== 'linux') throw Error('Gothic requires Windows or Linux');
   if (!/^[\w.-]+\.ini$/i.test(profile)) throw Error('Use an INI filename from System');
-  const cwd = resolve(game, 'System');
+  const cwd = locate(resolve(game), 'System');
   const desktop =
     process.env.GOTHIC_TEST_DESKTOP ||
     fileURLToPath(new URL('../GothicDesktop.exe', import.meta.url));
@@ -42,19 +46,25 @@ async function start({
   } = await inspectInstallation(resolve(game), selection ?? 'auto', profile);
   if (missing.length) throw Error(messages(language).missing + ' ' + missing.join(', '));
   const engine = join(cwd, binary);
-  if (!headed) await access(desktop);
+  if (!windows || !headed) await access(desktop);
 
   const restoreVideo = rememberVideoMode(cwd, resolution);
   const id = randomBytes(16).toString('hex');
   const connection = new Connection();
+  let connected = false;
+  const attach = (stream: Duplex) => {
+    connected = true;
+    connection.attach(stream);
+  };
   const server = createServer((socket) => {
     server.close();
-    connection.attach(socket);
+    attach(socket);
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen('\\\\.\\pipe\\GothicTest-' + id, resolve);
-  });
+  if (windows)
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen('\\\\.\\pipe\\GothicTest-' + id, resolve);
+    });
   const args = ['-game:' + profile, '-zRes:' + resolution.replace('x', ',') + ',32'];
   if (headed) args.push('-zwindow');
   let restoreDisplay = () => {};
@@ -63,24 +73,30 @@ async function start({
     restoreBackground();
     restoreDisplay();
   };
+  const display = process.env.GOTHIC_TEST_DISPLAY;
   let child: ReturnType<typeof spawn>;
   try {
     restoreDisplay = prepareDisplay(cwd, resolution);
     restoreBackground = unlockBackground(cwd);
-    child = spawn(headed ? engine : desktop, args, {
+    // Named pipes in Wine are invisible to Node.js, so the helper relays the game's pipe over stdio.
+    const [command, parameters] = windows
+      ? [headed ? engine : desktop, args]
+      : windowsProgram(desktop, ['--wine', ...args]);
+    child = spawn(command, parameters, {
       cwd,
-      stdio: 'ignore',
+      stdio: windows ? 'ignore' : ['pipe', 'pipe', 'ignore'],
       windowsHide: !headed,
       detached: headed,
       env: {
         ...process.env,
+        ...(display && !headed && { DISPLAY: display }),
         GOTHIC_TEST_SESSION: id,
         GOTHIC_TEST_ENGINE: binary === 'GothicMod.exe' ? 'g1mod' : edition,
         GOTHIC_TEST_LANGUAGE: gameLanguage ?? 'auto',
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
         GOTHIC_TEST_SPEED: String(timeMultiplier),
         GOTHIC_TEST_CAPTURE: screenshots === 'off' ? '0' : '1',
-        GOTHIC_TEST_VIDEO_DIR: folder ? resolve(folder) : '',
+        GOTHIC_TEST_VIDEO_DIR: folder ? windowsPath(resolve(folder)) : '',
       },
     });
   } catch (error) {
@@ -88,6 +104,12 @@ async function start({
     server.close();
     throw error;
   }
+  const { stdin, stdout } = child;
+  if (stdin && stdout)
+    stdout.once('readable', () => {
+      // The helper stays silent until the game connects. An empty read means it has already exited.
+      if (stdout.readableLength) attach(Duplex.from({ readable: stdout, writable: stdin }));
+    });
   // Ctrl+C during startup must not strand the game on an invisible desktop.
   const cleanup = () => child.kill();
   process.once('exit', cleanup);
@@ -100,7 +122,7 @@ async function start({
     child.once('exit', (code) => {
       connection.fail(
         Object.assign(Error('Game exited with code ' + code), {
-          startupExit: server.listening && code === 1,
+          startupExit: !connected && code === 1,
         }),
       );
       resolve(code);
@@ -165,12 +187,19 @@ async function start({
 }
 
 async function gothicRunning() {
-  const command = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tasklist.exe');
-  const { stdout } = await promisify(execFile)(
-    command,
-    ['/FI', 'IMAGENAME eq Gothic*', '/NH', '/FO', 'CSV'],
-    { windowsHide: true, timeout: 5000 },
-  );
+  const list = ['/NH', '/FO', 'CSV'];
+  // Wine has no wildcard filter. Its list covers only the current prefix, which may still have to boot.
+  const [command, args] =
+    process.platform === 'win32'
+      ? [
+          join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tasklist.exe'),
+          ['/FI', 'IMAGENAME eq Gothic*', ...list],
+        ]
+      : windowsProgram('tasklist.exe', list);
+  const { stdout } = await promisify(execFile)(command, args, {
+    windowsHide: true,
+    timeout: process.platform === 'win32' ? 5000 : 60000,
+  });
   return /^"Gothic(?:2|Mod)?\.exe",/im.test(stdout);
 }
 
@@ -201,7 +230,7 @@ export async function launch(
   wait = delay,
 ): Promise<Session> {
   for (let n = 1; ; n++) {
-    if (attempt === start && process.platform === 'win32') await waitForGame(options);
+    if (attempt === start) await waitForGame(options);
     if (options.debug?.stopped) throw Error('Stopped by user');
     try {
       return await attempt(options);

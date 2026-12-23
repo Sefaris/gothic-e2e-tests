@@ -1,7 +1,9 @@
 import { isResolution, type Resolution } from './resolution.ts';
 import type { EngineSetting } from './engine.ts';
 import { inspectInstallation, isProfile } from './installation.ts';
+import { locate } from './locate.ts';
 import { steamFolders } from './steam.ts';
+import { windowsPath, windowsProgram } from './wine.ts';
 import { messages, isLanguage, type Language, type GameLanguage } from '../i18n/index.ts';
 import { existsSync } from 'node:fs';
 import { readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
@@ -146,11 +148,16 @@ export async function pickDirectory(file: string, initial: string, language: Lan
   const path = resolve(dirname(file), initial);
   let start = path;
   while (!existsSync(start) && dirname(start) !== start) start = dirname(start);
-  try {
-    const { stdout } = await promisify(execFile)(helper, ['--pick-folder', start], {
+  const run = async (program: string, args: string[]) => {
+    const { stdout } = await promisify(execFile)(...windowsProgram(program, args), {
       windowsHide: true,
     });
-    return stdout || null;
+    return stdout;
+  };
+  try {
+    const folder = await run(helper, ['--pick-folder', windowsPath(start)]);
+    if (!folder || process.platform === 'win32') return folder || null;
+    return (await run('winepath.exe', ['-u', folder])).trimEnd();
   } catch {
     throw Error(messages(language).badPicker);
   }
@@ -168,12 +175,12 @@ export async function gameOptions(
     profile: input.profile,
   });
   const root = resolve(dirname(file), game);
-  const system = join(root, 'System');
+  const system = locate(root, 'System');
   const [names, installation] = await Promise.all([
     readdir(system, { withFileTypes: true }).catch(() => []),
     inspectInstallation(root, input.engine ?? 'auto', profile),
   ]);
-  const candidates = names.filter((f) => f.isFile() && /^[\w.-]+\.ini$/i.test(f.name));
+  const candidates = names.filter((f) => !f.isDirectory() && /^[\w.-]+\.ini$/i.test(f.name));
   const profiles = (
     await Promise.all(
       candidates.map(async ({ name }) => ((await isProfile(join(system, name))) ? name : '')),
@@ -181,9 +188,9 @@ export async function gameOptions(
   )
     .filter(Boolean)
     .sort((a, b) => a.localeCompare(b, language, { numeric: true }));
-  const saves = join(root, 'saves_' + profile.slice(0, -4).toLowerCase());
+  const saves = locate(root, 'saves_' + profile.slice(0, -4).toLowerCase());
   const slots = Array.from({ length: 20 }, (_, i) => i + 1).filter((id) =>
-    existsSync(join(saves, 'savegame' + id, 'SAVEINFO.SAV')),
+    existsSync(locate(saves, 'savegame' + id, 'SAVEINFO.SAV')),
   );
   return { root, profiles, slots, ...installation };
 }

@@ -16,7 +16,7 @@ The source manifest is private. The pack step generates the distributable manife
 
 ## GitHub Actions
 
-[Check Gothic E2E](../.github/workflows/ci.yml) runs on pull requests, pushes to other branches and manual dispatch. The Windows job checks formatting, lint, types, unit tests, public JSDoc and Rust formatting. It builds both Windows executables and installs the tarball in a clean project. The `gothic-e2e-windows` artifact contains the npm tarball and the skill ZIP.
+[Check Gothic E2E](../.github/workflows/ci.yml) runs on pull requests, pushes to other branches and manual dispatch. The Windows job checks formatting, lint, types, unit tests, public JSDoc and Rust formatting. It builds both Windows executables and installs the tarball in a clean project. The Linux job repeats the formatting, lint, type and unit checks. The `gothic-e2e-windows` artifact contains the npm tarball and the skill ZIP.
 
 [Release Gothic E2E](../.github/workflows/release.yml) runs on every push to `master`, including documentation changes. It queues pushes, selects the package version and calls the same checks once. After a successful build, two independent jobs run.
 

@@ -1,6 +1,6 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import { executable, resolveEngine, type EngineSetting } from './engine.ts';
+import { locate } from './locate.ts';
 
 async function hasFile(path: string) {
   const info = await stat(path).catch(() => null);
@@ -21,7 +21,7 @@ async function unionLoader(path: string) {
 }
 
 export async function inspectInstallation(root: string, setting: EngineSetting, profile: string) {
-  const system = join(root, 'System');
+  const system = locate(root, 'System');
   const engine = resolveEngine(system, setting);
   const binary = executable(system, engine);
   const files = {
@@ -42,20 +42,21 @@ export async function inspectInstallation(root: string, setting: EngineSetting, 
       Object.values(files)
         .flat()
         .map(async (name) => {
-          const path = join(root, name);
+          const path = locate(root, name);
           if (name === 'System/Shw32.dll') return unionLoader(path);
           if (name === 'System/' + profile) return isProfile(path);
           return hasFile(path);
         }),
     ),
-    readdir(join(root, 'Data'), { withFileTypes: true }).catch(() => []),
+    readdir(locate(root, 'Data'), { withFileTypes: true }).catch(() => []),
   ]);
   const missing = Object.values(files)
     .flat()
     .filter((_, i) => !results[i]);
   if (
     !archives.some(
-      (entry) => entry.isFile() && !/^union/i.test(entry.name) && /\.(vdf|mod)$/i.test(entry.name),
+      (entry) =>
+        !entry.isDirectory() && !/^union/i.test(entry.name) && /\.(vdf|mod)$/i.test(entry.name),
     )
   ) {
     files.data.push('Data/*.vdf');
