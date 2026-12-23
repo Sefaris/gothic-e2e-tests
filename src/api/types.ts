@@ -294,10 +294,12 @@ export interface Spec {
   /** Registration stack used to map the scenario to its source line in Studio. */
   location?: string;
 }
-/** Settings for a silent MP4 recording of the game renderer. */
+/** Settings for an MP4 recording of the game renderer. */
 export interface VideoOptions {
   /** Render 60 frames per second by default. Choose 40 to preserve the normal simulation step. */
   fps?: 40 | 60;
+  /** Include game audio in real time. Requires a visible game window. Defaults to false. */
+  audio?: boolean;
 }
 
 /** Optional controls for a low-level report step. */

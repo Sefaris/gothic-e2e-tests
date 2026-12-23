@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `audio: true` to `game.startVideo()` for real-time stereo AAC from Gothic in windowed runs. Silent recordings retain their existing defaults and work with video-only builds of GothicTest.dll.
+
 - Record full-frame MP4s with `game.startVideo()` and `game.stopVideo()`. Play or download them from Studio and offline reports. Recording requires a matching GothicTest.dll with video support.
 
 ## 0.1.2 — 2026-12-21

@@ -73,7 +73,7 @@ Each failed read advances the game one frame. The default limits are 3000 ms and
 | `useItem(instance)`                                             | Start using an item already in the hero's inventory.                                                                    |
 | `useMob(scheme)`                                                | Start using a nearby object such as a chest or alchemy bench. Wait for the menu before choosing an action.              |
 | `pause(label?)`, `screenshot(label?)`                           | Mark a debug breakpoint or request a screenshot under the current capture policy.                                       |
-| `startVideo(label?, { fps }?)`                                  | Start a [full-frame MP4 recording](guide.md#record-gameplay) at 60 fps (default) or 40 fps.                             |
+| `startVideo(label?, { fps, audio }?)`                           | Record a [full-frame MP4](guide.md#record-gameplay) at 60 or 40 fps. Set `audio: true` for game audio in windowed runs. |
 | `stopVideo()`                                                   | Finish the active recording. Returns the report-relative MP4 file name.                                                 |
 
 Other locators include `npc(instance).field('0.active')`, `item(instance)`, `global(symbol)`, `distanceTo(waypoint)`, `dialog.offers(id)`, `dialog.knows(id)`, `journal.topics()`, `journal.topic(title)`, `journal.status(title)` and `journal.hasEntry(textOrPattern, title?)`. Pass a title or a `TOPIC_` symbol. Text matching for journal entries is case-insensitive for strings and follows the flags of a regular expression.

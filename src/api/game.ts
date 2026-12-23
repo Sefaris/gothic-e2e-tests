@@ -262,17 +262,19 @@ export class Game {
   /**
    * Record gameplay until stopVideo() or test cleanup. Captures rendered frames between
    * commands, excludes loading and debugger pauses, and works independently of screenshots.
+   * In windowed runs, pass { audio: true } to capture Gothic's sound at normal speed.
    * @example
    * await game.startVideo('Harbor');
    * await game.advance(80);
    * const clip = await game.stopVideo();
    */
-  startVideo(name = 'video', { fps = 60 }: VideoOptions = {}): Promise<void> {
+  startVideo(name = 'video', { fps = 60, audio = false }: VideoOptions = {}): Promise<void> {
     if (typeof name !== 'string' || !name.trim()) throw Error('Expected a video name');
     if (fps !== 40 && fps !== 60) throw RangeError('Expected video fps 40 or 60');
+    if (typeof audio !== 'boolean') throw TypeError('Expected video audio to be a boolean');
     return this.step('startVideo ' + name, () => {
       if (!this.playback.startVideo) throw Error('Video recording requires the test runner');
-      return this.playback.startVideo(name, { fps });
+      return this.playback.startVideo(name, { fps, audio });
     });
   }
   /** Finish the active clip and return its MP4 file name relative to the report directory. */

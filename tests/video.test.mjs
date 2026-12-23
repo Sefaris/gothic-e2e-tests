@@ -14,19 +14,20 @@ async function setup(t, overrides = {}) {
   t.after(() => rm(folder, { recursive: true, force: true }));
   const report = { tests: [], run: 1 };
   const calls = [];
-  let clip, rate;
+  let clip, rate, audio;
   const session = {
     async request(cmd) {
       calls.push(cmd);
       if (cmd.startsWith('startvideo ')) {
-        const [, stem, fps] = cmd.split(' ');
+        const [, stem, fps, option] = cmd.split(' ');
+        audio = option === 'audio';
         clip = join(folder, stem + '.mp4');
         rate = Number(fps);
         return true;
       }
       if (cmd === 'stopvideo') {
         await writeFile(clip, bytes);
-        return { width: 1920, height: 1080, fps: rate, frames: rate * 2 };
+        return { width: 1920, height: 1080, fps: rate, frames: rate * 2, ...(audio && { audio }) };
       }
       if (cmd === 'shot') return Buffer.from('screenshot');
       return { world: 'WORLD', frame: 1 };
@@ -70,6 +71,58 @@ test('named clips work with PNG capture disabled, before load and across multipl
   assert.equal(result.steps[3].video, '1-001--Harbor-1.mp4');
   assert.equal(result.steps[3].videoInfo.frames, 120);
   assert.equal(result.steps[6].videoInfo.fps, 40);
+  assert.equal(result.steps[6].videoInfo.audio, false);
+});
+
+test('audio is opt-in per clip at either rate, including cleanup and pre-load starts', async (t) => {
+  const { run, calls } = await setup(t, { headed: true });
+  const result = await run(async ({ game }) => {
+    await game.startVideo('Opening', { audio: true });
+    await game.newGame();
+    await game.advance(80);
+    await game.stopVideo();
+    await game.startVideo('Quiet', { audio: false });
+    await game.advance(80);
+    await game.stopVideo();
+    await game.startVideo('Steps', { audio: true, fps: 40 });
+    await game.advance(80);
+  });
+  assert.equal(result.status, 'passed', result.error);
+  assert.deepEqual(
+    calls.filter((cmd) => cmd.startsWith('startvideo')),
+    [
+      'startvideo 1-001-Opening 60 audio',
+      'startvideo 1-005-Quiet 60',
+      'startvideo 1-008-Steps 40 audio',
+    ],
+  );
+  assert.deepEqual(
+    result.steps.filter((step) => step.video).map((step) => step.videoInfo.audio),
+    [true, false, true],
+  );
+});
+
+test('audio rejects a muted session, an old bridge or a missing track', async (t) => {
+  const record = async ({ game }) => {
+    await game.startVideo('Sound', { audio: true });
+    await game.newGame();
+    await game.advance(80);
+    await game.stopVideo();
+  };
+  const hidden = await setup(t, { headed: false });
+  assert.match((await hidden.run(record)).error, /--headed/);
+  assert.deepEqual(hidden.calls, ['close']);
+  const { run, session } = await setup(t, { headed: true });
+  const request = session.request;
+  session.request = async () => {
+    throw Error('Expected startvideo NAME 40|60');
+  };
+  assert.match((await run(record)).error, /Update GothicTest.dll.*audio/);
+  session.request = async (cmd) =>
+    cmd === 'stopvideo' ? { width: 640, height: 480, fps: 60, frames: 120 } : request(cmd);
+  const missing = await run(record);
+  assert.match(missing.error, /audio track/);
+  assert.equal(missing.steps.at(-1).video, undefined);
 });
 
 test('test cleanup saves a failed step with both its screenshot and video', async (t) => {
@@ -91,6 +144,7 @@ test('invalid starts, duplicate starts, missing stops and old DLLs fail explicit
   const { run, calls, session } = await setup(t);
   const game = new Game(session.request, (_, perform) => perform());
   assert.throws(() => game.startVideo('bad', { fps: 30 }), /fps/);
+  assert.throws(() => game.startVideo('bad', { audio: 'true' }), /audio/);
   assert.throws(() => game.startVideo(' '), /name/);
   const missing = await run(({ game }) => game.stopVideo());
   assert.match(missing.error, /game.startVideo/);

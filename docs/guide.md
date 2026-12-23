@@ -106,7 +106,7 @@ Studio runs the selected tests in sequence. Debug pauses before the first step. 
 
 ## Record gameplay
 
-Use a GothicTest.dll build with `startvideo` support. Windows Media Foundation encodes a silent H.264 MP4 at the game's actual resolution. Choose even dimensions, for example `--resolution 1920x1080`. The game view includes any HUD or renderer overlay you see in a screenshot.
+Use a GothicTest.dll build with `startvideo` support. Windows Media Foundation encodes an H.264 MP4 at the game's actual resolution. Choose even dimensions, for example `--resolution 1920x1080`. The game view includes any HUD or renderer overlay you see in a screenshot.
 
 ```ts
 import { test } from '@sefaris/gothic-e2e-tests';
@@ -122,7 +122,11 @@ test('record a walk', async ({ game }) => {
 });
 ```
 
-By default the bridge renders **60 distinct engine steps per second** of normal gameplay. `advance(40)` still represents one second. The shorter physics step can affect movement and triggers. For a regression test that needs the original physics step, use `await game.startVideo('Walk', { fps: 40 })`. Recording can take longer than playback. The clip follows the simulation even in headless mode and at accelerated window speeds. Use `--full-dialogs` to keep speech animations at normal speed.
+By default the bridge renders **60 distinct engine steps per second** of normal gameplay. `advance(40)` still represents one second. The shorter physics step can affect movement and triggers. For a regression test that needs the original physics step, use `await game.startVideo('Walk', { fps: 40 })`. Silent recording follows the simulation even in headless mode and at accelerated window speeds.
+
+**Game audio is opt-in per clip.** Use `await game.startVideo('Walk', { audio: true })` with `--headed --full-dialogs` or select window mode and disable dialogue skipping in Studio. You can combine `audio: true` with `fps: 40`. Install a GothicTest.dll that supports audio and use [Windows build 20348 or later](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/). Headless mode disables the game's sound at launch and rejects audio requests.
+
+The MP4 includes stereo AAC at 48 kHz from the Gothic process and its children. The recorder never opens a microphone or records the whole desktop. Check the game's volume settings before recording. Audio paces gameplay at 1× for this clip, then the configured multiplier resumes. Skipping lines still cuts off speech. For smooth sound, avoid pausing mid-sentence and choose a resolution your computer can encode in real time. Long pauses and render stalls discard queued sound.
 
 The name is optional. You can start before loading, use the calls in hooks or record several clips in sequence. Include at least one action that renders gameplay between start and stop. Loading, debugger pauses, screenshots and state queries add no frames. The screenshot policy, including `--screenshots off`, only controls PNGs.
 

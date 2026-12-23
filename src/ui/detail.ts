@@ -128,7 +128,7 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
         : strings.awaitLoad;
   const clip = step?.videoInfo;
   get('frame').textContent = clip
-    ? `${clip.width}×${clip.height} · ${clip.fps} fps`
+    ? `${clip.width}×${clip.height} · ${clip.fps} fps${clip.audio ? ' · AAC' : ''}`
     : state
       ? strings.frame + ' ' + state.frame + (snapshot !== step ? ' ' + strings.beforeStep : '')
       : '';

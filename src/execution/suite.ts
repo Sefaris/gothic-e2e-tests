@@ -73,11 +73,11 @@ export async function execute(
   let game: Game;
   let context: TestContext | undefined;
   let busy = false;
-  let recording: { file: string; fps: number } | undefined;
+  let recording: { file: string; fps: number; audio: boolean } | undefined;
 
   async function stopVideo(): Promise<string> {
     if (!recording) throw Error('Call game.startVideo() before game.stopVideo()');
-    const { file, fps } = recording;
+    const { file, fps, audio } = recording;
     recording = undefined;
     const info = await session?.request('stopvideo');
     if (
@@ -90,6 +90,8 @@ export async function execute(
       info.fps !== fps
     )
       throw Error('Invalid video response from GothicTest.dll');
+    if (audio && (!('audio' in info) || info.audio !== true))
+      throw Error('GothicTest.dll did not confirm the requested audio track');
     const { width, height, frames } = info;
     if (
       typeof width !== 'number' ||
@@ -102,7 +104,7 @@ export async function execute(
     if (!output.isFile() || !output.size) throw Error('Missing MP4 recording');
     const last = result.steps.at(-1)!;
     last.video = file;
-    last.videoInfo = { width, height, frames, fps };
+    last.videoInfo = { width, height, frames, fps, audio };
     return file;
   }
 
@@ -186,23 +188,38 @@ export async function execute(
       return reply;
     };
     game = new Game(request, step, {
-      startVideo: async (name, { fps }) => {
+      startVideo: async (name, { fps, audio }) => {
         if (recording) throw Error('Video recording already active. Call game.stopVideo() first');
+        if (audio && !options.headed)
+          throw Error('Video with audio requires --headed. Headless runs disable game sound');
         const stem = filename(index, result.steps.at(-1)!, name);
         // A clip may be armed before load, including when reusing the process.
         // The bridge only writes frames rendered by subsequent gameplay commands.
         try {
-          if ((await activeSession.request(`startvideo ${stem} ${fps}`)) !== true)
+          if (
+            (await activeSession.request(`startvideo ${stem} ${fps}${audio ? ' audio' : ''}`)) !==
+            true
+          )
             throw Error('Invalid video response from GothicTest.dll');
         } catch (error) {
           // Older protocol-1 parsers can reject the arguments before checking the verb.
-          if (['Unknown command', 'Unexpected argument'].includes(message(error)))
-            throw Error('Update GothicTest.dll to a build with video recording support', {
-              cause: error,
-            });
+          if (
+            [
+              'Unknown command',
+              'Unexpected argument',
+              'Expected startvideo NAME 40|60',
+              'Too many arguments',
+            ].includes(message(error))
+          )
+            throw Error(
+              `Update GothicTest.dll to a build with ${audio ? 'game audio' : 'video'} recording support`,
+              {
+                cause: error,
+              },
+            );
           throw error;
         }
-        recording = { file: stem + '.mp4', fps };
+        recording = { file: stem + '.mp4', fps, audio };
       },
       stopVideo,
       headed: options.headed,

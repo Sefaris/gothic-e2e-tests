@@ -16,7 +16,7 @@ export interface StepResult {
   value?: unknown;
   image?: string;
   video?: string;
-  videoInfo?: { width: number; height: number; frames: number; fps: number };
+  videoInfo?: { width: number; height: number; frames: number; fps: number; audio?: boolean };
   skippedCapture?: boolean;
   screenshotError?: string;
   error?: string;
