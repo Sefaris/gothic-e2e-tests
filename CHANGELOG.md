@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Run tests on Linux through Wine, including hidden headless games, Studio in the browser and bridge installation. See the [Linux guide](docs/guide.md#run-on-linux) for requirements and NVIDIA cards. Use a GothicTest build newer than 0.1.1-build.6. Older ones fail to enter Gothic II worlds above 1200 frames per second and take black screenshots of DirectDraw and Vulkan renderers.
+- Run tests on Linux through Wine, including hidden headless games, Studio in the browser and bridge installation. See the [Linux guide](docs/guide.md#run-on-linux) for requirements and NVIDIA cards. Use a GothicTest build newer than 0.1.1-build.7. Older ones fail to enter Gothic II worlds above 1200 frames per second and take black screenshots of DirectDraw and Vulkan renderers. Video recording does not work in Wine yet.
 
 ## 0.1.5 — 2026-12-23
 

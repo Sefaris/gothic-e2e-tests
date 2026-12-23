@@ -104,7 +104,9 @@ Then start the tests in another terminal.
 GOTHIC_TEST_DISPLAY=:1 npx gothic-test test --headless
 ```
 
-Video recording depends on Media Foundation in Wine and has not been tested on Linux.
+In the folder picker, select the game folder in the list before you click **Open**. Wine's dialog ignores the button while nothing is selected.
+
+Video recording does not work in Wine yet. Wine 11.23 lacks the Media Foundation call that finishes an MP4 file, so `stopVideo()` fails.
 
 ## Inspect game state
 
