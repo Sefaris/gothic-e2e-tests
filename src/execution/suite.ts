@@ -230,7 +230,7 @@ export async function execute(
           throw Error('Video with audio requires --headed. Headless runs disable game sound');
         const stem = filename(index, result.steps.at(-1)!, name);
         // A clip may be armed before load, including when reusing the process.
-        // The bridge only writes frames rendered by subsequent gameplay commands.
+        // The bridge writes frames rendered by subsequent commands.
         try {
           if (
             (await activeSession.request(`startvideo ${stem} ${fps}${audio ? ' audio' : ''}`)) !==
