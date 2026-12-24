@@ -11,6 +11,10 @@ description: Write, review and debug TypeScript end-to-end scenarios for Gothic 
 - Read the installed package's `docs/guide.md` and declarations when available. In a source checkout use `src/gothic-e2e-tests/src/api/` or the standalone runner's `src/api/`. Match the installed API. Keep paths, local preferences and game data out of the scenario.
 - Use `*.spec.ts` for the default suite. Keep cases requiring another game, mod or save in an explicitly selected file such as `tests/gothic1/start.ts`. Check the project's npm scripts for the correct configuration. Use a separate test installation with Union and the independently supplied GothicTest.dll.
 - Group related branches with a synchronous `describe` callback. Import `test` or `it`, `expect` and hooks by name. `beforeAll` and `afterAll` receive suite metadata. Load the starting state in `beforeEach` or the test itself, including on process reuse. Await game commands sequentially. The bridge handles one request at a time.
+- For a title screen test, call `game.menu.open()` before loading a world. Inspect `game.menuState` and use `game.screenshot()` to capture a selection. Use `game.newGame()` or `game.load()` to enter the world.
+- In a loaded world, use `game.menu.pause()` outside dialogue and inventory. Resume with `game.menu.press('ESC')` at the pause menu root before issuing gameplay commands.
+- Use `game.vob(name).value()` for a named world object. Check for a missing object and a missing morph channel before comparing animation frames. Offscreen objects can stop animating.
+- For a persistent checkpoint, reserve an empty slot on the test copy and call `game.saveSlot(slot)` outside dialogue and inventory. Change the state, call `game.load(slot)` and verify that the saved state returned. Use slots 1–15 in Gothic I or 1–20 in Gothic II.
 
 ## Test a transition
 

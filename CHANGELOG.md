@@ -1,8 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.1.7 — 2026-12-24
 
-- Run tests on Linux through Wine, including hidden headless games, Studio in the browser and bridge installation. See the [Linux guide](docs/guide.md#run-on-linux) for requirements and NVIDIA cards. Use a GothicTest build newer than 0.1.1-build.7. Older ones fail to enter Gothic II worlds above 1200 frames per second and take black screenshots of DirectDraw and Vulkan renderers. Video recording does not work in Wine yet.
+- Run headless and windowed tests on [Linux through Wine](docs/guide.md#run-on-linux), open Studio in the browser and install the bridge from the CLI or Studio. See [PR #1](https://github.com/Sefaris/gothic-e2e-tests/pull/1).
+- Detect game files regardless of capitalization and accept linked game archives on Linux.
+- Use GothicTest 0.1.2-build.9 or later for [LeGo saves, fast world entry and DirectDraw or Vulkan screenshots](https://github.com/Sefaris/GothicTest/pull/1). MP4 recording is unavailable with Wine 11.23.
+
+## 0.1.6 — 2026-12-24
+
+The new menu, checkpoint and world object commands require GothicTest 0.1.1-build.8 or later.
+
+- Use [`game.menu.open()`, `press()` and `advance()`](docs/guide.md#test-the-title-menu) to inspect the title menu and take screenshots before loading a world. Read the selected item and its localized label through `game.menuState`. The runner starts a fresh process if the previous test already entered a world.
+- Open the in-game menu with `game.menu.pause()` and press ESC at its root to resume. When available, `game.menuState.scene` reports the world, actor, armor and position. Studio and offline reports show the screenshot and selection for each captured menu step.
+- Inspect a named world object with [`game.vob(name).value()`](docs/api.md#named-world-objects). Each read returns its visual, visibility flag and first morph channel's animation and frame, or `null` if the object is missing.
+- Use [`game.saveSlot(slot?)`](docs/guide.md#save-and-reload-a-checkpoint) to save a checkpoint on disk and `game.load(slot?)` to restore it. Both default to the project slot. Use an empty slot or a matching GothicTest save in slots 1–15 for Gothic I or 1–20 for Gothic II.
+- Apply the configured load timeout to saving and show an update hint when the installed DLL lacks these commands.
 
 ## 0.1.5 — 2026-12-23
 

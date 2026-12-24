@@ -82,6 +82,8 @@ Headless runs launch the game with `-zNoSound -zNoMusic` and skip video playback
 
 ## Run on Linux
 
+Use GothicTest 0.1.2-build.9 or later. This build fixes loading LeGo saves, world entry at high frame rates and black screenshots under DirectDraw and Vulkan.
+
 The runner starts Gothic and its own helper with `wine` from `PATH`. It passes your environment on, so set `WINEPREFIX` and `WINEDLLOVERRIDES` as you would for the game. The helper is a 64-bit program and needs a 64-bit prefix. Use a separate prefix for tests. The runner waits for another Gothic to close only within the same prefix.
 
 | Variable              | Purpose                                                                          |
@@ -108,23 +110,67 @@ In the folder picker, select the game folder in the list before you click **Open
 
 Video recording does not work in Wine yet. Wine 11.23 lacks the Media Foundation call that finishes an MP4 file, so `stopVideo()` fails.
 
+## Test the title menu
+
+Use a GothicTest.dll build with title menu support. Omit any world-loading `beforeEach` hook for this group. A pooled process that already loaded a world is replaced automatically.
+
+```ts
+import { test } from '@sefaris/gothic-e2e-tests';
+import { strict as assert } from 'node:assert';
+
+test('title screen', async ({ game }) => {
+  const title = await game.menu.open();
+  assert.equal(title.name, 'MENU_MAIN');
+  await game.screenshot('Title');
+  const next = await game.menu.press('DOWN');
+  assert.notEqual(next.item, title.item);
+  await game.menu.advance(8);
+  await game.screenshot('Second item');
+});
+```
+
+Menu operations return the active menu symbol `name`, selected script symbol `item` and localized `label`. The latter two can be null. `game.menuState` holds the last selection. `game.current` remains undefined. Use UP or DOWN to move, ENTER for a scripted submenu or Back item and ESC for the parent. ENTER rejects terminal actions such as starting a game, loading a save, playing a movie or quitting. Use `game.menu.advance(1)` through `game.menu.advance(300)` for extra menu frames. No world is needed for manual or automatic PNGs. End the test here or call `game.newGame()` or `game.load()` to continue into gameplay.
+
+After `game.load()` or `game.newGame()`, use `await game.menu.pause()` to inspect the in-game menu. Close dialogue and inventory first. Use the same navigation and screenshot commands. ESC returns from a submenu. At the pause root, `await game.menu.press('ESC')` returns an empty name and clears `game.menuState`. The current world stays loaded. When the menu has a world and an actor, the optional `scene` field reports the world, actor instance, armor and coordinates in centimeters. UP and DOWN hold the key during the rendered frames, so you can also check whether the actor moved. Resume before sending gameplay commands.
+
 ## Inspect game state
 
-| Operation                              | Result                                                                 |
-| -------------------------------------- | ---------------------------------------------------------------------- |
-| `await game.newGame()`                 | Start the initial world without a saved game.                          |
-| `await game.load()`                    | Load the configured slot. Pass a number to override it.                |
-| `await game.state()`                   | Read a fresh snapshot. `game.current` holds the last snapshot.         |
-| `game.locator('hero.hp')`              | Read a typed field or pass the locator to `expect`.                    |
-| `game.item('ITMI_GOLD')`               | Count an item by its script identifier.                                |
-| `game.global('KAPITEL')`               | Read an integer script variable.                                       |
-| `game.npc(instance).field('0.active')` | Read the first matching NPC's active state.                            |
-| `game.journal.status(topic)`           | Read a mission status. Pass a title or a TOPIC_ symbol.                |
-| `game.journal.hasEntry(text, topic)`   | Match an entry by string or regular expression. The topic is optional. |
+| Operation                              | Result                                                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `await game.newGame()`                 | Start the initial world without a saved game.                                                                                  |
+| `await game.saveSlot()`                | Save to the configured test slot. Pass a number to override it.                                                                |
+| `await game.load()`                    | Load the configured slot. Pass a number to override it.                                                                        |
+| `await game.state()`                   | Read a fresh snapshot. `game.current` holds the last snapshot.                                                                 |
+| `game.locator('hero.hp')`              | Read a typed field or pass the locator to `expect`.                                                                            |
+| `game.item('ITMI_GOLD')`               | Count an item by its script identifier.                                                                                        |
+| `game.global('KAPITEL')`               | Read an integer script variable.                                                                                               |
+| `game.vob(name).value()`               | Read the visual and first morph channel by world object name, or `null` if missing. See [the API](api.md#named-world-objects). |
+| `game.npc(instance).field('0.active')` | Read the first matching NPC's active state.                                                                                    |
+| `game.journal.status(topic)`           | Read a mission status. Pass a title or a TOPIC_ symbol.                                                                        |
+| `game.journal.hasEntry(text, topic)`   | Match an entry by string or regular expression. The topic is optional.                                                         |
 
 Use `await locator.value()` for an immediate read. Assertions such as `toBe`, `toContain`, `toHaveCount` and `toBeGreaterThan` can advance the simulation between attempts. Pass `{ timeout: 0 }` to check the current frame or `{ maxFrames: 120 }` to bound the wait. Prefer waiting for an observable condition over a fixed delay.
 
 See [trading](api.md#trading) for merchant stock, gold purchases and barter.
+
+## Save and reload a checkpoint
+
+Use a separate game copy and a GothicTest.dll build with `saveSlot` support. Start a world first. Close the inventory and finish any conversation. The hero must be alive and conscious. Use an empty slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. The bridge can replace a save titled `GothicTest slot N` in the matching slot. It refuses to overwrite a regular save. With no argument, both methods use the project slot (default 1).
+
+This example starts with a playable save in slot 1 and uses slot 10 for the checkpoint. The extra item is a test fixture.
+
+```ts
+await game.load(1);
+const currency = engine === 'g1' ? 'ITMINUGGET' : 'ITMI_GOLD';
+const count = await game.item(currency).value();
+await game.saveSlot(10);
+await game.giveItem(currency, 1);
+await expect(game.item(currency)).toBe(count + 1);
+await game.load(10);
+await expect(game.item(currency)).toBe(count);
+```
+
+Saving returns a game snapshot and keeps the frame counter. Loading resets the counter and waits for the world to be ready. A save persists on disk across runs.
 
 ## Control the game
 

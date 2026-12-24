@@ -65,7 +65,9 @@ fn relay(
         output.write_all(&json)?;
         output.write_all(&image)?;
         let size = u64::from(u32::from_le_bytes(json)) + u64::from(u32::from_le_bytes(image));
-        io::copy(&mut (&mut game).take(size), &mut output)?;
+        if io::copy(&mut (&mut game).take(size), &mut output)? != size {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
         output.flush()?;
 
         let mut command = Vec::new();
@@ -134,5 +136,8 @@ mod tests {
         // A game that disappears in the middle of a message must not look like a finished run.
         game.replies = Cursor::new(b"\x02\0\0\0".to_vec());
         assert!(relay(&mut game, &b""[..], &mut output).is_err());
+        game.replies = Cursor::new(b"\x02\0\0\0\x03\0\0\0{}x".to_vec());
+        let error = relay(&mut game, &b""[..], &mut output).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     }
 }

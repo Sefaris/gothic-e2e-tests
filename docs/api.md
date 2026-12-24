@@ -2,6 +2,12 @@
 
 Import the public API from `@sefaris/gothic-e2e-tests`. The package contains declarations and JSDoc for editor completion. See [the guide](guide.md) for a first suite.
 
+## Named world objects
+
+`game.vob(name)` returns a `Locator<VobState | null>`. Each read looks up the first matching VOB in the loaded world. Pass the object's `vobName` from the world file. The visual filename can differ from this name. Use a unique name in identifier format. A missing object returns `null`. Requires GothicTest 0.1.1-build.8 or later.
+
+`visual` is the engine visual name (possibly without the extension) or `null`. `showVisual` is an object flag, independent of camera visibility. `animation` and fractional `frame` describe the first active morph channel. Both fields are `null` without one. Offscreen objects can pause.
+
 ## Registration and lifecycle
 
 ```ts
@@ -54,27 +60,31 @@ Each failed read advances the game one frame. The default limits are 3000 ms and
 
 ## Game commands
 
-| Method                                                          | Behavior                                                                                                                |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `newGame()`, `load(slot?)`                                      | Start the initial world from the profile or load slot 1–20. Start every test with one of these.                         |
-| `state()`, `current`                                            | Fetch a fresh snapshot or access the last state-bearing result.                                                         |
-| `advance(frames)`, `waitFor(predicate, options?)`               | Render 1–300 frames or poll a state predicate.                                                                          |
-| `waitUntil(hour, minute?)`                                      | Set the world clock using a 24-hour time.                                                                               |
-| `gotoWaypoint(name, { settleFrames })`, `gotoPosition({x,y,z})` | Teleport for setup. Coordinates are integers in world units.                                                            |
-| `walkTo(target, radius?)`                                       | Move toward a waypoint or a horizontal position. Radius defaults to 150.                                                |
-| `keyboard.press(key, { frames })`                               | Hold a supported key for 1–300 frames.                                                                                  |
-| `dialog.talk(npc)`, `dialog.choose(id)`                         | Talk to a nearby NPC or choose a script response. Wait until the next choice, trade or end.                             |
-| `giveItem(id, count?)`, `equip(id)`                             | Grant a fixture item or equip an owned weapon or armor.                                                                 |
-| `setVar(symbol, value)`                                         | Force a mutable integer global and verify the resulting value. The report flags the intervention.                       |
-| `simulateKill(instance)`                                        | Simulate a lethal hit on the nearest matching living monster within 20 m. Scripts award experience.                     |
-| `simulateHit(instance)`                                         | Simulate a hit on a nearby NPC, including talking opponents. Check the result, since the opponent may fall unconscious. |
-| `takeItem(instance)`                                            | Pick up an existing loose item within 3.5 m.                                                                            |
-| `lootItem(instance)`                                            | Take one item from the nearest fallen NPC carrying it within 6 m.                                                       |
-| `useItem(instance)`                                             | Start using an item already in the hero's inventory.                                                                    |
-| `useMob(scheme)`                                                | Start using a nearby object such as a chest or alchemy bench. Wait for the menu before choosing an action.              |
-| `pause(label?)`, `screenshot(label?)`                           | Mark a debug breakpoint or request a screenshot under the current capture policy.                                       |
-| `startVideo(label?, { fps, audio }?)`                           | Record a [full-frame MP4](guide.md#record-gameplay) at 60 or 40 fps. Set `audio: true` for game audio in windowed runs. |
-| `stopVideo()`                                                   | Finish the active recording. Returns the report-relative MP4 file name.                                                 |
+| Method                                                          | Behavior                                                                                                                 |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `menu.open()`, `menuState`                                      | Open the [title menu](guide.md#test-the-title-menu) before loading a world. Read the latest menu selection.              |
+| `menu.pause()`                                                  | Open the pause menu in a loaded game. ESC at the root clears `menuState` and resumes the game.                           |
+| `menu.press(key)`, `menu.advance(frames?)`                      | Navigate with UP, DOWN, ENTER or ESC, or render 1–300 menu frames. Both return a `MenuState` with optional `scene` data. |
+| `newGame()`, `load(slot?)`                                      | Start the initial world or load a save. Use slots 1–15 in Gothic I or 1–20 in Gothic II.                                 |
+| `saveSlot(slot?)`                                               | [Save a checkpoint](guide.md#save-and-reload-a-checkpoint) in an empty slot or replace a matching GothicTest save.       |
+| `state()`, `current`                                            | Fetch a fresh snapshot or access the last state-bearing result.                                                          |
+| `advance(frames)`, `waitFor(predicate, options?)`               | Render 1–300 frames or poll a state predicate.                                                                           |
+| `waitUntil(hour, minute?)`                                      | Set the world clock using a 24-hour time.                                                                                |
+| `gotoWaypoint(name, { settleFrames })`, `gotoPosition({x,y,z})` | Teleport for setup. Coordinates are integers in world units.                                                             |
+| `walkTo(target, radius?)`                                       | Move toward a waypoint or a horizontal position. Radius defaults to 150.                                                 |
+| `keyboard.press(key, { frames })`                               | Hold a supported key for 1–300 frames.                                                                                   |
+| `dialog.talk(npc)`, `dialog.choose(id)`                         | Talk to a nearby NPC or choose a script response. Wait until the next choice, trade or end.                              |
+| `giveItem(id, count?)`, `equip(id)`                             | Grant a fixture item or equip an owned weapon or armor.                                                                  |
+| `setVar(symbol, value)`                                         | Force a mutable integer global and verify the resulting value. The report flags the intervention.                        |
+| `simulateKill(instance)`                                        | Simulate a lethal hit on the nearest matching living monster within 20 m. Scripts award experience.                      |
+| `simulateHit(instance)`                                         | Simulate a hit on a nearby NPC, including talking opponents. Check the result, since the opponent may fall unconscious.  |
+| `takeItem(instance)`                                            | Pick up an existing loose item within 3.5 m.                                                                             |
+| `lootItem(instance)`                                            | Take one item from the nearest fallen NPC carrying it within 6 m.                                                        |
+| `useItem(instance)`                                             | Start using an item already in the hero's inventory.                                                                     |
+| `useMob(scheme)`                                                | Start using a nearby object such as a chest or alchemy bench. Wait for the menu before choosing an action.               |
+| `pause(label?)`, `screenshot(label?)`                           | Mark a debug breakpoint or request a screenshot under the current capture policy.                                        |
+| `startVideo(label?, { fps, audio }?)`                           | Record a [full-frame MP4](guide.md#record-gameplay) at 60 or 40 fps. Set `audio: true` for game audio in windowed runs.  |
+| `stopVideo()`                                                   | Finish the active recording. Returns the report-relative MP4 file name.                                                  |
 
 Other locators include `npc(instance).field('0.active')`, `item(instance)`, `global(symbol)`, `distanceTo(waypoint)`, `dialog.offers(id)`, `dialog.knows(id)`, `journal.topics()`, `journal.topic(title)`, `journal.status(title)` and `journal.hasEntry(textOrPattern, title?)`. Pass a title or a `TOPIC_` symbol. Text matching for journal entries is case-insensitive for strings and follows the flags of a regular expression.
 

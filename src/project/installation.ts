@@ -1,4 +1,5 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { executable, resolveEngine, type EngineSetting } from './engine.ts';
 import { locate } from './locate.ts';
 
@@ -37,6 +38,7 @@ export async function inspectInstallation(root: string, setting: EngineSetting, 
       'VDFS.CFG',
     ],
   };
+  const data = locate(root, 'Data');
   const [results, archives] = await Promise.all([
     Promise.all(
       Object.values(files)
@@ -48,17 +50,20 @@ export async function inspectInstallation(root: string, setting: EngineSetting, 
           return hasFile(path);
         }),
     ),
-    readdir(locate(root, 'Data'), { withFileTypes: true }).catch(() => []),
+    readdir(data, { withFileTypes: true }).catch(() => []),
   ]);
   const missing = Object.values(files)
     .flat()
     .filter((_, i) => !results[i]);
-  if (
-    !archives.some(
-      (entry) =>
-        !entry.isDirectory() && !/^union/i.test(entry.name) && /\.(vdf|mod)$/i.test(entry.name),
-    )
-  ) {
+  let hasArchive = false;
+  for (const entry of archives) {
+    if (/^union/i.test(entry.name) || !/\.(vdf|mod)$/i.test(entry.name)) continue;
+    if (entry.isFile() || (entry.isSymbolicLink() && (await hasFile(join(data, entry.name))))) {
+      hasArchive = true;
+      break;
+    }
+  }
+  if (!hasArchive) {
     files.data.push('Data/*.vdf');
     missing.push('Data/*.vdf');
   }

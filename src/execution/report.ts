@@ -1,7 +1,7 @@
 import type { Resolution } from '../project/resolution.ts';
 import type { Engine } from '../project/engine.ts';
 import type { GameLanguage, Language } from '../i18n/index.ts';
-import type { GameState } from '../api/types.ts';
+import type { GameState, MenuState } from '../api/types.ts';
 import type { Capture } from '../project/settings.ts';
 
 export type Mode = 'run' | 'debug' | 'play';
@@ -13,6 +13,7 @@ export interface StepResult {
   status: 'running' | 'paused' | 'passed' | 'failed' | 'stopped';
   ms?: number;
   state?: GameState | undefined;
+  menu?: MenuState;
   value?: unknown;
   image?: string;
   video?: string;

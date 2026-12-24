@@ -5,9 +5,12 @@ import type {
   Dialogue,
   Journal,
   Keyboard,
+  MenuState,
+  TitleMenu,
   At,
   Awaitable,
   Character,
+  VobState,
   GameState,
   JournalTopic,
   Key,
@@ -17,6 +20,20 @@ import type {
   VideoOptions,
   WaitOptions,
 } from './types.ts';
+
+function isVob(value: unknown): value is VobState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return (
+    'visual' in value &&
+    (value.visual === null || typeof value.visual === 'string') &&
+    'showVisual' in value &&
+    typeof value.showVisual === 'boolean' &&
+    'animation' in value &&
+    'frame' in value &&
+    ((value.animation === null && value.frame === null) ||
+      (typeof value.animation === 'string' && Number.isFinite(value.frame)))
+  );
+}
 
 interface Queries {
   npc: readonly Character[];
@@ -31,7 +48,7 @@ interface Queries {
 interface Playback {
   /** Whether a visible window is driving playback and intermediate state updates. */
   headed?: boolean;
-  /** Default slot for load(). Falls back to slot 1. */
+  /** Default slot for load() and saveSlot(). Falls back to slot 1. */
   slot?: number;
   /** Evaluate before each dialogue tick so Studio can change the setting during speech. */
   skipDialogs?: () => boolean;
@@ -58,6 +75,80 @@ export class Game {
   readonly step: Step;
   /** Last command snapshot. Undefined until the first state-bearing command. */
   current?: GameState;
+  /** Last menu selection. Cleared when entering or resuming gameplay. */
+  menuState?: MenuState;
+  /** Inspect the title screen or pause a running game. */
+  readonly menu: TitleMenu = {
+    open: () => this.menuCommand('open'),
+    pause: () => this.menuCommand('pause'),
+    advance: (frames = 1) => this.menuCommand('advance ' + bounded(frames, 300)),
+    press: (key) => {
+      const button = identifier(key);
+      if (!['UP', 'DOWN', 'ENTER', 'ESC'].includes(button)) throw Error('Unsupported menu key');
+      return this.menuCommand(button);
+    },
+  };
+  private menuCommand(operation: string): Promise<MenuState> {
+    const command = 'menu ' + operation;
+    return this.step(command, async () => {
+      const opening = operation === 'open' || operation === 'pause';
+      if (operation === 'open' && this.current) throw Error('Start menu requires a fresh session');
+      if (operation === 'pause' && !this.current) throw Error('Load a game before pausing');
+      if (!opening && !this.menuState)
+        throw Error('Call game.menu.open() or game.menu.pause() first');
+      if (opening && this.menuState) throw Error('Menu already open');
+      const reply = await this.request(command);
+      if (
+        !reply ||
+        typeof reply !== 'object' ||
+        !('name' in reply) ||
+        typeof reply.name !== 'string' ||
+        !('item' in reply) ||
+        (reply.item !== null && typeof reply.item !== 'string') ||
+        !('label' in reply) ||
+        (reply.label !== null && typeof reply.label !== 'string')
+      )
+        throw Error('Invalid menu state from GothicTest.dll');
+      if (!reply.name) {
+        if (!this.current || operation !== 'ESC' || reply.item !== null || reply.label !== null)
+          throw Error('Invalid menu state from GothicTest.dll');
+        delete this.menuState;
+        return { name: '', item: null, label: null };
+      }
+      const menu: MenuState = { name: reply.name, item: reply.item, label: reply.label };
+      if ('scene' in reply) {
+        const scene = reply.scene;
+        if (
+          !scene ||
+          typeof scene !== 'object' ||
+          !('world' in scene) ||
+          typeof scene.world !== 'string' ||
+          !('actor' in scene) ||
+          typeof scene.actor !== 'string' ||
+          !('armor' in scene) ||
+          (scene.armor !== null && typeof scene.armor !== 'string') ||
+          !('x' in scene) ||
+          typeof scene.x !== 'number' ||
+          !('y' in scene) ||
+          typeof scene.y !== 'number' ||
+          !('z' in scene) ||
+          typeof scene.z !== 'number' ||
+          ![scene.x, scene.y, scene.z].every(Number.isFinite)
+        )
+          throw Error('Invalid menu scene from GothicTest.dll');
+        menu.scene = {
+          world: scene.world,
+          actor: scene.actor,
+          armor: scene.armor,
+          x: scene.x,
+          y: scene.y,
+          z: scene.z,
+        };
+      }
+      this.menuState = menu;
+      return this.menuState;
+    });
+  }
   /** Simulate keyboard input for a fixed number of frames. */
   readonly keyboard: Keyboard = {
     press: (key: Key | Uppercase<Key>, { frames = 1 } = {}) =>
@@ -130,6 +221,7 @@ export class Game {
     const state = await this.request(command);
     if (!state || typeof state !== 'object' || Array.isArray(state))
       throw Error('Invalid game state after ' + command);
+    delete this.menuState;
     this.current = state as GameState;
     if (this.playback.headed) this.playback.onState?.(this.current);
     return this.current;
@@ -172,13 +264,26 @@ export class Game {
   }
   /**
    * Load a save and return the first ready snapshot. This resets the frame counter.
-   * @param slot Slot from 1 to 20. Defaults to the project slot.
+   * @param slot Slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. Defaults to the project slot.
    * @throws If the slot is empty or the world cannot be loaded.
    * @example
    * beforeEach(async ({ game }) => { await game.load(); });
    */
   load(slot = this.playback.slot ?? 1): Promise<GameState> {
     return this.action('load ' + bounded(slot, 20));
+  }
+  /**
+   * Save the current world to an empty slot or replace a previous GothicTest save.
+   * @param slot Slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. Defaults to the project slot.
+   * @returns The state after saving, without resetting the frame counter.
+   * @throws If the slot contains a regular save or the engine cannot save the game.
+   * @example
+   * await game.newGame();
+   * await game.saveSlot(10);
+   * await game.load(10);
+   */
+  saveSlot(slot = this.playback.slot ?? 1): Promise<GameState> {
+    return this.action('save ' + bounded(slot, 20));
   }
   /** Advance 1–300 simulation ticks. Normal gameplay uses 40 ticks per second at either recording rate. */
   advance(frames = 1): Promise<GameState> {
@@ -310,6 +415,20 @@ export class Game {
             : typeof value === 'number' && Number.isFinite(value);
       if (!valid) throw Error('Invalid response to ' + command);
       return value as Queries[K];
+    });
+  }
+  /**
+   * Locate the first VOB with this world object name. A missing object returns null.
+   * Each read resolves the name again, including after loading a save.
+   * @example
+   * const flag = await game.vob('FLAG_01').value();
+   */
+  vob(name: string): Locator<VobState | null> {
+    const command = 'vob ' + identifier(name);
+    return new Locator(this, command, async () => {
+      const value = await this.request(command);
+      if (value === null || isVob(value)) return value;
+      throw Error('Invalid response to ' + command);
     });
   }
   /** Locate matching NPC instances. After loading a world, distant NPCs can still be inactive. */

@@ -49,6 +49,19 @@ test('game files are found regardless of the case in their names', async (t) => 
   assert.equal(saves, join(root, 'saves_mod', 'savegame1'));
 });
 
+test(
+  'a broken archive link does not count as game data',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const root = await installation(t);
+    const data = join(root, 'DATA');
+    await rm(join(data, 'WORLDS.VDF'));
+    await symlink(join(root, 'missing.vdf'), join(data, 'WORLDS.VDF'));
+    const { missing } = await inspectInstallation(root, 'auto', 'Mod.ini');
+    assert.deepEqual(missing, ['Data/*.vdf']);
+  },
+);
+
 test('Windows programs run directly on Windows and through Wine elsewhere', (t) => {
   const previous = process.env.GOTHIC_TEST_WINE;
   t.after(() => {
