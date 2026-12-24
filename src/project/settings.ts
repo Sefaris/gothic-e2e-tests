@@ -28,7 +28,7 @@ export interface ProjectSettings {
   resolution: Resolution;
   /** INI filename under System, for example `GothicGame.ini`. */
   profile: string;
-  /** Default save for game.load(), from 1 to 20. */
+  /** Default slot for game.load() and game.saveSlot(). Gothic I uses 1–15 and Gothic II uses 1–20. */
   slot: number;
   /** Parent folder for timestamped reports, screenshots and MP4 clips. */
   out: string;

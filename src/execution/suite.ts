@@ -109,7 +109,7 @@ export async function execute(
   }
 
   async function screenshot(step: StepResult) {
-    if (result.reused && !game.current)
+    if (result.reused && !game.current && !game.menuState)
       throw Error('Call game.load(slot) first or start a new game with game.newGame()');
     const file = filename(index, step) + '.png';
     const bytes = await session?.request('shot');
@@ -140,7 +140,10 @@ export async function execute(
       time = performance.now();
       const value = await perform();
       if (value !== game.current) entry.value = value;
-      if ((capture === 'all' && game.current) || (capture === 'manual' && flags.screenshot)) {
+      if (
+        (capture === 'all' && (game.current || game.menuState)) ||
+        (capture === 'manual' && flags.screenshot)
+      ) {
         await screenshot(entry);
       } else if (flags.screenshot) entry.skippedCapture = true;
       entry.status = 'passed';
@@ -152,35 +155,60 @@ export async function execute(
       throw error;
     } finally {
       entry.state = game.current;
+      if (game.menuState) entry.menu = game.menuState;
       entry.ms = time === undefined ? 0 : Math.round(performance.now() - time);
       busy = false;
     }
   }
 
   try {
-    if (options.pool?.session) {
-      session = options.pool.session;
-      options.pool.session = null;
-      result.reused = true;
-      result.starts = 0;
-    } else {
-      session = await start({
+    const freshSession = () =>
+      start({
         ...options,
         onRetry: () => result.starts++,
         onBusy: (waiting) => {
           result.status = waiting ? 'waiting' : 'starting';
         },
       });
+    if (options.pool?.session) {
+      session = options.pool.session;
+      options.pool.session = null;
+      result.reused = true;
+      result.starts = 0;
+    } else {
+      session = await freshSession();
     }
     result.status = 'running';
     // A fresh Game per test. No operation may inspect the previous world,
     // including locator reads or screenshots before a successful load.
-    const activeSession = session;
+    let activeSession = session;
     const request = async (command: string) => {
+      // A pooled process has already left the title screen. Never show a previous test's world.
+      if (result.reused && command === 'menu open') {
+        if (recording) throw Error('Open the title menu before starting a recording');
+        await activeSession.close();
+        session = undefined;
+        delete result.reused;
+        result.starts++;
+        session = activeSession = await freshSession();
+        result.status = 'running';
+      }
       if (result.reused && !game.current && command !== 'newgame' && !command.startsWith('load '))
         throw Error('Call game.load(slot) first or start a new game with game.newGame()');
       if (command.startsWith('setglobal ')) result.forced = true;
-      const reply = await activeSession.request(command);
+      const reply = await activeSession.request(command).catch((error: unknown) => {
+        if (['Unknown command', 'Unexpected argument'].includes(message(error))) {
+          if (command === 'menu open' || command === 'menu pause')
+            throw Error('Update GothicTest.dll to a build with menu support', {
+              cause: error,
+            });
+          if (command.startsWith('vob '))
+            throw Error('Update GothicTest.dll to a build with VOB support', { cause: error });
+          if (command.startsWith('save '))
+            throw Error('Update GothicTest.dll to a build with saveSlot support', { cause: error });
+        }
+        throw error;
+      });
       if (command.startsWith('simulatekill '))
         result.simulatedKills = (result.simulatedKills ?? 0) + 1;
       if (command.startsWith('simulatehit '))
@@ -260,9 +288,16 @@ export async function execute(
         state: context?.game.current,
         error: message(error),
       };
+      if (context?.game.menuState) last.menu = context.game.menuState;
       result.steps.push(last);
     }
-    if (capture !== 'off' && last && !last.image && context?.game.current && !debug?.stopped) {
+    if (
+      capture !== 'off' &&
+      last &&
+      !last.image &&
+      (context?.game.current || context?.game.menuState) &&
+      !debug?.stopped
+    ) {
       try {
         await screenshot(last);
       } catch (cause) {
@@ -303,6 +338,7 @@ export async function execute(
       options.hasNext &&
       passed &&
       context?.game.current &&
+      !context.game.menuState &&
       !context.game.current.dialog &&
       !context.game.current.inventoryOpen &&
       !result.forced;

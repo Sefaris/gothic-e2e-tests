@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6 — 2026-12-24
+
+The new menu, checkpoint and world object commands require GothicTest 0.1.1-build.8 or later.
+
+- Use [`game.menu.open()`, `press()` and `advance()`](docs/guide.md#test-the-title-menu) to inspect the title menu and take screenshots before loading a world. Read the selected item and its localized label through `game.menuState`. The runner starts a fresh process if the previous test already entered a world.
+- Open the in-game menu with `game.menu.pause()` and press ESC at its root to resume. When available, `game.menuState.scene` reports the world, actor, armor and position. Studio and offline reports show the screenshot and selection for each captured menu step.
+- Inspect a named world object with [`game.vob(name).value()`](docs/api.md#named-world-objects). Each read returns its visual, visibility flag and first morph channel's animation and frame, or `null` if the object is missing.
+- Use [`game.saveSlot(slot?)`](docs/guide.md#save-and-reload-a-checkpoint) to save a checkpoint on disk and `game.load(slot?)` to restore it. Both default to the project slot. Use an empty slot or a matching GothicTest save in slots 1–15 for Gothic I or 1–20 for Gothic II.
+- Apply the configured load timeout to saving and show an update hint when the installed DLL lacks these commands.
+
 ## 0.1.5 — 2026-12-23
 
 - Add `audio: true` to `game.startVideo()` for real-time stereo AAC from Gothic in windowed runs. Audio requires [GothicTest 0.1.1-build.6](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.1-build.6) or later. Silent recording remains the default.

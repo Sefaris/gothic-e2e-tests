@@ -4,6 +4,18 @@ import type { mock } from 'node:test';
 import type { Locator } from './locator.ts';
 import type { Game } from './game.ts';
 
+/** A named world object sampled on the current frame. */
+export interface VobState {
+  /** Engine visual name, which may omit the source extension. */
+  readonly visual: string | null;
+  /** The showVisual flag, independent of camera culling. */
+  readonly showVisual: boolean;
+  /** Active animation on the first morph channel, or null without one. */
+  readonly animation: string | null;
+  /** Fractional frame of that animation, or null without one. */
+  readonly frame: number | null;
+}
+
 /** A hero or NPC snapshot. Coordinates use the active world's engine units. */
 export interface Character {
   /** Current hit points. Compare with maxHp after healing or damage. */
@@ -197,6 +209,46 @@ export type Matchers<T> = {
       }
     : unknown);
 
+/** Native title or pause menu selection. */
+export interface MenuState {
+  /** Menu script symbol such as MENU_MAIN, or an empty string after resuming. */
+  name: string;
+  /** Selected item symbol, or null if nothing can be selected. */
+  item: string | null;
+  /** Localized visible text, or null without a selection. */
+  label: string | null;
+  /** Present when the engine has a world and an actor behind the menu. */
+  scene?: {
+    /** Loaded world symbol. */
+    world: string;
+    /** Actor instance used by the engine. */
+    actor: string;
+    /** Equipped armor instance, or null when unequipped. */
+    armor: string | null;
+    /** Horizontal engine coordinate in centimeters. */
+    x: number;
+    /** Height in centimeters. */
+    y: number;
+    /** Depth in centimeters. */
+    z: number;
+  };
+}
+
+/** Keys accepted by the menu navigator. */
+export type MenuKey = 'up' | 'down' | 'enter' | 'esc';
+
+/** Navigate the title menu or the pause menu of an existing game. */
+export interface TitleMenu {
+  /** Render the title screen in a fresh session. */
+  open(): Promise<MenuState>;
+  /** Open the pause menu after newGame() or load(). */
+  pause(): Promise<MenuState>;
+  /** Navigate menus. ESC at the pause root resumes gameplay and clears menuState. */
+  press(key: MenuKey | Uppercase<MenuKey>): Promise<MenuState>;
+  /** Render 1–300 more menu frames without advancing gameplay. */
+  advance(frames?: number): Promise<MenuState>;
+}
+
 /** Input is held for rendered game frames, independently of desktop focus. */
 export interface Keyboard {
   /** Press a supported key for 1–300 frames. The default is one frame. */
@@ -245,7 +297,7 @@ export interface SuiteContext {
   readonly gameLanguage: GameLanguage;
   /** Pick a game string. Fall back to the interface language if detection was inconclusive. */
   readonly text: <T>(translations: Localized<T>) => T;
-  /** Configured save slot used by game.load() when called without arguments. */
+  /** Configured slot used by game.load() and game.saveSlot() without arguments. */
   readonly slot: number;
   /** INI filename selected from the game’s System directory. */
   readonly profile: string;

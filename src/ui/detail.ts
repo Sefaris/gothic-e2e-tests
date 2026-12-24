@@ -98,8 +98,9 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
   get('stepCount').textContent = String(steps.length);
   get('time').textContent = duration(test?.ms);
   const previous = step && steps[steps.indexOf(step) - 1];
-  const snapshot = step?.state ? step : previous;
+  const snapshot = step?.state || step?.menu || step?.image ? step : previous;
   const state = snapshot?.state;
+  const menu = snapshot?.menu;
   const zoom = get('zoom');
   const base = offline ? '' : 'runs/' + report.run + '/';
   const video = get('video');
@@ -119,20 +120,23 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
     if (get('image').getAttribute('src') !== url) zoom.href = get('image').src = url;
   }
   get('empty').hidden = !zoom.hidden || !video.hidden;
-  get('empty').textContent = state
-    ? strings.noShot
-    : test?.status === 'stopped'
-      ? strings.testStopped
-      : test?.error
-        ? strings.loadFailed
-        : strings.awaitLoad;
+  get('empty').textContent =
+    state || menu
+      ? strings.noShot
+      : test?.status === 'stopped'
+        ? strings.testStopped
+        : test?.error
+          ? strings.loadFailed
+          : strings.awaitLoad;
   const clip = step?.videoInfo;
   get('frame').textContent = clip
     ? `${clip.width}×${clip.height} · ${clip.fps} fps${clip.audio ? ' · AAC' : ''}`
-    : state
-      ? strings.frame + ' ' + state.frame + (snapshot !== step ? ' ' + strings.beforeStep : '')
-      : '';
-  get('world').textContent = state?.world || '';
+    : menu
+      ? menu.label || menu.item || ''
+      : state
+        ? strings.frame + ' ' + state.frame + (snapshot !== step ? ' ' + strings.beforeStep : '')
+        : '';
+  get('world').textContent = menu?.name || state?.world || '';
   const message = [step?.error || (step === steps.at(-1) && test?.error), step?.screenshotError]
     .filter(Boolean)
     .join('\n');

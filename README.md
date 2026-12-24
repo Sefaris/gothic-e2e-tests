@@ -127,6 +127,9 @@ Example configuration
 - Interface languages are English, German, Polish and Russian (`en`, `de`, `pl`, `ru`). Use `--game-language` to override text decoding independently.
 - Default game resolution is `640x480` in both modes. Choose a preset in Studio or use `--resolution 1280x720` to override it once. Custom dimensions range from 640×480 to 5120×2880. The runner temporarily applies the display overrides to GD3D11 during startup.
 - Playback in a visible window ranges from 1× to 8×. Headless runs omit frame pacing. The startup and load timeout is in milliseconds.
+- [Inspect the title menu](docs/guide.md#test-the-title-menu) with `await game.menu.open()` before entering the world. In a loaded game use `await game.menu.pause()`. Navigate submenus and capture PNGs in either menu.
+- [Inspect a named world object](docs/api.md#named-world-objects) with `await game.vob(name).value()` to read its visual and morph animation.
+- [Save a checkpoint](docs/guide.md#save-and-reload-a-checkpoint) with `await game.saveSlot(10)` and restore it with `await game.load(10)`. Reserve an empty slot on a test copy.
 - Screenshot policies are `all`, `manual`, `failure`, `off` and the config default `auto`. Manual capture also saves failed steps.
 - [Record gameplay](docs/guide.md#record-gameplay) with `await game.startVideo('Walk')` and `await game.stopVideo()`. The MP4 uses the entire game view at 60 fps and is independent of the screenshot policy. To include game audio, use `await game.startVideo('Walk', { audio: true })` in a windowed run.
 - Reuse reloads a save in the same process within a file when safe. Use `--isolate` when testing a plugin with process-wide state.

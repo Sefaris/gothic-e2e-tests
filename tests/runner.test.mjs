@@ -68,6 +68,179 @@ test('newGame uses the profile instead of a slot and publishes the initial state
   assert.deepEqual(session.calls, ['newgame', 'load 7']);
 });
 
+test('saveSlot uses the configured or explicit slot and keeps the current world', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, perform) => perform(), { slot: 7 });
+  await game.newGame();
+  await game.advance();
+  const saved = await game.saveSlot();
+  assert.equal(saved, game.current);
+  assert.equal(saved.frame, 1);
+  for (const slot of [0, -1, 21, 1.5, NaN, '2'])
+    assert.throws(() => game.saveSlot(slot), RangeError);
+  await game.saveSlot(20);
+  await game.load(20);
+  assert.deepEqual(session.calls, ['newgame', 'advance 1', 'save 7', 'save 20', 'load 20']);
+});
+
+test('saveSlot preserves the last snapshot on a rejected write', async () => {
+  const session = mock();
+  const game = new Game(
+    async (command) => {
+      if (command === 'save 1') throw Error('Slot contains a non-test save');
+      return session.request(command);
+    },
+    (_, perform) => perform(),
+  );
+  const first = await game.newGame();
+  await assert.rejects(game.saveSlot(), /non-test save/);
+  assert.equal(game.current, first);
+});
+
+test('menu captures and input use a fresh process even after a pooled world', async (t) => {
+  const options = await setup(t);
+  const sessions = [];
+  const report = { tests: [] };
+  const specs = [
+    async ({ game }) => game.newGame(),
+    async ({ game }) => {
+      assert.equal((await game.menu.open()).name, 'MENU_MAIN');
+      assert.equal((await game.menu.press('down')).item, 'OPTIONS');
+      assert.equal((await game.menu.advance(3)).label, 'Opcje');
+      await game.screenshot('Title');
+      assert.equal(game.current, undefined);
+    },
+  ];
+  await runSuite(
+    specs.map((fn, id) => ({ fn, id, name: String(id) })),
+    report,
+    { ...options, reuseGame: true, screenshots: 'manual', logger },
+    async () => {
+      const session = mock();
+      const original = session.request;
+      session.request = async (cmd) => {
+        if (!cmd.startsWith('menu ')) return original(cmd);
+        session.calls.push(cmd);
+        return { name: 'MENU_MAIN', item: 'OPTIONS', label: 'Opcje' };
+      };
+      sessions.push(session);
+      return session;
+    },
+  );
+  assert.deepEqual(
+    report.tests.map((t) => t.status),
+    ['passed', 'passed'],
+  );
+  assert.deepEqual(
+    sessions.map((s) => s.calls),
+    [
+      ['newgame', 'close'],
+      ['menu open', 'menu DOWN', 'menu advance 3', 'shot', 'close'],
+    ],
+  );
+  assert.ok(report.tests[1].steps.at(-1).image);
+  assert.equal(report.tests[1].steps.at(-1).menu.item, 'OPTIONS');
+});
+
+test('menu screenshots work without a world on automatic capture and failure', async (t) => {
+  for (const screenshots of ['all', 'failure']) {
+    const options = await setup(t);
+    const session = mock();
+    const request = session.request;
+    session.request = async (command) =>
+      command === 'menu open' ? { name: 'MENU_MAIN', item: null, label: null } : request(command);
+    const result = await execute(
+      {
+        id: 1,
+        name: 'title screen',
+        async fn({ game }) {
+          await game.menu.open();
+          if (screenshots === 'failure') throw Error('missing menu item');
+        },
+      },
+      { tests: [] },
+      { ...options, screenshots },
+      async () => session,
+    );
+    assert.equal(result.status, screenshots === 'all' ? 'passed' : 'failed');
+    assert.equal(result.steps[0].value.name, 'MENU_MAIN');
+    assert.equal(result.steps[0].state, undefined);
+    assert.equal(result.steps.at(-1).menu.name, 'MENU_MAIN');
+    assert.deepEqual(await readFile(join(options.folder, result.steps.at(-1).image)), shot);
+  }
+});
+
+test('unsupported menu, save and VOB commands explain how to update the bridge', async (t) => {
+  const options = await setup(t);
+  for (const [command, run, hint] of [
+    ['menu open', (game) => game.menu.open(), /menu support/],
+    ['menu pause', (game) => game.menu.pause(), /menu support/],
+    ['save 7', (game) => game.saveSlot(7), /saveSlot support/],
+    ['vob FLAG', (game) => game.vob('FLAG').value(), /VOB support/],
+  ]) {
+    const session = mock();
+    const request = session.request;
+    session.request = async (cmd) => {
+      if (cmd === command) throw Error('Unexpected argument');
+      return request(cmd);
+    };
+    const result = await execute(
+      {
+        id: 1,
+        name: command,
+        async fn({ game }) {
+          if (command !== 'menu open') await game.newGame();
+          await run(game);
+        },
+      },
+      { tests: [] },
+      { ...options, screenshots: 'off' },
+      async () => session,
+    );
+    assert.equal(result.status, 'failed');
+    assert.match(result.error, hint);
+  }
+});
+
+test('pause requires a game and root ESC resumes the existing session', async () => {
+  const scene = { world: 'TEST', actor: 'PC_HERO', armor: null, x: 1, y: 2, z: 3 };
+  const title = { name: 'MENU_MAIN', item: 'RESUME', label: 'Resume', scene };
+  const game = new Game(
+    async (cmd) => {
+      if (cmd === 'newgame') return { world: 'TEST', frame: 17 };
+      if (cmd === 'menu pause') return title;
+      if (cmd === 'menu ESC') return { name: '', item: null, label: null };
+      throw Error(cmd);
+    },
+    (_, run) => run(),
+  );
+  await assert.rejects(game.menu.pause(), /Load/);
+  const world = await game.newGame();
+  assert.deepEqual(await game.menu.pause(), title);
+  await assert.rejects(game.menu.pause(), /already/);
+  assert.equal((await game.menu.press('esc')).name, '');
+  assert.equal(game.menuState, undefined);
+  assert.equal(game.current, world);
+  await assert.rejects(game.menu.press('esc'), /open/);
+});
+
+test('menu validates keys, bounds, replies and the transition to gameplay', async () => {
+  const game = new Game(
+    async (cmd) =>
+      cmd === 'menu open' ? { name: 'MENU_MAIN', item: null, label: null } : { world: 'TEST' },
+    (_, run) => run(),
+  );
+  assert.throws(() => game.menu.advance(301));
+  assert.throws(() => game.menu.press('QUIT'));
+  await assert.rejects(game.menu.press('esc'), /open/);
+  await game.menu.open();
+  await assert.rejects(game.menu.open(), /already/);
+  await assert.rejects(game.menu.press('UP'), /Invalid menu state/);
+  await game.newGame();
+  assert.equal(game.menuState, undefined);
+  await assert.rejects(game.menu.open(), /fresh session/);
+});
+
 async function setup(t) {
   const folder = await mkdtemp(join(tmpdir(), 'GothicTest-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
@@ -392,6 +565,25 @@ test('Stop interrupts a polling assertion before it advances another frame', asy
     /Stopped by user/,
   );
   assert.deepEqual(session.calls, []);
+});
+
+test('VOB locator resolves a fresh snapshot and rejects inconsistent channels', async () => {
+  const prop = { visual: 'FLAG', showVisual: true, animation: null, frame: null };
+  const flying = { ...prop, animation: 'S_WINDY', frame: 2.5 };
+  const replies = [null, prop, flying, { ...prop, frame: 1 }, { ...flying, frame: NaN }, {}];
+  const game = new Game(
+    async (command) => {
+      assert.equal(command, 'vob FLAG_01');
+      return replies.shift();
+    },
+    (_, run) => run(),
+  );
+  assert.throws(() => game.vob('bad name'), /Invalid identifier/);
+  const flag = game.vob('flag_01');
+  assert.equal(await flag.value(), null);
+  assert.deepEqual(await flag.value(), prop);
+  assert.deepEqual(await flag.value(), flying);
+  for (let i = 0; i < 3; i++) await assert.rejects(flag.value(), /Invalid response to vob FLAG_01/);
 });
 
 test('malformed DLL replies fail in the operation that received them', async () => {
