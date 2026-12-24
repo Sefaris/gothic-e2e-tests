@@ -152,6 +152,24 @@
           <label class="check" title="{{reuseHint}}"
             ><input type="checkbox" name="reuseGame" />{{reuse}}</label
           >
+          <label class="full" title="{{rendererHint}}"
+            >{{renderer}}
+            <select name="renderer">
+              <option value="auto">{{installedRenderer}}</option>
+              <option value="no-dx11">{{disableDx11}}</option>
+              <option value="dx11">DirectX 11 (GD3D11)</option>
+              <optgroup label="{{altRenderer}}">
+                <option value="dx9">DirectX 9</option>
+                <option value="dx7">DirectX 7</option>
+                <option value="vulkan">Vulkan (DXVK 3.1.1)</option>
+                <option value="vulkan-legacy">Vulkan (DXVK 1.10.3)</option>
+                <option value="opengl">OpenGL (WineD3D 10.0)</option>
+              </optgroup>
+            </select>
+          </label>
+          <label class="check full"
+            ><input type="checkbox" name="multiProcess" />{{multiProcess}}</label
+          >
           <div class="full" id="configPath"></div>
           <div class="full" id="settingsError" role="alert" hidden></div>
         </div>

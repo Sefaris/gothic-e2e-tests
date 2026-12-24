@@ -1,5 +1,7 @@
 # Gothic E2E Tests
 
+- For concurrent sessions use `--multiprocess` in each runner or enable MultiProcess in Studio. Use a separate, fully initialized game copy per session. The first run downloads [MultiProcess](https://github.com/Patrix9999/MultiProcess) and its ASI loader. Keep both out of Union Autorun. See the [launch guide](docs/guide.md#run-multiple-games). Use `--no-dx11` for DirectDraw. If headless captures are blank, select LegacyAltRenderer DX9 in Studio or pass `--alt-renderer`. It downloads on first use. Select an explicit backend with `--renderer dx9` or `"renderer": "dx9"` in the local config. `--dx11` requires installed GD3D11.
+
 - Read the repository's `gothic-e2e` skill for gameplay scenarios and API examples. Update JSDoc, the English API guide and typed tests for public API changes. Run `npm run format` and `npm run check` before packaging.
 
 - Use the repository skills `typescript-pro` for API design, runtime guards and report types and `javascript-pro` for asynchronous I/O, ESM, process lifecycle and browser integration. Read them from the nearest repository's .agents/skills.

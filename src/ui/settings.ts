@@ -48,7 +48,7 @@ function setupSettings() {
   box.oncancel = (e) => {
     if (form.inert) e.preventDefault();
   };
-  function field(name: 'skipDialogs' | 'reuseGame' | 'seconds'): HTMLInputElement;
+  function field(name: 'skipDialogs' | 'reuseGame' | 'multiProcess' | 'seconds'): HTMLInputElement;
   function field(name: string): HTMLInputElement | HTMLSelectElement;
   function field(name: string) {
     const node = form.elements.namedItem(name);
@@ -241,6 +241,8 @@ function setupSettings() {
       field('profile').replaceChildren(new Option(values.profile, values.profile));
       slots([], values.slot);
       field('reuseGame').checked = values.reuseGame;
+      field('renderer').value = values.renderer;
+      field('multiProcess').checked = values.multiProcess;
       field('skipDialogs').checked = values.skipDialogs;
       field('seconds').valueAsNumber = values.timeout / 1000;
       get('configPath').textContent = strings.config + '  ' + file;
@@ -292,6 +294,8 @@ function setupSettings() {
         out: field('out').value.trim(),
         timeMultiplier: Number(field('timeMultiplier').value),
         reuseGame: field('reuseGame').checked,
+        renderer: field('renderer').value,
+        multiProcess: field('multiProcess').checked,
         timeout: Math.round(field('seconds').valueAsNumber * 1000),
         mode: field('mode').value,
         screenshots: field('screenshots').value,

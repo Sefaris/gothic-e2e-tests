@@ -84,6 +84,15 @@ function isX86Dll(bytes: Buffer) {
 
 /** Bound the transfer by the size of the selected asset and verify GitHub's SHA-256 digest. */
 export async function downloadBridge(release: BridgeRelease, t: Messages): Promise<Buffer> {
+  const bytes = await downloadAsset(release, t);
+  if (!isX86Dll(bytes)) throw Error(t.bridgeInvalid);
+  return bytes;
+}
+
+export async function downloadAsset(
+  release: Pick<BridgeRelease, 'url' | 'size' | 'digest'>,
+  t: Messages,
+): Promise<Buffer> {
   const response = await request(release.url, t);
   const reader = response.body?.getReader();
   if (!reader) throw Error(t.bridgeInvalid);
@@ -101,7 +110,6 @@ export async function downloadBridge(release: BridgeRelease, t: Messages): Promi
     bytes.set(value, length);
     length += value.length;
   }
-  if (length !== release.size || sha256(bytes) !== release.digest || !isX86Dll(bytes))
-    throw Error(t.bridgeInvalid);
+  if (length !== release.size || sha256(bytes) !== release.digest) throw Error(t.bridgeInvalid);
   return bytes;
 }

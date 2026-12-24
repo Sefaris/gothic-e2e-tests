@@ -73,7 +73,7 @@ Each failed read advances the game one frame. The default limits are 3000 ms and
 | `waitUntil(hour, minute?)`                                      | Set the world clock using a 24-hour time.                                                                               |
 | `gotoWaypoint(name, { settleFrames })`, `gotoPosition({x,y,z})` | Teleport for setup. Coordinates are integers in world units.                                                            |
 | `walkTo(target, radius?)`                                       | Move toward a waypoint or a horizontal position. Radius defaults to 150.                                                |
-| `keyboard.press(key, { frames })`                               | Hold a supported key for 1–300 frames.                                                                                  |
+| `keyboard.press(keys, { frames })`, `press(keys, { frames })`   | Hold a key or a nonempty array of distinct keys together for 1–300 ticks (default 1), then release them for one tick.   |
 | `dialog.talk(npc)`, `dialog.choose(id)`                         | Talk to a nearby NPC or choose a script response. Wait until the next choice, trade or end.                             |
 | `giveItem(id, count?)`, `equip(id)`                             | Grant a fixture item or equip an owned weapon or armor.                                                                 |
 | `setVar(symbol, value)`                                         | Force a mutable integer global and verify the resulting value. The report flags the intervention.                       |

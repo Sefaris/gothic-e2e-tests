@@ -57,6 +57,35 @@ test('engine discovery prefers the mod executable for Classic and respects an ex
   assert.throws(() => validate({ engine: 'g3' }));
 });
 
+test('keyboard combinations share one command, one hold and one release', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, perform) => perform());
+  await game.load(1);
+  const state = await game.keyboard.press(['Ctrl', 'Up'], { frames: 6 });
+  assert.equal(game.current, state);
+  await game.press(['SHIFT', 'W', 'LEFT']);
+  await game.press(['Tab']);
+  await game.keyboard.press('Up', { frames: 300 });
+  for (const invalid of [
+    [],
+    ['Ctrl', 'CTRL'],
+    ['Up', 'A+B'],
+    ['NotAKey'],
+    ['Ctrl', null],
+    Array(2),
+    'Ctrl+Up',
+  ])
+    assert.throws(() => game.press(invalid));
+  assert.throws(() => game.press(['Ctrl', 'Up'], { frames: 0 }), RangeError);
+  assert.deepEqual(session.calls, [
+    'load 1',
+    'key CTRL+UP 6',
+    'key SHIFT+W+LEFT 1',
+    'key TAB 1',
+    'key UP 300',
+  ]);
+});
+
 test('newGame uses the profile instead of a slot and publishes the initial state', async () => {
   const session = mock();
   const game = new Game(session.request, (_, perform) => perform(), { slot: 7 });
@@ -408,6 +437,10 @@ test('settings find game profiles and populated save slots relative to the proje
   for (const n of [0, 9, 2.5, '5', null]) assert.throws(() => validate({ timeMultiplier: n }));
   assert.throws(() => validate({ reuseGame: 'true' }));
   assert.equal(validate(input).reuseGame, true);
+  assert.equal(validate(input).renderer, 'auto');
+  assert.equal(validate(input).multiProcess, false);
+  assert.throws(() => validate({ renderer: 'other' }));
+  assert.throws(() => validate({ multiProcess: 'false' }));
 });
 
 test('process reuse requires a load and discards a failed or still interacting session', async (t) => {
@@ -545,18 +578,43 @@ test('Run, Debug and Play share the saved multiplier, dialogue and capture polic
       run.screenshots,
       run.skipDialogs,
       run.headed,
+      run.renderer,
+      report.renderer,
+      run.multiProcess,
+      report.multiProcess,
     ]);
   });
   for (const multiplier of [5, 3]) {
-    await studio.configure({ ...standard, out: folder, timeMultiplier: multiplier });
-    assert.equal(JSON.parse(await readFile(config, 'utf8')).timeMultiplier, multiplier);
+    const renderer = multiplier === 3 ? 'no-dx11' : 'dx9';
+    const multiProcess = multiplier !== 3;
+    await studio.configure({
+      ...standard,
+      out: folder,
+      timeMultiplier: multiplier,
+      renderer,
+      multiProcess,
+    });
+    const saved = JSON.parse(await readFile(config, 'utf8'));
+    assert.equal(saved.timeMultiplier, multiplier);
+    assert.equal(saved.renderer, renderer);
+    assert.equal(saved.multiProcess, multiProcess);
     for (const mode of ['run', 'debug', 'play']) {
       assert.equal(studio.start([1], mode, 'manual', true, false), true);
       await studio.pending;
     }
     assert.deepEqual(
       seen.splice(0),
-      Array(3).fill([multiplier, multiplier, 'manual', false, true]),
+      Array(3).fill([
+        multiplier,
+        multiplier,
+        'manual',
+        false,
+        true,
+        renderer,
+        renderer,
+        multiProcess,
+        multiProcess,
+      ]),
     );
   }
 });
@@ -711,6 +769,9 @@ test('timeout stops the connection', async () => {
 test('a concurrent game delays startup and Stop cancels the wait', async () => {
   const status = [];
   const options = { logger, onBusy: (busy) => status.push(busy), debug: {} };
+  await waitForGame({ ...options, multiProcess: true }, () =>
+    assert.fail('Unexpected global wait'),
+  );
   let busy = true;
   await waitForGame(
     options,

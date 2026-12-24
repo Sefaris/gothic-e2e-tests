@@ -1,6 +1,23 @@
 import type { Messages } from './en.ts';
 
 export const pl = {
+  renderer: 'Renderer',
+  installedRenderer: 'Użyj zainstalowanego renderera',
+  altRenderer: 'LegacyAltRenderer (pobieranie przy pierwszym użyciu)',
+  dx11Missing:
+    'Nie wykryto GD3D11 w System/ddraw.dll. Wybierz inny renderer lub kopię gry z GD3D11.',
+  altStartup:
+    'LegacyAltRenderer nie uruchomił się na ukrytym pulpicie. Sprawdź obsługę wybranego API lub wybierz DX9.',
+  rendererHint: 'Jeśli zrzuty bez DX11 lub na DX7 są jednolite, wybierz DirectX 9.',
+  altNetwork: 'Nie udało się pobrać LegacyAltRenderer z GitHuba.',
+  altInvalid: 'Nieprawidłowy plik LegacyAltRenderer.',
+  altConflict: 'LegacyAltRenderer nie może zastąpić tego pliku. Użyj osobnej kopii gry.',
+  multiNetwork: 'Nie udało się pobrać MultiProcess lub loadera ASI z GitHuba.',
+  multiInvalid: 'Nieprawidłowy plik MultiProcess lub loadera ASI.',
+  multiConflict: 'Użyj osobnej kopii gry bez kolidujących plików loadera.',
+  multiMissing: 'Nie wczytano MultiProcess.asi. Sprawdź loader ASI i zgodność z Union.',
+  multiProcess: 'Uruchamiaj gry równolegle z MultiProcess (pobieranie przy pierwszym użyciu)',
+  disableDx11: 'Wyłącz DX11, jeśli wykryto GD3D11',
   resolution: 'Rozdzielczość gry',
   badResolution: 'Podaj rozdzielczość od 640x480 do 5120x2880.',
   engine: 'Gra',

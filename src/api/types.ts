@@ -129,36 +129,40 @@ export interface WaitOptions {
   name?: string;
 }
 
+/** Supported physical keys in their canonical spelling. */
+export const keyboardKeys = [
+  'W',
+  'A',
+  'S',
+  'D',
+  'E',
+  'Q',
+  'R',
+  'I',
+  'L',
+  'M',
+  'U',
+  'J',
+  'Up',
+  'Down',
+  'Left',
+  'Right',
+  'Enter',
+  'Tab',
+  'Space',
+  'Backspace',
+  'Insert',
+  'Ctrl',
+  'Shift',
+  'Alt',
+  'F7',
+  '1',
+  '2',
+  '3',
+] as const;
+
 /** Keys accepted by the native input adapter. Bindings depend on the game profile. */
-export type Key =
-  | 'W'
-  | 'A'
-  | 'S'
-  | 'D'
-  | 'E'
-  | 'Q'
-  | 'R'
-  | 'I'
-  | 'L'
-  | 'M'
-  | 'U'
-  | 'J'
-  | 'Up'
-  | 'Down'
-  | 'Left'
-  | 'Right'
-  | 'Enter'
-  | 'Tab'
-  | 'Space'
-  | 'Backspace'
-  | 'Insert'
-  | 'Ctrl'
-  | 'Shift'
-  | 'Alt'
-  | 'F7'
-  | '1'
-  | '2'
-  | '3';
+export type Key = (typeof keyboardKeys)[number];
 
 /** Add a parent key to the supported nested paths of its value. */
 type Append<K extends string, T> = K | `${K}.${Path<T>}`;
@@ -279,9 +283,9 @@ export interface TitleMenu {
 
 /** Input is held for rendered game frames, independently of desktop focus. */
 export interface Keyboard {
-  /** Press a supported key for 1–300 frames. The default is one frame. */
+  /** Press a key or hold several together, e.g. ['Ctrl', 'Up']. The default is one frame. */
   press(
-    key: Key | Uppercase<Key>,
+    key: Key | Uppercase<Key> | readonly (Key | Uppercase<Key>)[],
     options?: {
       /** Hold for 1–300 rendered frames. One additional frame is rendered after release. */
       frames?: number;

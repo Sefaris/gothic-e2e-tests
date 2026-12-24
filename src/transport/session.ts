@@ -2,7 +2,7 @@ import type { Resolution } from '../project/resolution.ts';
 import type { EngineSetting } from '../project/engine.ts';
 import type { GameLanguage, Language } from '../i18n/index.ts';
 import type { Request } from '../api/types.ts';
-import type { Capture } from '../project/settings.ts';
+import type { Capture, Renderer } from '../project/settings.ts';
 
 export interface Session {
   request: Request;
@@ -15,6 +15,8 @@ export interface LaunchOptions {
   folder?: string;
   engine?: EngineSetting;
   resolution?: Resolution;
+  renderer?: Renderer;
+  multiProcess?: boolean;
   language?: Language;
   gameLanguage?: GameLanguage;
   profile: string;

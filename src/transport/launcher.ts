@@ -1,5 +1,8 @@
 import { prepareDisplay, rememberVideoMode } from './display.ts';
+import { prepareAltRenderer } from './alt-renderer.ts';
+import { isGd3d11, prepareDx11 } from './dx11.ts';
 import { inspectInstallation } from '../project/installation.ts';
+import { prepareMultiProcess } from '../project/multi-process.ts';
 import { locate } from '../project/locate.ts';
 import { windowsPath, windowsProgram } from '../project/wine.ts';
 import { messages } from '../i18n/index.ts';
@@ -14,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Connection } from './connection.ts';
 import { unlockBackground } from './renderer.ts';
-import { standard } from '../project/settings.ts';
+import { isAltRenderer, standard } from '../project/settings.ts';
 import type { Launch, LaunchOptions, Session } from './session.ts';
 import { hasFlag } from '../errors.ts';
 
@@ -30,8 +33,11 @@ async function start({
   gameLanguage,
   engine: selection,
   resolution = standard.resolution,
+  renderer = standard.renderer,
+  multiProcess = standard.multiProcess,
   language,
 }: LaunchOptions): Promise<Session> {
+  const alt = isAltRenderer(renderer);
   const windows = process.platform === 'win32';
   if (!windows && process.platform !== 'linux') throw Error('Gothic requires Windows or Linux');
   if (!/^[\w.-]+\.ini$/i.test(profile)) throw Error('Use an INI filename from System');
@@ -69,15 +75,36 @@ async function start({
   if (headed) args.push('-zwindow');
   let restoreDisplay = () => {};
   let restoreBackground = () => {};
+  let dx11: ReturnType<typeof prepareDx11>;
+  let removeLoader: (() => void) | undefined;
+  let removeAlt: (() => void) | undefined;
+  function removePlugins() {
+    try {
+      removeAlt?.();
+    } finally {
+      removeLoader?.();
+    }
+  }
   const restoreRenderer = () => {
     restoreBackground();
     restoreDisplay();
+    dx11?.restore?.();
   };
   const display = process.env.GOTHIC_TEST_DISPLAY;
   let child: ReturnType<typeof spawn>;
   try {
-    restoreDisplay = prepareDisplay(cwd, resolution);
-    restoreBackground = unlockBackground(cwd);
+    const t = messages(language);
+    if (renderer === 'dx11' && !isGd3d11(locate(cwd, 'ddraw.dll'))) throw Error(t.dx11Missing);
+    const activateLoader = multiProcess ? await prepareMultiProcess(cwd, t) : undefined;
+    const activateAlt = alt ? await prepareAltRenderer(cwd, t, renderer) : undefined;
+    if (debug?.stopped) throw Error('Stopped by user');
+    dx11 = prepareDx11(cwd, renderer === 'no-dx11');
+    removeLoader = activateLoader?.();
+    removeAlt = activateAlt?.();
+    if (renderer === 'auto' || renderer === 'dx11') {
+      restoreDisplay = prepareDisplay(cwd, resolution);
+      restoreBackground = unlockBackground(cwd);
+    }
     // Named pipes in Wine are invisible to Node.js, so the helper relays the game's pipe over stdio.
     const [command, parameters] = windows
       ? [headed ? engine : desktop, args]
@@ -89,19 +116,36 @@ async function start({
       detached: headed,
       env: {
         ...process.env,
+        ...dx11?.env,
+        ...(!windows &&
+          (multiProcess || alt || renderer === 'dx11') && {
+            WINEDLLOVERRIDES: [
+              dx11?.env?.WINEDLLOVERRIDES ?? process.env.WINEDLLOVERRIDES,
+              (alt || renderer === 'dx11') && 'ddraw=n,b',
+              multiProcess && 'dinput=n,b',
+            ]
+              .filter(Boolean)
+              .join(';'),
+          }),
         ...(display && !headed && { DISPLAY: display }),
         GOTHIC_TEST_SESSION: id,
         GOTHIC_TEST_ENGINE: binary === 'GothicMod.exe' ? 'g1mod' : edition,
         GOTHIC_TEST_LANGUAGE: gameLanguage ?? 'auto',
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
+        GOTHIC_TEST_ALT_RENDERER: alt ? '1' : '0',
+        GOTHIC_TEST_WINDOWED: windows && !headed && (renderer === 'no-dx11' || alt) ? '1' : '0',
         GOTHIC_TEST_SPEED: String(timeMultiplier),
         GOTHIC_TEST_CAPTURE: screenshots === 'off' ? '0' : '1',
         GOTHIC_TEST_VIDEO_DIR: folder ? windowsPath(resolve(folder)) : '',
       },
     });
   } catch (error) {
-    restoreRenderer();
     server.close();
+    try {
+      restoreRenderer();
+    } finally {
+      removePlugins();
+    }
     throw error;
   }
   const { stdin, stdout } = child;
@@ -112,8 +156,47 @@ async function start({
     });
   // Ctrl+C during startup must not strand the game on an invisible desktop.
   const cleanup = () => child.kill();
+  // Closing a loaded DLL can take longer than the desktop helper's exit.
+  // Give the OS time to release the temporary links.
+  async function releasePlugins() {
+    if (!removeLoader && !removeAlt) return;
+    for (let i = 0; ; i++) {
+      try {
+        removePlugins();
+        return;
+      } catch (error) {
+        if (
+          i >= 20 ||
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            ['EPERM', 'EACCES', 'EBUSY'].includes(String(error.code))
+          )
+        )
+          throw error;
+        await delay(100);
+      }
+    }
+  }
+  const interrupt = (signal: NodeJS.Signals) => {
+    child.once('close', () => {
+      void releasePlugins()
+        .catch(console.error)
+        .finally(() => process.exit(signal === 'SIGINT' ? 130 : 143));
+    });
+    cleanup();
+  };
+  function detach() {
+    process.off('exit', cleanup);
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
+  }
   process.once('exit', cleanup);
-  child.once('close', () => process.off('exit', cleanup));
+  if (removeLoader || removeAlt || dx11?.restore) {
+    if (!process.listenerCount('SIGINT')) process.once('SIGINT', interrupt);
+    if (!process.listenerCount('SIGTERM')) process.once('SIGTERM', interrupt);
+  }
+  child.once('close', detach);
   const exit = new Promise<number | null>((resolve) => {
     child.once('error', (error) => {
       connection.fail(error);
@@ -121,9 +204,19 @@ async function start({
     });
     child.once('exit', (code) => {
       connection.fail(
-        Object.assign(Error('Game exited with code ' + code), {
-          startupExit: !connected && code === 1,
-        }),
+        Object.assign(
+          Error(
+            windows && !headed && alt && (code === 0x475401 || code === 0x475402)
+              ? renderer.toUpperCase() +
+                  ' · ' +
+                  (code === 0x475401 ? 'Failed to create Direct3D9 Device Context. ' : '') +
+                  messages(language).altStartup
+              : 'Game exited with code ' + code,
+          ),
+          {
+            startupExit: !connected && code === 1,
+          },
+        ),
       );
       resolve(code);
     });
@@ -143,6 +236,7 @@ async function start({
     const code = await exit;
     clearTimeout(timer);
     restoreVideo();
+    await releasePlugins();
     if (code !== 0) {
       const hex = code === null ? '' : ' (0x' + (code >>> 0).toString(16) + ')';
       throw Error('Abnormal game exit: ' + code + hex);
@@ -153,9 +247,12 @@ async function start({
     await connection.request('play');
     closed = true;
     restoreVideo();
-    process.off('exit', cleanup);
+    detach();
     connection.fail(Error('Game released to player'));
-    child.unref();
+    // Keep ownership of the temporary plugins until a handed-off game closes.
+    if (removeLoader || removeAlt)
+      child.once('close', () => void releasePlugins().catch(console.error));
+    else child.unref();
   }
   // A blocked startup (e.g. a hidden engine dialog) must still respond to Stop.
   const cancellation =
@@ -167,6 +264,11 @@ async function start({
     const hello = await connection.request(null, timeout);
     if (!hello || typeof hello !== 'object' || !('protocol' in hello) || hello.protocol !== 1)
       throw Error('Incompatible GothicTest.dll');
+    if (multiProcess && 'multiProcess' in hello && hello.multiProcess !== true)
+      throw Error(messages(language).multiMissing);
+    // DirectDraw is loaded. Treat a failed restore as a failed startup so
+    // that the game is closed instead of leaving a session running.
+    dx11?.restore?.();
     return {
       request: (command) =>
         connection.request(
@@ -208,6 +310,7 @@ async function gothicRunning() {
 // Gothic can exit during initialization if another instance is still open.
 // Never signal that process, including when it belongs to another test.
 export async function waitForGame(options: LaunchOptions, running = gothicRunning, wait = delay) {
+  if (options.multiProcess) return;
   if (!(await running())) return;
   (options.logger ?? console).log(messages(options.language).cliWaiting);
   options.onBusy?.(true);

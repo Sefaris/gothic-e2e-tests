@@ -373,7 +373,10 @@ function summary() {
 }
 
 function profileLabel(
-  settings: Pick<RunReport, 'profile' | 'slot' | 'timeMultiplier' | 'engine' | 'resolution'>,
+  settings: Pick<
+    RunReport,
+    'profile' | 'slot' | 'timeMultiplier' | 'engine' | 'resolution' | 'renderer' | 'multiProcess'
+  >,
 ) {
   return (
     (settings.engine === 'g1' ? 'G1' : 'G2') +
@@ -386,7 +389,11 @@ function profileLabel(
     ' · ' +
     settings.timeMultiplier +
     '× · ' +
-    settings.resolution
+    settings.resolution +
+    (settings.renderer && settings.renderer !== 'auto'
+      ? ' · ' + settings.renderer.toUpperCase()
+      : '') +
+    (settings.multiProcess ? ' · MultiProcess' : '')
   );
 }
 function draw() {

@@ -1,4 +1,21 @@
 export const en = {
+  renderer: 'Renderer',
+  installedRenderer: 'Use installed renderer',
+  altRenderer: 'LegacyAltRenderer (download on first use)',
+  dx11Missing:
+    'GD3D11 was not detected in System/ddraw.dll. Select a different renderer or a game copy with GD3D11.',
+  altStartup:
+    'LegacyAltRenderer failed on the hidden desktop. Check support for the selected API or try DX9.',
+  rendererHint: 'If headless captures are blank without DX11 or on DX7, choose DirectX 9.',
+  altNetwork: 'LegacyAltRenderer download failed. Check your connection to GitHub.',
+  altInvalid: 'LegacyAltRenderer integrity check failed.',
+  altConflict: 'LegacyAltRenderer cannot replace this file. Use a separate game copy.',
+  multiNetwork: 'MultiProcess download failed. Check your connection to GitHub.',
+  multiInvalid: 'MultiProcess or ASI loader integrity check failed.',
+  multiConflict: 'MultiProcess needs a separate game copy without conflicting loader files.',
+  multiMissing: 'MultiProcess.asi did not load. Check the ASI loader and Union compatibility.',
+  multiProcess: 'Allow parallel games with MultiProcess (download on first use)',
+  disableDx11: 'Disable DX11 if GD3D11 is detected',
   resolution: 'Game resolution',
   badResolution: 'Use a resolution from 640x480 to 5120x2880.',
   engine: 'Game',

@@ -1,5 +1,6 @@
 import { Trade } from './trade.ts';
 import { bounded, identifier } from './arguments.ts';
+import { keyboardKeys } from './types.ts';
 import { Locator, field } from './locator.ts';
 import type {
   Dialogue,
@@ -15,13 +16,14 @@ import type {
   VobState,
   GameState,
   JournalTopic,
-  Key,
   Path,
   Request,
   Step,
   VideoOptions,
   WaitOptions,
 } from './types.ts';
+
+const supportedKeys = new Set(keyboardKeys.map((key) => key.toUpperCase()));
 
 function isJournalMenu(value: unknown): value is JournalMenuState {
   if (
@@ -200,11 +202,16 @@ export class Game {
       return this.menuState;
     });
   }
-  /** Simulate keyboard input for a fixed number of frames. */
-  readonly keyboard: Keyboard = {
-    press: (key: Key | Uppercase<Key>, { frames = 1 } = {}) =>
-      this.action('key ' + identifier(key) + ' ' + bounded(frames, 300)),
+  /** Press a key or combination in one game step. Equivalent to game.keyboard.press(). */
+  readonly press: Keyboard['press'] = (key, { frames = 1 } = {}) => {
+    const keys = Array.from(Array.isArray(key) ? key : [key], identifier);
+    if (!keys.length || keys.some((name) => !supportedKeys.has(name)))
+      throw Error('Expected supported keyboard keys');
+    if (new Set(keys).size !== keys.length) throw Error('Duplicate key');
+    return this.action('key ' + keys.join('+') + ' ' + bounded(frames, 300));
   };
+  /** Simulate keyboard input for a fixed number of frames. */
+  readonly keyboard: Keyboard = { press: this.press };
   /** Start conversations and select responses by script identifier. */
   readonly dialog: Dialogue = {
     talk: (npc: string) => this.converse('talk', npc),

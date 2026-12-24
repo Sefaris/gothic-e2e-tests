@@ -1,11 +1,12 @@
 mod picker;
+mod renderer_error;
 mod wine;
 
 use std::{env, mem::size_of, process};
 use windows::{
     core::{Error, Owned, Result, HSTRING, PWSTR},
     Win32::{
-        Foundation::{GENERIC_ALL, HANDLE, WAIT_OBJECT_0},
+        Foundation::{GENERIC_ALL, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
         System::{
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -14,7 +15,7 @@ use windows::{
             },
             StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS},
             Threading::{
-                CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess,
+                CreateProcessW, GetExitCodeProcess, GetProcessId, ResumeThread, TerminateProcess,
                 WaitForSingleObject, CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
             },
         },
@@ -34,10 +35,12 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-fn command_line(exe: &str, args: &[String], headed: bool) -> String {
+fn command_line(exe: &str, args: &[String], headed: bool, windowed: bool) -> String {
     // Both engines read the z-prefixed switches before the bridge reaches the menu.
     let silence = if headed { "" } else { " -zNoSound -zNoMusic" };
-    format!("{exe} {}{silence}", args.join(" "))
+    // DirectDraw cannot acquire the foreground on a hidden Windows desktop.
+    let window = if !headed && windowed { " -zwindow" } else { "" };
+    format!("{exe} {}{silence}{window}", args.join(" "))
 }
 
 /// Start a program inside the job, so that neither can outlive this helper.
@@ -108,7 +111,7 @@ fn run_game(id: &str, engine: &str, args: &[String], in_wine: bool) -> Result<u3
     }
     // Owned drops the job and its children before the isolated desktop, even on an early return.
     unsafe {
-        let _desktop = if headed || in_wine {
+        let desktop = if headed || in_wine {
             None
         } else {
             Some(Owned::new(CreateDesktopW(
@@ -133,10 +136,26 @@ fn run_game(id: &str, engine: &str, args: &[String], in_wine: bool) -> Result<u3
             let resolution = args.get(1).map_or("640,480", |s| &s[6..]);
             wine::hidden_desktop(*job, &name, resolution)?;
         }
-        let line = command_line(exe, args, headed);
+        let windowed = !in_wine && env::var("GOTHIC_TEST_WINDOWED").as_deref() == Ok("1");
+        let line = command_line(exe, args, headed, windowed);
         let child = spawn(*job, exe, &line, (!headed).then_some(&name))?;
-        if WaitForSingleObject(*child, INFINITE) != WAIT_OBJECT_0 {
-            return Err(Error::from_thread());
+        let monitor = desktop
+            .as_ref()
+            .filter(|_| env::var("GOTHIC_TEST_ALT_RENDERER").as_deref() == Ok("1"));
+        let interval = if monitor.is_some() { 250 } else { INFINITE };
+        loop {
+            match WaitForSingleObject(*child, interval) {
+                WAIT_OBJECT_0 => break,
+                WAIT_TIMEOUT => {
+                    if let Some(desktop) = monitor {
+                        if let Some(code) = renderer_error::detect(**desktop, GetProcessId(*child))
+                        {
+                            return Ok(code);
+                        }
+                    }
+                }
+                _ => return Err(Error::from_thread()),
+            }
         }
         let mut code = 0;
         GetExitCodeProcess(*child, &mut code)?;
@@ -173,10 +192,17 @@ mod tests {
             let exe = executable(engine).unwrap();
             let expected =
                 format!("{exe} -game:GothicGame.ini -zRes:640,480,32 -zNoSound -zNoMusic");
-            assert_eq!(command_line(exe, &args, false), expected);
+            assert_eq!(command_line(exe, &args, false, false), expected);
+            assert_eq!(
+                command_line(exe, &args, false, true),
+                expected + " -zwindow"
+            );
         }
         let args = ["-game:GothicGame.ini".into(), "-zwindow".into()];
-        assert!(!command_line("Gothic2.exe", &args, true).contains("-zNoSound"));
+        assert_eq!(
+            command_line("Gothic2.exe", &args, true, true),
+            "Gothic2.exe -game:GothicGame.ini -zwindow"
+        );
     }
 
     #[test]

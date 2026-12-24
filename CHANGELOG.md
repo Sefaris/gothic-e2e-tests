@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9 — 2026-12-24
+
+- Hold a combination with `game.keyboard.press(['Ctrl', 'Up'])` or `game.press(['Ctrl', 'Up'])`. Combinations require [GothicTest 0.1.5](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.5) or later.
+- Select the installed renderer, skip detected GD3D11 (`--no-dx11`) or require GD3D11 (`--dx11`). The new `renderer` setting, Studio selector and `--renderer` support DX7, DX9, Vulkan and OpenGL via LegacyAltRenderer. `--alt-renderer` defaults to DX9. The runner downloads and verifies the selected components on first use.
+- Opt into [MultiProcess](docs/guide.md#run-multiple-games) from Studio or with `--multiprocess`. The first run downloads and verifies the plugin and its loader. Use independent game copies for concurrent runs.
+
 ## 0.1.8 — 2026-12-24
 
 - Open the [native journal](docs/guide.md#navigate-the-journal) with `game.menu.journal()`. Navigate tabs and topics, read the selected title and content and capture the screen with `game.screenshot()`.

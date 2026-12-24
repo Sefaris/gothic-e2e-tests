@@ -37,4 +37,4 @@ export type {
 export { languages, type Language, type GameLanguage, type Localized } from './i18n/index.ts';
 export type { Engine, EngineSetting } from './project/engine.ts';
 export type { Resolution } from './project/resolution.ts';
-export type { ProjectSettings } from './project/settings.ts';
+export type { ProjectSettings, Renderer, AltRenderer } from './project/settings.ts';

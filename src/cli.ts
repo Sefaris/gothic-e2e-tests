@@ -9,7 +9,14 @@ import { discover } from './execution/discovery.ts';
 import { openStudio } from './studio/desktop.ts';
 import { initProject } from './project/init.ts';
 import { Studio } from './studio/controller.ts';
-import { configName, readSettings, runtime, validate } from './project/settings.ts';
+import {
+  configName,
+  isAltRenderer,
+  readSettings,
+  renderers,
+  runtime,
+  validate,
+} from './project/settings.ts';
 import { serve } from './studio/server.ts';
 
 function usage(t: ReturnType<typeof messages>) {
@@ -26,6 +33,11 @@ gothic-test test [file|directory]
   --game <path>               ${t.cliGame} (GOTHIC_TEST_GAME)
   --profile <filename.ini>    ${t.cliProfile} (GothicGame.ini)
   --headed | --headless       ${t.cliMode}
+  --renderer ${renderers.join('|')}
+  --no-dx11                   ${t.disableDx11}
+  --alt-renderer [API]        ${t.altRenderer} (DX9)
+  --dx11                      GD3D11
+  --multiprocess | --single-process   ${t.multiProcess}
   --config <file.json>        ${t.cliConfig}
   --slot <1-20>               ${t.slot}
   --skip-dialogs | --full-dialogs
@@ -60,8 +72,16 @@ export async function runCli(
     ['test', 'studio', 'list', 'init', 'install-skill', 'install-bridge'].includes(args[0])
       ? args[0]
       : undefined;
+  // A bare --alt-renderer keeps the configured backend (DX9 by default).
+  // Consume a following backend name, but leave a positional test path alone.
+  const cliArgs = command ? args.slice(1) : [...args];
+  const altIndex = cliArgs.indexOf('--alt-renderer');
+  if (altIndex >= 0) {
+    const backend = cliArgs[altIndex + 1] ?? '';
+    if (isAltRenderer(backend) || /^dx\d+$/i.test(backend)) cliArgs[altIndex] = '--renderer';
+  }
   const { values, positionals } = parseArgs({
-    args: command ? args.slice(1) : args,
+    args: cliArgs,
     allowPositionals: true,
     options: {
       check: { type: 'boolean' },
@@ -77,6 +97,13 @@ export async function runCli(
       slot: { type: 'string' },
       'skip-dialogs': { type: 'boolean' },
       'full-dialogs': { type: 'boolean' },
+      'no-dx11': { type: 'boolean' },
+      dx11: { type: 'boolean' },
+      renderer: { type: 'string' },
+      'alt-renderer': { type: 'boolean' },
+      multiprocess: { type: 'boolean' },
+      'multi-process': { type: 'boolean' },
+      'single-process': { type: 'boolean' },
       'time-multiplier': { type: 'string' },
       speed: { type: 'string' },
       'reuse-game': { type: 'boolean' },
@@ -112,6 +139,11 @@ export async function runCli(
       positionals.length > 0) ||
     (values.check && command !== 'install-bridge') ||
     (values['skip-dialogs'] && values['full-dialogs']) ||
+    (values.dx11 && (values['no-dx11'] || values['alt-renderer'] || values.renderer)) ||
+    (values.renderer &&
+      (values['no-dx11'] || values['alt-renderer']) &&
+      !isAltRenderer(values.renderer)) ||
+    ((values.multiprocess || values['multi-process']) && values['single-process']) ||
     (values['reuse-game'] && values.isolate) ||
     (values.headless && values.headed) ||
     (values.browser && values['no-open'])
@@ -120,6 +152,16 @@ export async function runCli(
     process.exitCode = values.help ? 0 : 2;
     return;
   }
+  let renderer = saved.renderer;
+  if (values.renderer !== undefined)
+    renderer = validate({ ...preferred, renderer: values.renderer }).renderer;
+  else if (values['alt-renderer'])
+    renderer = isAltRenderer(saved.renderer) ? saved.renderer : 'dx9';
+  else if (values['no-dx11']) renderer = 'no-dx11';
+  else if (values.dx11) renderer = 'dx11';
+  const multiProcess = values['single-process']
+    ? false
+    : (values.multiprocess ?? values['multi-process'] ?? saved.multiProcess);
   if (command === 'install-skill') {
     const { target, created } = await installSkill(process.cwd());
     console.log((created ? t.skillInstalled : t.skillExists) + ' ' + target);
@@ -128,6 +170,8 @@ export async function runCli(
   if (command === 'init') {
     const settings = validate({
       ...preferred,
+      renderer,
+      multiProcess,
       engine: values.engine ?? preferred.engine,
       game: values.game ?? preferred.game,
     });
@@ -176,6 +220,8 @@ export async function runCli(
     out: values.out === undefined ? saved.out : resolve(values.out),
     mode: values.headed ? 'window' : values.headless || !ui ? 'headless' : saved.mode,
     skipDialogs: values['full-dialogs'] ? false : (values['skip-dialogs'] ?? saved.skipDialogs),
+    renderer,
+    multiProcess,
     screenshots: values.screenshots ?? (values.trace ? 'all' : saved.screenshots),
   });
   const options = runtime(config, settings);

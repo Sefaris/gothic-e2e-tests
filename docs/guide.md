@@ -49,7 +49,7 @@ describe('Saved game', () => {
 
 In Studio open **Settings** and pick the game edition. The Steam selector offers library folders from the Steam installation and `steamapps/libraryfolders.vdf`. Installed editions appear first. Suggestions are starting points for selecting a test copy. **Browse** accepts a folder outside Steam. Select the root that contains `System` and `Data`.
 
-Close Gothic and click **Install DLL** or **Update DLL** below the selected game folder. This action writes immediately to that folder, even before you save project settings. The button is available when Studio detects the game executable and Union. Opening Settings, running tests and installing the npm package never trigger a download.
+Close Gothic and click **Install DLL** or **Update DLL** below the selected game folder. This action writes immediately to that folder, even before you save project settings. The button is available when Studio detects the game executable and Union. Only the explicit installer downloads GothicTest.dll.
 
 The CLI command `npx gothic-test install-bridge` uses the same installer without discovering or running tests. Newly initialized projects also provide `npm run tests:bridge`. An explicit `--game` overrides `GOTHIC_TEST_GAME`, which overrides the local project setting. Relative command-line paths start at the current directory. Relative settings start at the directory containing the configuration file. Use `--config` to select a different project and `--engine g1` or `--engine g2` to check the edition.
 
@@ -79,6 +79,46 @@ test('enters the starting world', async ({ game }) => {
 The INI profile supplies the initial world in `[SETTINGS]`. Scripts, waypoints, items and dialogue identifiers vary across editions and mods. In Gothic I the one-handed value is a talent rank. Gothic II reports a hit chance.
 
 Headless runs launch the game with `-zNoSound -zNoMusic` and skip video playback. These switches apply only to the test process. Windowed runs use the game's normal audio settings. If a custom `GOTHIC_TEST_DESKTOP` path points to an older helper, update that executable or unset the override to use the bundled helper.
+
+## Run without GD3D11
+
+In Studio open **Settings → Renderer**. The CLI overrides the saved `renderer` value for one run.
+
+| CLI                        | Local setting     | Effect                                                             |
+| -------------------------- | ----------------- | ------------------------------------------------------------------ |
+| `--renderer auto`          | `"auto"`          | Use the installed renderer (default).                              |
+| `--no-dx11`                | `"no-dx11"`       | Skip detected GD3D11 without downloading anything.                 |
+| `--dx11`                   | `"dx11"`          | Require an installed GD3D11 loader.                                |
+| `--renderer dx7`           | `"dx7"`           | LegacyAltRenderer DirectDraw pass-through.                         |
+| `--renderer dx9`           | `"dx9"`           | LegacyAltRenderer DirectX 9. Recommended for headless screenshots. |
+| `--renderer vulkan`        | `"vulkan"`        | LegacyAltRenderer via DXVK 3.1.1.                                  |
+| `--renderer vulkan-legacy` | `"vulkan-legacy"` | LegacyAltRenderer via DXVK 1.10.3.                                 |
+| `--renderer opengl`        | `"opengl"`        | LegacyAltRenderer via WineD3D 10.0.                                |
+
+For example, set `"renderer": "dx9"` and `"multiProcess": true` in `gothic-test.config.json`. All values work with `--renderer`. The shortcut `--alt-renderer` uses the saved LegacyAltRenderer backend or DX9 by default. You can also specify a backend, e.g. `--alt-renderer vulkan`. DX11 uses GD3D11 separately. The runner reports the requested mode.
+
+DirectDraw and DX7 pass-through can return solid-color screenshots on a hidden Windows desktop. Try `npx gothic-test test --headless --renderer dx9 --screenshots all`. Hidden game windows can still trigger a system alert sound.
+
+The first LegacyAltRenderer run downloads [SaiyansKing's LegacyAltRenderer 1.5](https://github.com/SaiyansKing/Gothic-LegacyAltRenderer/releases/tag/v1.5), validates the ZIP and required libraries by size and SHA-256, and caches them under `System/GothicTest-LegacyAltRenderer`. Later runs verify the cached files offline. The runner temporarily links the selected libraries and their launcher-free INI into `System` until the game exits, including after Play. It restores GD3D11, the existing renderer INI and the two Bink settings changed by the wrapper. An unrecognized `ddraw.dll` stops this launch. Use a separate writable test copy with hard link support.
+
+For `--no-dx11`, the runner checks the local `System/ddraw.dll` for GD3D11 markers and leaves unrelated wrappers in place. On Windows it temporarily moves the detected loader to `ddraw.dll.gothic-test-disabled` using exclusive hard links. It restores the original when GothicTest connects or startup fails. On Wine it requests built-in DirectDraw in the child's environment. Both paths skip GD3D11 INI edits. Windows headless DirectDraw runs in a window on the hidden desktop.
+
+If a forced shutdown interrupts startup, close the game and check the backup. For LegacyAltRenderer, also check `legacyaltrenderer.ini.gothic-test-disabled`. Verify any temporary links against the cache before removing them. Restore original filenames only when the corresponding destination is free. The runner refuses to overwrite a conflicting file.
+
+## Run multiple games
+
+By default a runner waits for an existing Gothic process to exit. To run two independent sessions, use two fully initialized test installations with separate data, saves and settings. Complete Union's first-launch prompts in each copy beforehand. Use a separate terminal or Studio instance for each run. Tests selected in one Studio window still run in sequence.
+
+```powershell
+npx gothic-test test --game "D:\Tests\Gothic-A" --multiprocess --headless
+npx gothic-test test --game "D:\Tests\Gothic-B" --multiprocess --headless --no-dx11
+```
+
+In Studio enable **Allow parallel games with MultiProcess**. Save `"multiProcess": true` in the local config or pass `--multiprocess` (alias `--multi-process`). Use `--single-process` to return to the normal wait for one run. This setting is independent of `--isolate`, which restarts the game between tests.
+
+The first enabled launch downloads [MultiProcess 1.1](https://github.com/Patrix9999/MultiProcess/releases/tag/1.1) and the x86 [Ultimate ASI Loader 10.1.4](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/tag/v10.1.4) from GitHub. It verifies pinned sizes and SHA-256 digests and keeps the files under `System/GothicTest-MultiProcess` for offline reuse. The runner temporarily links `dinput.dll` and `dinput.ini` in `System` until the game exits. Use a writable copy on a filesystem that supports hard links. Existing files are preserved. An existing `System/plugins/MultiProcess.asi` uses its own loader.
+
+The [plugin author](https://github.com/Patrix9999/MultiProcess#how-to-use) warns about Union compatibility. This runner uses early ASI loading. Putting the plugin in Union's Autorun can crash startup. The matching GothicTest build checks for the loaded ASI. If startup fails, check the plugin set and use full copies of `Data`, `_work` and `Miles`. Sharing these folders through junctions caused startup errors in local tests. To remove the cache, close all sessions first.
 
 ## Run on Linux
 
@@ -204,6 +244,8 @@ await expect(game.item(currency)).toBe(count);
 Saving returns a game snapshot and keeps the frame counter. Loading resets the counter and waits for the world to be ready. A save persists on disk across runs.
 
 ## Control the game
+
+With Gothic I controls, draw a weapon or raise your fists, then use `await game.keyboard.press(['Ctrl', 'Up'], { frames: 6 })` for a forward attack. The shortcut `game.press()` takes the same arguments. All keys are held together for six simulation ticks and released together for one more tick. A single key still works with older bridges. Combinations require runner 0.1.9 and [GothicTest 0.1.5](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.5) or later. Menu navigation uses `game.menu.press()` one key at a time.
 
 Use `gotoWaypoint`, `gotoPosition`, `walkTo`, `advance`, `waitUntil` and `keyboard.press` for movement and timing. Use `game.dialog.talk(instance)`, `game.dialog.offers(info)` and `game.dialog.choose(info)` with identifiers from the tested scripts. Use `equip` for owned equipment. `giveItem`, `setVar` and `simulateKill` change the test state directly. A forced variable alone does not complete the underlying quest.
 

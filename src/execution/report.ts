@@ -2,7 +2,7 @@ import type { Resolution } from '../project/resolution.ts';
 import type { Engine } from '../project/engine.ts';
 import type { GameLanguage, Language } from '../i18n/index.ts';
 import type { GameState, MenuState } from '../api/types.ts';
-import type { Capture } from '../project/settings.ts';
+import type { Capture, Renderer } from '../project/settings.ts';
 
 export type Mode = 'run' | 'debug' | 'play';
 
@@ -51,6 +51,8 @@ export interface CatalogEntry {
 export interface Report {
   engine: Engine;
   resolution: Resolution;
+  renderer: Renderer;
+  multiProcess: boolean;
   language: Language;
   gameLanguage: GameLanguage;
   file: string;

@@ -16,6 +16,17 @@ import { randomUUID } from 'node:crypto';
 export const captures = ['all', 'manual', 'failure', 'off'] as const;
 /** Capture all steps, manual requests and failures, failures alone, or no screenshots. */
 export type Capture = (typeof captures)[number];
+/** Backends provided by the optional LegacyAltRenderer installation. */
+export const altRenderers = ['dx7', 'dx9', 'vulkan', 'vulkan-legacy', 'opengl'] as const;
+/** A LegacyAltRenderer backend selected at launch. */
+export type AltRenderer = (typeof altRenderers)[number];
+/** Renderer values accepted in Studio, the CLI and project configuration. */
+export const renderers = ['auto', 'no-dx11', 'dx11', ...altRenderers] as const;
+export function isAltRenderer(value: string): value is AltRenderer {
+  return altRenderers.some((name) => name === value);
+}
+/** Use the installation, skip or require GD3D11, or select a LegacyAltRenderer backend. */
+export type Renderer = (typeof renderers)[number];
 /** Local settings persisted by Studio. Relative paths resolve from the configuration file. */
 export interface ProjectSettings {
   /** Language of Studio, reports and standard CLI messages. */
@@ -28,6 +39,10 @@ export interface ProjectSettings {
   engine: EngineSetting;
   /** Requested game dimensions, default `640x480`. */
   resolution: Resolution;
+  /** Renderer for this launch. Defaults to the installed renderer. */
+  renderer: Renderer;
+  /** Allow this game to launch alongside another installation using MultiProcess. */
+  multiProcess: boolean;
   /** INI filename under System, for example `GothicGame.ini`. */
   profile: string;
   /** Default slot for game.load() and game.saveSlot(). Gothic I uses 1–15 and Gothic II uses 1–20. */
@@ -53,6 +68,8 @@ export const standard: ProjectSettings = {
   gameLanguage: 'auto',
   engine: 'auto',
   resolution: '640x480',
+  renderer: 'auto',
+  multiProcess: false,
   game: 'game',
   profile: 'GothicGame.ini',
   slot: 1,
@@ -84,6 +101,8 @@ export function validate(data: unknown): ProjectSettings {
   }
   if (typeof s.profile !== 'string' || !/^[\w.-]+\.ini$/i.test(s.profile))
     throw Error(t.badProfile);
+  if (!renderers.includes(s.renderer))
+    throw Error(t.badOptions + ' renderer (' + renderers.join(', ') + ')');
   if (!isResolution(s.resolution)) throw Error(t.badResolution);
   if (!Number.isInteger(s.slot) || s.slot < 1 || s.slot > 20) throw Error(t.badSlot);
   if (!Number.isInteger(s.timeout) || s.timeout < 1000 || s.timeout > 1800000)
@@ -94,6 +113,7 @@ export function validate(data: unknown): ProjectSettings {
     !['auto', 'g1', 'g2'].includes(s.engine) ||
     !['window', 'headless'].includes(s.mode) ||
     typeof s.skipDialogs !== 'boolean' ||
+    typeof s.multiProcess !== 'boolean' ||
     typeof s.reuseGame !== 'boolean' ||
     (s.screenshots !== 'auto' && !captures.includes(s.screenshots))
   )

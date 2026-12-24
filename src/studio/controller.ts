@@ -54,6 +54,8 @@ function emptyReport(suites: Suites, options: Options): Report {
     language: options.language ?? 'en',
     gameLanguage: options.gameLanguage ?? 'auto',
     resolution: options.resolution ?? standard.resolution,
+    renderer: options.renderer ?? standard.renderer,
+    multiProcess: options.multiProcess ?? standard.multiProcess,
     profile: options.profile,
     headed: options.headed,
     tests: [],
@@ -142,6 +144,8 @@ export class Studio {
           screenshots: this.options.screenshots,
           skipDialogs: this.options.skipDialogs,
           resolution: settings.resolution,
+          renderer: settings.renderer,
+          multiProcess: settings.multiProcess,
           timeMultiplier: settings.timeMultiplier,
           reuseGame: settings.reuseGame,
         });
