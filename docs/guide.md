@@ -133,6 +133,37 @@ Menu operations return the active menu symbol `name`, selected script symbol `it
 
 After `game.load()` or `game.newGame()`, use `await game.menu.pause()` to inspect the in-game menu. Close dialogue and inventory first. Use the same navigation and screenshot commands. ESC returns from a submenu. At the pause root, `await game.menu.press('ESC')` returns an empty name and clears `game.menuState`. The current world stays loaded. When the menu has a world and an actor, the optional `scene` field reports the world, actor instance, armor and coordinates in centimeters. UP and DOWN hold the key during the rendered frames, so you can also check whether the actor moved. Resume before sending gameplay commands.
 
+Use LEFT and RIGHT on a choice or slider to change its value. Read `value` on the returned state for the localized choice text or the numeric slider position. The selected label stays in `label`. The game can stop at an endpoint, so compare values before and after each press. Options can persist in the test installation.
+
+## Navigate the journal
+
+Journal navigation and option changes require runner 0.1.8 and [GothicTest 0.1.4](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.4) or later. Open the journal in a loaded game outside dialogue and inventory. The game stays paused until you leave the journal. This example expects a save with an active mission.
+
+```ts
+import { test } from '@sefaris/gothic-e2e-tests';
+import assert from 'node:assert/strict';
+
+test('Read the first mission', async ({ game }) => {
+  await game.load();
+  const { journal } = await game.menu.journal();
+  assert.equal(journal.tab, 'active');
+  assert.ok(journal.count > 0);
+  await game.menu.press('ENTER');
+  const entry = await game.menu.press('ENTER');
+  assert.equal(entry.journal?.focus, 'content');
+  assert.equal(entry.journal.title, journal.title);
+  assert.ok(entry.journal.content);
+  await game.screenshot('Mission text');
+  await game.menu.press('ESC'); // List
+  await game.menu.press('ESC'); // Tabs
+  await game.menu.press('ESC'); // Resume
+});
+```
+
+UP and DOWN move between tabs, move through a list or scroll the open text. ENTER or RIGHT enters the list and then opens the selected topic. LEFT or ESC goes back one level. ESC on the tabs resumes play. Empty tabs stay on the tabs when you press ENTER.
+
+Read `game.menuState?.journal` or the latest command result. The `tab` is `active`, `completed`, `failed` or `notes`. The `focus` is `tabs`, `list` or `content`. The selection includes the topic count, zero-based `index`, localized `title` and full `content`. The last three fields are null on an empty tab. Use `game.journal.topics().value()` before opening the menu to compare the displayed selection with the underlying quest log.
+
 ## Inspect game state
 
 | Operation                              | Result                                                                                                                         |

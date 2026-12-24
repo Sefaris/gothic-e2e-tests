@@ -175,13 +175,28 @@ test('unsupported menu, save and VOB commands explain how to update the bridge',
   for (const [command, run, hint] of [
     ['menu open', (game) => game.menu.open(), /menu support/],
     ['menu pause', (game) => game.menu.pause(), /menu support/],
+    ['menu journal', (game) => game.menu.journal(), /journal navigation/],
+    [
+      'menu RIGHT',
+      async (game) => {
+        await game.menu.pause();
+        await game.menu.press('RIGHT');
+      },
+      /LEFT\/RIGHT menu support/,
+    ],
     ['save 7', (game) => game.saveSlot(7), /saveSlot support/],
     ['vob FLAG', (game) => game.vob('FLAG').value(), /VOB support/],
   ]) {
     const session = mock();
     const request = session.request;
     session.request = async (cmd) => {
-      if (cmd === command) throw Error('Unexpected argument');
+      if (cmd === command)
+        throw Error(
+          command === 'menu RIGHT'
+            ? 'Expected menu open|pause|UP|DOWN|ENTER|ESC|advance FRAMES'
+            : 'Unexpected argument',
+        );
+      if (cmd === 'menu pause') return { name: 'MENU_MAIN', item: null, label: null };
       return request(cmd);
     };
     const result = await execute(
@@ -222,6 +237,95 @@ test('pause requires a game and root ESC resumes the existing session', async ()
   assert.equal(game.menuState, undefined);
   assert.equal(game.current, world);
   await assert.rejects(game.menu.press('esc'), /open/);
+});
+
+test('journal selections survive screenshot steps and clear on resume', async (t) => {
+  const options = await setup(t);
+  const session = mock();
+  const request = session.request;
+  const tabs = { tab: 'active', focus: 'tabs', count: 0, index: null, title: null, content: null };
+  const selected = {
+    tab: 'notes',
+    focus: 'list',
+    count: 2,
+    index: 1,
+    title: 'Wieża',
+    content: 'Wpis\nDrugi',
+  };
+  session.request = async (command) => {
+    if (!command.startsWith('menu ')) return request(command);
+    session.calls.push(command);
+    if (command === 'menu ESC') return { name: '', item: null, label: null };
+    const journal = command === 'menu journal' ? tabs : selected;
+    return { name: 'MENU_LOG', item: 'TOPICS', label: 'Dziennik', journal };
+  };
+  const result = await execute(
+    {
+      id: 1,
+      name: 'journal',
+      async fn({ game }) {
+        await assert.rejects(game.menu.journal(), /Load/);
+        const world = await game.newGame();
+        assert.deepEqual((await game.menu.journal()).journal, tabs);
+        await assert.rejects(game.menu.pause(), /already/);
+        await assert.rejects(game.menu.journal(), /already/);
+        assert.deepEqual((await game.menu.press('right')).journal, selected);
+        await game.screenshot('Topic');
+        assert.equal((await game.menu.press('LEFT')).journal.content, selected.content);
+        await game.menu.press('ESC');
+        assert.equal(game.menuState, undefined);
+        assert.equal(game.current, world);
+      },
+    },
+    { tests: [] },
+    { ...options, screenshots: 'manual' },
+    async () => session,
+  );
+  assert.equal(result.status, 'passed', result.error);
+  assert.deepEqual(result.steps.find((step) => step.image)?.menu?.journal, selected);
+  assert.deepEqual(
+    session.calls.filter((c) => c.startsWith('menu ')),
+    ['menu journal', 'menu RIGHT', 'menu LEFT', 'menu ESC'],
+  );
+});
+
+test('menu validates journal bounds and option values before replacing its snapshot', async () => {
+  const item = { name: 'MENU_OPTIONS', item: 'OPTION', label: 'Brightness' };
+  const journal = {
+    tab: 'active',
+    focus: 'list',
+    count: 1,
+    index: 0,
+    title: 'Test',
+    content: 'One',
+  };
+  let reply = item;
+  const game = new Game(
+    async (cmd) => (cmd === 'newgame' ? { world: 'TEST' } : reply),
+    (_, run) => run(),
+  );
+  await game.newGame();
+  await assert.rejects(game.menu.journal(), /Missing journal/);
+  for (const bad of [
+    null,
+    { ...journal, index: 1 },
+    { ...journal, count: -1 },
+    { ...journal, focus: 'other' },
+    { ...journal, tab: 'other' },
+    { ...journal, content: 3 },
+    { ...journal, count: 0 },
+  ]) {
+    reply = { ...item, journal: bad };
+    await assert.rejects(game.menu.journal(), /Invalid journal/);
+    assert.equal(game.menuState, undefined);
+  }
+  reply = { ...item, value: 0 };
+  assert.equal((await game.menu.pause()).value, 0);
+  reply = { ...item, value: 'On' };
+  assert.equal((await game.menu.press('RIGHT')).value, 'On');
+  reply = { ...item, value: Infinity };
+  await assert.rejects(game.menu.press('LEFT'), /Invalid menu option/);
+  assert.equal(game.menuState.value, 'On');
 });
 
 test('menu validates keys, bounds, replies and the transition to gameplay', async () => {

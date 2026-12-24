@@ -197,7 +197,15 @@ export async function execute(
         throw Error('Call game.load(slot) first or start a new game with game.newGame()');
       if (command.startsWith('setglobal ')) result.forced = true;
       const reply = await activeSession.request(command).catch((error: unknown) => {
-        if (['Unknown command', 'Unexpected argument'].includes(message(error))) {
+        const unsupported = ['Unknown command', 'Unexpected argument'].includes(message(error));
+        if (
+          ['menu journal', 'menu LEFT', 'menu RIGHT'].includes(command) &&
+          (unsupported || message(error).startsWith('Expected menu '))
+        )
+          throw Error('Update GothicTest.dll for journal navigation and LEFT/RIGHT menu support', {
+            cause: error,
+          });
+        if (unsupported) {
           if (command === 'menu open' || command === 'menu pause')
             throw Error('Update GothicTest.dll to a build with menu support', {
               cause: error,

@@ -209,7 +209,23 @@ export type Matchers<T> = {
       }
     : unknown);
 
-/** Native title or pause menu selection. */
+/** Selection in the native journal. The title and content come from the displayed list. */
+export interface JournalMenuState {
+  /** Current category, independent of the language of the menu. */
+  tab: 'active' | 'completed' | 'failed' | 'notes';
+  /** Which part of the journal receives navigation keys. */
+  focus: 'tabs' | 'list' | 'content';
+  /** Number of topics on the current tab. */
+  count: number;
+  /** Zero-based selection, or null on an empty tab. */
+  index: number | null;
+  /** Localized title of the selected topic, or null without a selection. */
+  title: string | null;
+  /** Full text of the selected topic, or null without a selection. */
+  content: string | null;
+}
+
+/** Native title, pause or journal menu selection. */
 export interface MenuState {
   /** Menu script symbol such as MENU_MAIN, or an empty string after resuming. */
   name: string;
@@ -217,6 +233,10 @@ export interface MenuState {
   item: string | null;
   /** Localized visible text, or null without a selection. */
   label: string | null;
+  /** Selected choice text or numeric slider value on an adjustable option. */
+  value?: string | number;
+  /** Present while the native journal is open. */
+  journal?: JournalMenuState;
   /** Present when the engine has a world and an actor behind the menu. */
   scene?: {
     /** Loaded world symbol. */
@@ -234,16 +254,24 @@ export interface MenuState {
   };
 }
 
-/** Keys accepted by the menu navigator. */
-export type MenuKey = 'up' | 'down' | 'enter' | 'esc';
+/** The result of opening the journal, with a guaranteed selection snapshot. */
+export interface OpenJournal extends MenuState {
+  /** Current journal tab and topic, including an empty tab. */
+  journal: JournalMenuState;
+}
 
-/** Navigate the title menu or the pause menu of an existing game. */
+/** Keys accepted by the menu navigator. */
+export type MenuKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'esc';
+
+/** Navigate the title menu, pause menu or journal. */
 export interface TitleMenu {
   /** Render the title screen in a fresh session. */
   open(): Promise<MenuState>;
   /** Open the pause menu after newGame() or load(). */
   pause(): Promise<MenuState>;
-  /** Navigate menus. ESC at the pause root resumes gameplay and clears menuState. */
+  /** Open the native journal after newGame() or load(), outside dialogue and inventory. */
+  journal(): Promise<OpenJournal>;
+  /** Navigate menus. LEFT and RIGHT adjust options. ESC at the pause or journal root resumes gameplay. */
   press(key: MenuKey | Uppercase<MenuKey>): Promise<MenuState>;
   /** Render 1–300 more menu frames without advancing gameplay. */
   advance(frames?: number): Promise<MenuState>;

@@ -25,3 +25,21 @@ describe('Title screen', () => {
     assert.equal(restored.item, selection.item);
   });
 });
+
+test('Read the journal in a loaded game', async ({ game }) => {
+  await game.load();
+  const { journal } = await game.menu.journal();
+  assert.equal(journal.focus, 'tabs');
+  await game.screenshot('Journal');
+  if (journal.count > 0) {
+    await game.menu.press('ENTER');
+    const page = await game.menu.press('ENTER');
+    assert.equal(page.journal?.focus, 'content');
+    assert.equal(page.journal.title, journal.title);
+    assert.equal(page.journal.content, journal.content);
+    await game.screenshot('Selected topic');
+    await game.menu.press('ESC');
+    await game.menu.press('ESC');
+  }
+  assert.equal((await game.menu.press('ESC')).name, '');
+});

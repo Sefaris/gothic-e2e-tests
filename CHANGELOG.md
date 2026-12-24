@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8 — 2026-12-24
+
+- Open the [native journal](docs/guide.md#navigate-the-journal) with `game.menu.journal()`. Navigate tabs and topics, read the selected title and content and capture the screen with `game.screenshot()`.
+- Use LEFT and RIGHT with `game.menu.press()` to adjust choices and sliders and inspect `value`. Both changes require [GothicTest 0.1.4](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.4) or later.
+
 ## 0.1.7 — 2026-12-24
 
 - Run headless and windowed tests on [Linux through Wine](docs/guide.md#run-on-linux), open Studio in the browser and install the bridge from the CLI or Studio. See [PR #1](https://github.com/Sefaris/gothic-e2e-tests/pull/1).

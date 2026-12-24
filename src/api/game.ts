@@ -4,8 +4,10 @@ import { Locator, field } from './locator.ts';
 import type {
   Dialogue,
   Journal,
+  JournalMenuState,
   Keyboard,
   MenuState,
+  OpenJournal,
   TitleMenu,
   At,
   Awaitable,
@@ -20,6 +22,35 @@ import type {
   VideoOptions,
   WaitOptions,
 } from './types.ts';
+
+function isJournalMenu(value: unknown): value is JournalMenuState {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('tab' in value) ||
+    !['active', 'completed', 'failed', 'notes'].some((tab) => tab === value.tab) ||
+    !('focus' in value) ||
+    !['tabs', 'list', 'content'].some((focus) => focus === value.focus) ||
+    !('count' in value) ||
+    typeof value.count !== 'number' ||
+    !Number.isSafeInteger(value.count) ||
+    value.count < 0 ||
+    !('index' in value) ||
+    !('title' in value) ||
+    !('content' in value)
+  )
+    return false;
+  if (value.count === 0)
+    return value.index === null && value.title === null && value.content === null;
+  return (
+    typeof value.index === 'number' &&
+    Number.isSafeInteger(value.index) &&
+    value.index >= 0 &&
+    value.index < value.count &&
+    typeof value.title === 'string' &&
+    typeof value.content === 'string'
+  );
+}
 
 function isVob(value: unknown): value is VobState {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -77,25 +108,31 @@ export class Game {
   current?: GameState;
   /** Last menu selection. Cleared when entering or resuming gameplay. */
   menuState?: MenuState;
-  /** Inspect the title screen or pause a running game. */
+  /** Inspect the title screen, pause menu or in-game journal. */
   readonly menu: TitleMenu = {
     open: () => this.menuCommand('open'),
     pause: () => this.menuCommand('pause'),
+    journal: () => this.menuCommand('journal'),
     advance: (frames = 1) => this.menuCommand('advance ' + bounded(frames, 300)),
     press: (key) => {
       const button = identifier(key);
-      if (!['UP', 'DOWN', 'ENTER', 'ESC'].includes(button)) throw Error('Unsupported menu key');
+      if (!['UP', 'DOWN', 'LEFT', 'RIGHT', 'ENTER', 'ESC'].includes(button))
+        throw Error('Unsupported menu key');
       return this.menuCommand(button);
     },
   };
+  private menuCommand(operation: 'journal'): Promise<OpenJournal>;
+  private menuCommand(operation: string): Promise<MenuState>;
   private menuCommand(operation: string): Promise<MenuState> {
     const command = 'menu ' + operation;
     return this.step(command, async () => {
-      const opening = operation === 'open' || operation === 'pause';
+      const opening = operation === 'open' || operation === 'pause' || operation === 'journal';
       if (operation === 'open' && this.current) throw Error('Start menu requires a fresh session');
       if (operation === 'pause' && !this.current) throw Error('Load a game before pausing');
+      if (operation === 'journal' && !this.current)
+        throw Error('Load a game before opening the journal');
       if (!opening && !this.menuState)
-        throw Error('Call game.menu.open() or game.menu.pause() first');
+        throw Error('Call game.menu.open(), game.menu.pause() or game.menu.journal() first');
       if (opening && this.menuState) throw Error('Menu already open');
       const reply = await this.request(command);
       if (
@@ -116,6 +153,20 @@ export class Game {
         return { name: '', item: null, label: null };
       }
       const menu: MenuState = { name: reply.name, item: reply.item, label: reply.label };
+      if ('value' in reply) {
+        if (
+          typeof reply.value !== 'string' &&
+          (typeof reply.value !== 'number' || !Number.isFinite(reply.value))
+        )
+          throw Error('Invalid menu option from GothicTest.dll');
+        menu.value = reply.value;
+      }
+      if ('journal' in reply) {
+        if (!isJournalMenu(reply.journal))
+          throw Error('Invalid journal selection from GothicTest.dll');
+        menu.journal = { ...reply.journal };
+      } else if (operation === 'journal' || this.menuState?.journal)
+        throw Error('Missing journal selection from GothicTest.dll');
       if ('scene' in reply) {
         const scene = reply.scene;
         if (

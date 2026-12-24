@@ -23,7 +23,7 @@ npx @sefaris/gothic-e2e-tests init
 With a local release archive, install the package first.
 
 ```powershell
-npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.7.tgz
+npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.8.tgz
 npx gothic-test init
 ```
 
@@ -128,6 +128,7 @@ Example configuration
 - Default game resolution is `640x480` in both modes. Choose a preset in Studio or use `--resolution 1280x720` to override it once. Custom dimensions range from 640×480 to 5120×2880. The runner temporarily applies the display overrides to GD3D11 during startup.
 - Playback in a visible window ranges from 1× to 8×. Headless runs omit frame pacing. The startup and load timeout is in milliseconds.
 - [Inspect the title menu](docs/guide.md#test-the-title-menu) with `await game.menu.open()` before entering the world. In a loaded game use `await game.menu.pause()`. Navigate submenus and capture PNGs in either menu.
+- [Open the journal](docs/guide.md#navigate-the-journal) with `await game.menu.journal()`. Read the selected topic and capture its text with `game.screenshot()`. In Options, use `game.menu.press('LEFT')` or `game.menu.press('RIGHT')` to adjust the selected value.
 - [Inspect a named world object](docs/api.md#named-world-objects) with `await game.vob(name).value()` to read its visual and morph animation.
 - [Save a checkpoint](docs/guide.md#save-and-reload-a-checkpoint) with `await game.saveSlot(10)` and restore it with `await game.load(10)`. Reserve an empty slot on a test copy.
 - Screenshot policies are `all`, `manual`, `failure`, `off` and the config default `auto`. Manual capture also saves failed steps.
