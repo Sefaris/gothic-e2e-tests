@@ -1,10 +1,11 @@
 mod picker;
+mod wine;
 
 use std::{env, mem::size_of, process};
 use windows::{
     core::{Error, Owned, Result, HSTRING, PWSTR},
     Win32::{
-        Foundation::{GENERIC_ALL, WAIT_OBJECT_0},
+        Foundation::{GENERIC_ALL, HANDLE, WAIT_OBJECT_0},
         System::{
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -33,59 +34,26 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-fn headless_command_line(exe: &str, args: &[String]) -> Vec<u16> {
+fn command_line(exe: &str, args: &[String], headed: bool) -> String {
     // Both engines read the z-prefixed switches before the bridge reaches the menu.
-    wide(&format!("{exe} {} -zNoSound -zNoMusic", args.join(" ")))
+    let silence = if headed { "" } else { " -zNoSound -zNoMusic" };
+    format!("{exe} {}{silence}", args.join(" "))
 }
 
-fn run_game(id: &str, engine: &str, args: &[String]) -> Result<u32> {
-    let Some(exe) = executable(engine) else {
-        return Ok(2);
+/// Start a program inside the job, so that neither can outlive this helper.
+fn spawn(job: HANDLE, exe: &str, line: &str, desktop: Option<&str>) -> Result<Owned<HANDLE>> {
+    // Keep both UTF-16 buffers alive through CreateProcessW.
+    let mut line = wide(line);
+    let mut desktop = desktop.map(wide);
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: desktop
+            .as_mut()
+            .map_or(PWSTR::null(), |name| PWSTR(name.as_mut_ptr())),
+        ..Default::default()
     };
-    if id.len() != 32
-        || !id.bytes().all(|b| b.is_ascii_hexdigit())
-        || !(1..=2).contains(&args.len())
-        || !args[0].starts_with("-game:")
-        || !args[0].to_ascii_lowercase().ends_with(".ini")
-        || !args[0][6..]
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        || args.get(1).is_some_and(|s| {
-            !s.starts_with("-zRes:") || !s[6..].bytes().all(|b| b.is_ascii_digit() || b == b',')
-        })
-    {
-        return Ok(2);
-    }
-    env::set_var("GOTHIC_TEST_HEADLESS", "1");
-    let desktop = format!("GothicTest-{id}");
-    let mut name = wide(&desktop);
-    let mut line = headless_command_line(exe, args);
-    // Keep both UTF-16 buffers alive through CreateProcessW. Owned drops the job
-    // and its child before the isolated desktop, even on an early return.
+    let mut info = PROCESS_INFORMATION::default();
     unsafe {
-        let _desktop = Owned::new(CreateDesktopW(
-            &HSTRING::from(desktop),
-            None,
-            None,
-            DESKTOP_CONTROL_FLAGS::default(),
-            GENERIC_ALL.0,
-            None,
-        )?);
-        let job = Owned::new(CreateJobObjectW(None, None)?);
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(
-            *job,
-            JobObjectExtendedLimitInformation,
-            (&raw const limits).cast(),
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )?;
-        let startup = STARTUPINFOW {
-            cb: size_of::<STARTUPINFOW>() as u32,
-            lpDesktop: PWSTR(name.as_mut_ptr()),
-            ..Default::default()
-        };
-        let mut info = PROCESS_INFORMATION::default();
         CreateProcessW(
             &HSTRING::from(exe),
             Some(PWSTR(line.as_mut_ptr())),
@@ -100,14 +68,73 @@ fn run_game(id: &str, engine: &str, args: &[String]) -> Result<u32> {
         )?;
         let child = Owned::new(info.hProcess);
         let thread = Owned::new(info.hThread);
-        if let Err(error) = AssignProcessToJobObject(*job, *child) {
+        if let Err(error) = AssignProcessToJobObject(job, *child) {
             let _ = TerminateProcess(*child, 6);
             return Err(error);
         }
         if ResumeThread(*thread) == u32::MAX {
             return Err(Error::from_thread());
         }
-        drop(thread);
+        Ok(child)
+    }
+}
+
+fn run_game(id: &str, engine: &str, args: &[String], in_wine: bool) -> Result<u32> {
+    let Some(exe) = executable(engine) else {
+        return Ok(2);
+    };
+    if id.len() != 32
+        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+        || !(1..=3).contains(&args.len())
+        || !args[0].starts_with("-game:")
+        || !args[0].to_ascii_lowercase().ends_with(".ini")
+        || !args[0][6..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        || args.get(1).is_some_and(|s| {
+            !s.starts_with("-zRes:") || !s[6..].bytes().all(|b| b.is_ascii_digit() || b == b',')
+        })
+        || args.get(2).is_some_and(|s| s != "-zwindow")
+    {
+        return Ok(2);
+    }
+    let headed = args.len() == 3;
+    let name = format!("GothicTest-{id}");
+    if !headed {
+        env::set_var("GOTHIC_TEST_HEADLESS", "1");
+    }
+    if in_wine {
+        wine::serve(&name)?;
+    }
+    // Owned drops the job and its children before the isolated desktop, even on an early return.
+    unsafe {
+        let _desktop = if headed || in_wine {
+            None
+        } else {
+            Some(Owned::new(CreateDesktopW(
+                &HSTRING::from(&name),
+                None,
+                None,
+                DESKTOP_CONTROL_FLAGS::default(),
+                GENERIC_ALL.0,
+                None,
+            )?))
+        };
+        let job = Owned::new(CreateJobObjectW(None, None)?);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            *job,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )?;
+        if in_wine && !headed {
+            let resolution = args.get(1).map_or("640,480", |s| &s[6..]);
+            wine::hidden_desktop(*job, &name, resolution)?;
+        }
+        let line = command_line(exe, args, headed);
+        let child = spawn(*job, exe, &line, (!headed).then_some(&name))?;
         if WaitForSingleObject(*child, INFINITE) != WAIT_OBJECT_0 {
             return Err(Error::from_thread());
         }
@@ -118,7 +145,7 @@ fn run_game(id: &str, engine: &str, args: &[String]) -> Result<u32> {
 }
 
 fn main() -> Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let mut args: Vec<_> = env::args().skip(1).collect();
     if let [flag, path] = args.as_slice() {
         if flag == "--pick-folder" {
             return picker::choose(path);
@@ -126,7 +153,13 @@ fn main() -> Result<()> {
     }
     let id = env::var("GOTHIC_TEST_SESSION").unwrap_or_default();
     let engine = env::var("GOTHIC_TEST_ENGINE").unwrap_or_default();
-    process::exit(run_game(&id, &engine, &args)? as i32);
+    let in_wine = args.first().is_some_and(|flag| flag == "--wine");
+    if in_wine {
+        args.remove(0);
+    }
+    let code = run_game(&id, &engine, &args, in_wine)?;
+    // Linux keeps the low byte of an exit code, which can turn a crash into success.
+    process::exit(if in_wine { code.min(255) } else { code } as i32);
 }
 
 #[cfg(test)]
@@ -140,8 +173,10 @@ mod tests {
             let exe = executable(engine).unwrap();
             let expected =
                 format!("{exe} -game:GothicGame.ini -zRes:640,480,32 -zNoSound -zNoMusic");
-            assert_eq!(headless_command_line(exe, &args), wide(&expected));
+            assert_eq!(command_line(exe, &args, false), expected);
         }
+        let args = ["-game:GothicGame.ini".into(), "-zwindow".into()];
+        assert!(!command_line("Gothic2.exe", &args, true).contains("-zNoSound"));
     }
 
     #[test]
@@ -151,18 +186,22 @@ mod tests {
         assert_eq!(executable("other.exe"), None);
         let id = "a".repeat(32);
         assert_eq!(
-            run_game(&id, "g1", &["-game:../other.ini".into()]).unwrap(),
+            run_game(&id, "g1", &["-game:../other.ini".into()], false).unwrap(),
             2
         );
         assert_eq!(
             run_game(
                 &id,
                 "g2",
-                &["-game:test.ini".into(), "-zRes:640 -other".into()]
+                &["-game:test.ini".into(), "-zRes:640 -other".into()],
+                false
             )
             .unwrap(),
             2
         );
-        assert_eq!(run_game("", "g2", &["-game:test.ini".into()]).unwrap(), 2);
+        assert_eq!(
+            run_game("", "g2", &["-game:test.ini".into()], false).unwrap(),
+            2
+        );
     }
 }

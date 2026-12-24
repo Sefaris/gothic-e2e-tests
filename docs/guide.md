@@ -47,7 +47,7 @@ describe('Saved game', () => {
 
 ## Set up the installation
 
-In Studio open **Settings** and pick the game edition. The Steam selector offers library folders from the Windows Steam installation and `steamapps/libraryfolders.vdf`. Installed editions appear first. Suggestions are starting points for selecting a test copy. **Browse** accepts a folder outside Steam. Select the root that contains `System` and `Data`.
+In Studio open **Settings** and pick the game edition. The Steam selector offers library folders from the Steam installation and `steamapps/libraryfolders.vdf`. Installed editions appear first. Suggestions are starting points for selecting a test copy. **Browse** accepts a folder outside Steam. Select the root that contains `System` and `Data`.
 
 Close Gothic and click **Install DLL** or **Update DLL** below the selected game folder. This action writes immediately to that folder, even before you save project settings. The button is available when Studio detects the game executable and Union. Opening Settings, running tests and installing the npm package never trigger a download.
 
@@ -79,6 +79,36 @@ test('enters the starting world', async ({ game }) => {
 The INI profile supplies the initial world in `[SETTINGS]`. Scripts, waypoints, items and dialogue identifiers vary across editions and mods. In Gothic I the one-handed value is a talent rank. Gothic II reports a hit chance.
 
 Headless runs launch the game with `-zNoSound -zNoMusic` and skip video playback. These switches apply only to the test process. Windowed runs use the game's normal audio settings. If a custom `GOTHIC_TEST_DESKTOP` path points to an older helper, update that executable or unset the override to use the bundled helper.
+
+## Run on Linux
+
+Use GothicTest 0.1.2-build.9 or later. This build fixes loading LeGo saves, world entry at high frame rates and black screenshots under DirectDraw and Vulkan.
+
+The runner starts Gothic and its own helper with `wine` from `PATH`. It passes your environment on, so set `WINEPREFIX` and `WINEDLLOVERRIDES` as you would for the game. The helper is a 64-bit program and needs a 64-bit prefix. Use a separate prefix for tests. The runner waits for another Gothic to close only within the same prefix.
+
+| Variable              | Purpose                                                                          |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `WINEDLLOVERRIDES`    | Load a renderer from `System`, for example `ddraw=n,b`.                          |
+| `GOTHIC_TEST_WINE`    | Command that replaces `wine`, for example another build or a wrapper script.     |
+| `GOTHIC_TEST_DISPLAY` | X11 display for headless games, for example `:1`. Windowed games keep `DISPLAY`. |
+
+`GOTHIC_TEST_WINE` is a single path without arguments. A wrapper script must finish with `exec`, so that the runner can stop a frozen game. Do not let the wrapper put each program into a sandbox of its own, for example with `bwrap`. Wine cannot read the game's memory across sandboxes and some Union plugins then fail to load. Start the whole runner in one sandbox instead.
+
+Headless games run on a Wine desktop without a display driver, which requires Wine 11 or newer. Vulkan renderers, including DXVK, present there through the driver extension `VK_EXT_headless_surface`. Mesa supports it. **NVIDIA's driver does not**, so every present fails. Tests and screenshots still work when the renderer ignores that error. If yours stops the game or draws nothing, give it a display of its own. [gamescope](https://github.com/ValveSoftware/gamescope) can create one that stays invisible. Keep this command running and note the display it prints.
+
+```sh
+gamescope --backend headless -W 1920 -H 1080 -- sh -c 'echo "$DISPLAY"; exec sleep infinity'
+```
+
+Then start the tests in another terminal.
+
+```sh
+GOTHIC_TEST_DISPLAY=:1 npx gothic-test test --headless
+```
+
+In the folder picker, select the game folder in the list before you click **Open**. Wine's dialog ignores the button while nothing is selected.
+
+Video recording does not work in Wine yet. Wine 11.23 lacks the Media Foundation call that finishes an MP4 file, so `stopVideo()` fails.
 
 ## Test the title menu
 

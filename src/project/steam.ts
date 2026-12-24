@@ -1,13 +1,15 @@
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
 import { promisify } from 'node:util';
 import { executable, type Engine } from './engine.ts';
+import { locate } from './locate.ts';
 
 async function steamRoot() {
+  if (process.platform !== 'win32') return join(homedir(), '.local/share/Steam');
   const fallback = join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Steam');
-  if (process.platform !== 'win32') return fallback;
   const reg = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe');
   try {
     const { stdout } = await promisify(execFile)(
@@ -40,8 +42,8 @@ export async function steamFolders(root?: string) {
       join(library, 'steamapps', 'common', folder),
     );
     const installed = paths.filter((path) => {
-      const system = join(path, 'System');
-      return existsSync(join(system, executable(system, engine)));
+      const system = locate(path, 'System');
+      return existsSync(locate(system, executable(system, engine)));
     });
     return {
       installed,

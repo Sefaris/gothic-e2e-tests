@@ -1,4 +1,4 @@
-import type { Socket } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { png } from './png.ts';
 
 interface Pending {
@@ -14,9 +14,9 @@ interface Pending {
 export class Connection {
   #pending: Pending | null = null;
   #error?: Error;
-  #socket?: Socket;
+  #socket?: Duplex;
 
-  attach(socket: Socket): void {
+  attach(socket: Duplex): void {
     if (this.#error || this.#socket) {
       socket.destroy();
       return;

@@ -10,6 +10,7 @@ import {
   sha256,
 } from './bridge-release.ts';
 import { inspectInstallation } from './installation.ts';
+import { locate } from './locate.ts';
 import type { ProjectSettings } from './settings.ts';
 
 type Destination = Pick<ProjectSettings, 'game' | 'engine' | 'profile' | 'language'>;
@@ -39,9 +40,9 @@ async function readInstalled(path: string, invalid: string) {
 export async function installBridge(options: Destination, checkOnly = false) {
   const { game, engine, profile, language } = options;
   const t = messages(language);
-  const system = join(game, 'System');
-  const autorun = join(system, 'Autorun');
-  const target = join(autorun, bridgeName);
+  const system = locate(game, 'System');
+  const autorun = locate(system, 'Autorun');
+  const target = locate(autorun, bridgeName);
   const backups = join(system, 'GothicTest-backups');
   await Promise.all([checkFolder(system, t.badPath), checkFolder(autorun, t.badPath)]);
   const { checks, missing } = await inspectInstallation(game, engine, profile);

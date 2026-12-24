@@ -1,5 +1,6 @@
 import { installBridge } from '../project/bridge.ts';
 import { resolveEngine } from '../project/engine.ts';
+import { locate } from '../project/locate.ts';
 import { messages } from '../i18n/index.ts';
 import { resolveGameLanguage } from '../i18n/game.ts';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -49,7 +50,7 @@ function emptyReport(suites: Suites, options: Options): Report {
     source: files[0]!.source,
     files,
     catalog,
-    engine: resolveEngine(join(options.game ?? '', 'System'), options.engine),
+    engine: resolveEngine(locate(options.game ?? '', 'System'), options.engine),
     language: options.language ?? 'en',
     gameLanguage: options.gameLanguage ?? 'auto',
     resolution: options.resolution ?? standard.resolution,
@@ -132,7 +133,7 @@ export class Studio {
       Object.assign(this.options, runtime(this.options.config, settings), { settings });
       if (this.report.mode === 'idle') {
         Object.assign(this.report, {
-          engine: resolveEngine(join(this.options.game, 'System'), settings.engine),
+          engine: resolveEngine(locate(this.options.game, 'System'), settings.engine),
           language: settings.language,
           gameLanguage: settings.gameLanguage,
           profile: settings.profile,

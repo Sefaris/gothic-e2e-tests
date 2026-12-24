@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7 — 2026-12-24
+
+- Run headless and windowed tests on [Linux through Wine](docs/guide.md#run-on-linux), open Studio in the browser and install the bridge from the CLI or Studio. See [PR #1](https://github.com/Sefaris/gothic-e2e-tests/pull/1).
+- Detect game files regardless of capitalization and accept linked game archives on Linux.
+- Use GothicTest 0.1.2-build.9 or later for [LeGo saves, fast world entry and DirectDraw or Vulkan screenshots](https://github.com/Sefaris/GothicTest/pull/1). MP4 recording is unavailable with Wine 11.23.
+
 ## 0.1.6 — 2026-12-24
 
 The new menu, checkpoint and world object commands require GothicTest 0.1.1-build.8 or later.
