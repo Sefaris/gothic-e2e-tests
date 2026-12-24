@@ -423,8 +423,8 @@ export class Game {
     return image;
   }
   /**
-   * Record gameplay until stopVideo() or test cleanup. Captures rendered frames between
-   * commands, excludes loading and debugger pauses, and works independently of screenshots.
+   * Record rendered frames until stopVideo() or test cleanup. Loading, debugger pauses
+   * and screenshots add no frames. Menu capture requires GothicTest 0.1.6 or later.
    * In windowed runs, pass { audio: true } to capture Gothic's sound at normal speed.
    * @example
    * await game.startVideo('Harbor');

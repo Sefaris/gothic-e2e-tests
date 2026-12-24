@@ -275,7 +275,18 @@ By default the bridge renders **60 distinct engine steps per second** of normal 
 
 The MP4 includes stereo AAC at 48 kHz from the Gothic process and its children. The recorder never opens a microphone or records the whole desktop. Check the game's volume settings before recording. Audio paces gameplay at 1× for this clip, then the configured multiplier resumes. Skipping lines still cuts off speech. For smooth sound, avoid pausing mid-sentence and choose a resolution your computer can encode in real time. Long pauses and render stalls discard queued sound.
 
-The name is optional. You can start before loading, use the calls in hooks or record several clips in sequence. Include at least one action that renders gameplay between start and stop. Loading, debugger pauses, screenshots and state queries add no frames. The screenshot policy, including `--screenshots off`, only controls PNGs.
+The name is optional. You can start before loading, use the calls in hooks or record several clips in sequence. Include at least one action that renders a frame between start and stop. Loading, debugger pauses, screenshots and state queries add no frames. The screenshot policy, including `--screenshots off`, only controls PNGs.
+
+**Menu clips** require [GothicTest 0.1.6](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.6) or later. To capture exactly four seconds, open the title menu in a fresh session before recording.
+
+```ts
+await game.menu.open();
+await game.startVideo('Menu', { fps: 40 });
+await game.menu.advance(160);
+const file = await game.stopVideo();
+```
+
+`game.menu.advance(160)` renders 160 frames at either recording rate. The default 60 fps gives a shorter clip. Menu navigation during recording adds its own frames. You can also record the pause menu and journal without advancing the world. If a DX9 clip or screenshot shows only part of the menu, match the resolution in the test copy's `Gothic.ini` to `--resolution`.
 
 Select the step marked **MP4** to play or download the clip in Studio or the offline report. `stopVideo()` returns the file name relative to the report directory. If you leave a recording open, the runner finalizes it after `afterEach` and attaches it to the last step, including after an assertion failure. A game crash or forced process termination can prevent finalization.
 
