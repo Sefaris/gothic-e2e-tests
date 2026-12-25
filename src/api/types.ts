@@ -16,6 +16,28 @@ export interface VobState {
   readonly frame: number | null;
 }
 
+/** A forward vector in world space. Y is the vertical component. */
+export interface Direction {
+  /** Component along the world's X axis. */
+  readonly x: number;
+  /** Component along the world's vertical axis. */
+  readonly y: number;
+  /** Component along the world's Z axis. */
+  readonly z: number;
+}
+
+/** One active model channel. Several channels may overlap during a transition. */
+export interface CharacterAnimation {
+  /** ZenGin animation name, for example S_RUN. */
+  readonly name: string;
+  /** Animation layer defined in the model script. */
+  readonly layer: number;
+  /** Current fractional animation frame, independent of the simulation tick. */
+  readonly frame: number;
+  /** Number of frames in the animation prototype. */
+  readonly frameCount: number;
+}
+
 /** A hero or NPC snapshot. Coordinates use the active world's engine units. */
 export interface Character {
   /** Current hit points. Compare with maxHp after healing or damage. */
@@ -38,6 +60,20 @@ export interface Character {
   readonly strength: number;
   /** One-handed talent value in Gothic I, hit chance including equipment in Gothic II. */
   readonly oneHanded: number;
+  /** Current dexterity. Null with an older bridge. */
+  readonly dexterity: number | null;
+  /** Two-handed talent value in Gothic I or hit chance in Gothic II. */
+  readonly twoHanded: number | null;
+  /** Bow talent value in Gothic I or hit chance in Gothic II. */
+  readonly bow: number | null;
+  /** Crossbow talent value in Gothic I or hit chance in Gothic II. */
+  readonly crossbow: number | null;
+  /** Body orientation in world space, separate from the camera. Null if unavailable. */
+  readonly direction: Direction | null;
+  /** All active model channels. Empty if no model or animation data is available. */
+  readonly animations: readonly CharacterAnimation[];
+  /** Item instances by native slot name, including mod slots. Null means no item, undefined means no such slot. */
+  readonly slots: Readonly<Record<string, string | null | undefined>>;
   /** True when the NPC is currently attached to the loaded world. Distant NPCs may be inactive. */
   readonly active: boolean;
   /** True when the engine reports the swimming body state. */
@@ -84,10 +120,20 @@ export interface GameState {
   readonly frame: number;
   /** World identifier reported by the active game, for example WORLD or NEWWORLD. */
   readonly world: string;
+  /** Active camera's forward vector in world space, or null if unavailable. */
+  readonly cameraDirection: Direction | null;
   /** Hero attributes, position and equipped items at the time of this snapshot. */
   readonly hero: Character & {
-    /** Equipped melee weapon instance, or null when unarmed. */
+    /** Native melee equipment slot. It can be empty while a weapon is drawn. */
     readonly melee: string | null;
+    /** Equipped ranged instance, including a drawn bow or crossbow in either hand. */
+    readonly ranged: string | null;
+    /** Item instance currently in the left hand, or null for an empty or non-item slot. */
+    readonly leftHand: string | null;
+    /** Item instance currently in the right hand, or null for an empty or non-item slot. */
+    readonly rightHand: string | null;
+    /** Native NPC_WEAPON_* mode, zero when sheathed. Null on an older bridge. */
+    readonly weaponMode: number | null;
     /** Equipped armor instance, or null when no armor is worn. */
     readonly armor: string | null;
   };
@@ -111,6 +157,10 @@ export interface GameState {
   readonly choices: readonly string[];
   /** Whether the renderer supplied a Direct3D frame for capture. */
   readonly dxFrame: boolean;
+  /** ZenGin alpha polygon count on the last gameplay render. Null if unavailable. */
+  readonly numAlphaPolys: number | null;
+  /** ZenGin's GetAlphaLimitReached() result for that render. Null in Gothic I or on older bridges. */
+  readonly alphaLimitReached: boolean | null;
   /** Whether physics simulation is enabled for the hero. */
   readonly physics: boolean;
   /** Whether the hero checks collisions against static world geometry. */
@@ -132,6 +182,7 @@ export interface WaitOptions {
 /** Supported physical keys in their canonical spelling. */
 export const keyboardKeys = [
   'W',
+  'X',
   'A',
   'S',
   'D',
@@ -233,6 +284,8 @@ export interface JournalMenuState {
 export interface MenuState {
   /** Menu script symbol such as MENU_MAIN, or an empty string after resuming. */
   name: string;
+  /** Native in-game menu mode. Absent after closing a menu and on older bridges. */
+  inGame?: boolean;
   /** Selected item symbol, or null if nothing can be selected. */
   item: string | null;
   /** Localized visible text, or null without a selection. */
@@ -258,31 +311,55 @@ export interface MenuState {
   };
 }
 
+/** The result of opening a menu through the game manager's Esc handler. */
+export interface EscapeMenu extends MenuState {
+  /** The mode chosen by the game for this Esc event. */
+  inGame: boolean;
+}
+
 /** The result of opening the journal, with a guaranteed selection snapshot. */
 export interface OpenJournal extends MenuState {
   /** Current journal tab and topic, including an empty tab. */
   journal: JournalMenuState;
 }
 
-/** Keys accepted by the menu navigator. */
-export type MenuKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'esc';
+/** Menu commands in their wire spelling. */
+export const menuKeys = [
+  'UP',
+  'DOWN',
+  'LEFT',
+  'RIGHT',
+  'ENTER',
+  'ESC',
+  'WHEELUP',
+  'WHEELDOWN',
+] as const;
+
+/** Keys and mouse wheel directions accepted by the menu navigator. */
+export type MenuKey = (typeof menuKeys)[number] | Lowercase<(typeof menuKeys)[number]>;
 
 /** Navigate the title menu, pause menu or journal. */
 export interface TitleMenu {
   /** Render the title screen in a fresh session. */
   open(): Promise<MenuState>;
-  /** Open the pause menu after newGame() or load(). */
+  /** Force the in-game pause menu. Use escape() to let the game choose its mode. */
   pause(): Promise<MenuState>;
+  /** Send Esc to the game manager during gameplay and open the menu in the mode it requests. */
+  escape(): Promise<EscapeMenu>;
   /** Open the native journal after newGame() or load(), outside dialogue and inventory. */
   journal(): Promise<OpenJournal>;
-  /** Navigate menus. LEFT and RIGHT adjust options. ESC at the pause or journal root resumes gameplay. */
-  press(key: MenuKey | Uppercase<MenuKey>): Promise<MenuState>;
+  /** Navigate menus. WHEELUP and WHEELDOWN send one native notch. LEFT and RIGHT adjust options. ESC at the pause or journal root resumes gameplay. */
+  press(key: MenuKey): Promise<MenuState>;
   /** Render 1–300 more menu frames without advancing gameplay. */
   advance(frames?: number): Promise<MenuState>;
 }
 
 /** Input is held for rendered game frames, independently of desktop focus. */
 export interface Keyboard {
+  /** Hold a key until up(), including across commands. Advances one tick. */
+  down(key: Key | Uppercase<Key>): Promise<GameState>;
+  /** Release one held key and advance one tick. */
+  up(key: Key | Uppercase<Key>): Promise<GameState>;
   /** Press a key or hold several together, e.g. ['Ctrl', 'Up']. The default is one frame. */
   press(
     key: Key | Uppercase<Key> | readonly (Key | Uppercase<Key>)[],
@@ -291,6 +368,35 @@ export interface Keyboard {
       frames?: number;
     },
   ): Promise<GameState>;
+}
+
+/** A mouse button exposed by the engine. */
+export type MouseButton = 'left' | 'middle' | 'right';
+
+/** Simulated game input that leaves the desktop pointer alone. */
+export interface Mouse {
+  /** Send signed relative motion for one game render. Each delta is an integer from -32768 to 32767. */
+  move(dx: number, dy: number): Promise<GameState>;
+  /** Hold the button (default left) and advance one tick. */
+  down(button?: MouseButton): Promise<GameState>;
+  /** Release the button (default left) and advance one tick. */
+  up(button?: MouseButton): Promise<GameState>;
+  /** Hold the button for 1–300 ticks, then release for one tick. Defaults to a left click. */
+  click(
+    button?: MouseButton,
+    options?: {
+      /** Duration of the hold in ticks, from 1 to 300. Defaults to one. */
+      frames?: number;
+    },
+  ): Promise<GameState>;
+}
+
+/** Native hero inventory outside trade and dialogue. */
+export interface Inventory {
+  /** Read the highlighted item instance without advancing time. Returns null when closed or empty. */
+  selected(): Promise<string | null>;
+  /** Highlight an item by instance in the open inventory and render one tick without using it. */
+  select(instance: string): Promise<GameState>;
 }
 
 /** Dialogue identifiers are Daedalus symbols from the active game scripts. */

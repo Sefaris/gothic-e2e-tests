@@ -1,0 +1,68 @@
+import type { Character, CharacterAnimation, Direction, GameState } from './types.ts';
+
+function direction(value: Direction | null = null) {
+  if (value !== null && ![value.x, value.y, value.z].every(Number.isFinite))
+    throw Error('Invalid direction in game state');
+  return value;
+}
+
+function validAnimation(value: CharacterAnimation) {
+  return (
+    value &&
+    typeof value.name === 'string' &&
+    Number.isSafeInteger(value.layer) &&
+    Number.isFinite(value.frame) &&
+    Number.isSafeInteger(value.frameCount) &&
+    value.frameCount >= 0
+  );
+}
+
+function integer(value: number | null = null) {
+  if (value !== null && !Number.isSafeInteger(value)) throw Error('Invalid character statistic');
+  return value;
+}
+
+function item(value: string | null = null) {
+  if (value !== null && typeof value !== 'string') throw Error('Invalid equipped item');
+  return value;
+}
+
+// Protocol 1 bridges predating these fields omit them entirely.
+export function character<T extends Character>(actor: T): T {
+  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) throw Error('Invalid character');
+  const { animations = [], slots = {} } = actor;
+  if (
+    !slots ||
+    typeof slots !== 'object' ||
+    Array.isArray(slots) ||
+    Object.values(slots).some((value) => value !== null && typeof value !== 'string')
+  )
+    throw Error('Invalid character slots');
+  if (!Array.isArray(animations) || !animations.every(validAnimation))
+    throw Error('Invalid character animations');
+  return {
+    ...actor,
+    animations,
+    slots,
+    direction: direction(actor.direction),
+    dexterity: integer(actor.dexterity),
+    twoHanded: integer(actor.twoHanded),
+    bow: integer(actor.bow),
+    crossbow: integer(actor.crossbow),
+  };
+}
+
+export function gameplay(state: GameState): GameState {
+  const { hero } = state;
+  return {
+    ...state,
+    cameraDirection: direction(state.cameraDirection),
+    hero: hero && {
+      ...character(hero),
+      ranged: item(hero.ranged),
+      leftHand: item(hero.leftHand),
+      rightHand: item(hero.rightHand),
+      weaponMode: integer(hero.weaponMode),
+    },
+  };
+}

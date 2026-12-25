@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.10 — 2026-12-25
+
+The new commands and readings require [GothicTest 0.1.7](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.7) or later.
+
+- Open the menu through the game manager's Esc handler using `game.menu.escape()`. Read the native `inGame` mode, selected `item` and `label` even after death. The existing `pause()` still forces in-game mode.
+- Accept `WHEELUP` and `WHEELDOWN` in `MenuKey` and `game.menu.press()`. Each call sends one native wheel event to the focused control.
+- Hold keys across actions with `keyboard.down()` and `keyboard.up()`, press `X`, move the mouse and press its left, middle or right button.
+- Read active animations, native equipment slots, facing and combat stats for heroes and NPCs. Hero snapshots also expose both hands, ranged weapons and the native weapon mode. The camera has a separate direction.
+- Read the inventory cursor with `inventory.selected()` and highlight an instance with `inventory.select()`.
+- Expose `numAlphaPolys` and `alphaLimitReached` in `GameState`, locators, Studio and offline reports. Both fields are `null` with GothicTest 0.1.6 and older. Gothic I reports the count only.
+
 ## 0.1.9 — 2026-12-24
 
 - Hold a combination with `game.keyboard.press(['Ctrl', 'Up'])` or `game.press(['Ctrl', 'Up'])`. Combinations require [GothicTest 0.1.5](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.5) or later.

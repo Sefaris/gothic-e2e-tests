@@ -198,11 +198,22 @@ export async function execute(
       if (command.startsWith('setglobal ')) result.forced = true;
       const reply = await activeSession.request(command).catch((error: unknown) => {
         const unsupported = ['Unknown command', 'Unexpected argument'].includes(message(error));
-        if (
-          ['menu journal', 'menu LEFT', 'menu RIGHT'].includes(command) &&
-          (unsupported || message(error).startsWith('Expected menu '))
-        )
+        const unsupportedMenu = unsupported || message(error).startsWith('Expected menu ');
+        if (unsupportedMenu && command === 'menu escape')
+          throw Error('Update GothicTest.dll for native Esc menu support', { cause: error });
+        if (unsupportedMenu && (command === 'menu WHEELUP' || command === 'menu WHEELDOWN'))
+          throw Error('Update GothicTest.dll for mouse wheel support in menus', { cause: error });
+        if (['menu journal', 'menu LEFT', 'menu RIGHT'].includes(command) && unsupportedMenu)
           throw Error('Update GothicTest.dll for journal navigation and LEFT/RIGHT menu support', {
+            cause: error,
+          });
+        if (
+          (unsupported || message(error) === 'Unsupported key') &&
+          /^(keydown |keyup |mousemove |inventory(?: |$)|key (?:MOUSE_|(?:\w+\+)*X(?:\+| )))/.test(
+            command,
+          )
+        )
+          throw Error('Update GothicTest.dll for extended input and inventory support', {
             cause: error,
           });
         if (unsupported) {

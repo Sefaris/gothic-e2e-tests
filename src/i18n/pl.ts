@@ -137,6 +137,8 @@ export const pl = {
   yes: 'Tak',
   no: 'Nie',
   inventory: 'Ekwipunek',
+  alphaPolys: 'Poligony alfa',
+  alphaLimitReached: 'Osiągnięto limit alfa',
   open: 'Otwarty',
   shut: 'Zamknięty',
   talk: 'Rozmowa',

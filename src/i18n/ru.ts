@@ -138,6 +138,8 @@ export const ru = {
   yes: 'Да',
   no: 'Нет',
   inventory: 'Инвентарь',
+  alphaPolys: 'Альфа-полигоны',
+  alphaLimitReached: 'Лимит альфа-полигонов достигнут',
   open: 'Открыт',
   shut: 'Закрыт',
   talk: 'Собеседник',

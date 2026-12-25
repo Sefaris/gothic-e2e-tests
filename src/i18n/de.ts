@@ -138,6 +138,8 @@ export const de = {
   yes: 'Ja',
   no: 'Nein',
   inventory: 'Inventar',
+  alphaPolys: 'Alpha-Polygone',
+  alphaLimitReached: 'Alpha-Limit erreicht',
   open: 'Offen',
   shut: 'Geschlossen',
   talk: 'Gespräch mit',

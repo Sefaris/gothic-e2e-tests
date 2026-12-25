@@ -2,7 +2,7 @@ import { describe, test } from '../src/index.ts';
 import { strict as assert } from 'node:assert';
 
 describe('Title screen', () => {
-  test('inspect the menu without loading a world', async ({ game }) => {
+  test('inspect the menu without loading a world', async ({ game, engine }) => {
     const first = await game.menu.open();
     assert.equal(first.name, 'MENU_MAIN');
     await game.screenshot('Title');
@@ -10,6 +10,10 @@ describe('Title screen', () => {
     assert.notEqual(second.item, first.item);
     await game.menu.advance(8);
     await game.screenshot('Next item');
+    // The stock Classic title menu can ignore the wheel.
+    const back = await game.menu.press('WHEELUP');
+    if (engine === 'g2') assert.equal(back.item, first.item);
+    assert.equal((await game.menu.press('WHEELDOWN')).item, second.item);
     assert.equal(game.current, undefined);
   });
 

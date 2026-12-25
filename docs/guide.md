@@ -175,6 +175,32 @@ After `game.load()` or `game.newGame()`, use `await game.menu.pause()` to inspec
 
 Use LEFT and RIGHT on a choice or slider to change its value. Read `value` on the returned state for the localized choice text or the numeric slider position. The selected label stays in `label`. The game can stop at an endpoint, so compare values before and after each press. Options can persist in the test installation.
 
+### Open the menu after death
+
+Use `game.menu.escape()` with runner 0.1.10 and [GothicTest 0.1.7](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.7) or later in a loaded world outside dialogue and inventory. The game manager handles Esc and selects the mode. If it declines to open a menu, the command fails. Use `game.menu.pause()` when a test explicitly needs in-game mode. Inside an open menu, `game.menu.press('ESC')` still navigates back.
+
+```ts
+// Start after a lethal event in the tested profile.
+await expect(game.locator('hero.hp')).toBe(0);
+const menu = await game.menu.escape();
+await game.screenshot('After death');
+assert.equal(menu.inGame, false);
+assert.equal(menu.item, 'MENUITEM_MAIN_NEWGAME');
+```
+
+Check the menu script for the expected item symbol. The label is localized. A profile can leave disabled entries visible. The optional `inGame` field is absent from older menu snapshots and after closing the menu.
+
+### Scroll a menu
+
+With runner 0.1.10 and GothicTest 0.1.7 or later, `game.menu.press('WHEELDOWN')` and `game.menu.press('WHEELUP')` each send one native mouse wheel event. The active menu or journal control decides how far to scroll. A control that ignores the wheel can leave the selection unchanged. Check `item` for a scripted menu or `journal.index` for a journal list.
+
+```ts
+// Replace the two symbols with the item names in your menu script.
+assert.equal(game.menuState?.item, 'MENUITEM_TOPIC_7');
+assert.equal((await game.menu.press('WHEELDOWN')).item, 'MENUITEM_TOPIC_8');
+assert.equal((await game.menu.press('WHEELUP')).item, 'MENUITEM_TOPIC_7');
+```
+
 ## Navigate the journal
 
 Journal navigation and option changes require runner 0.1.8 and [GothicTest 0.1.4](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.4) or later. Open the journal in a loaded game outside dialogue and inventory. The game stays paused until you leave the journal. This example expects a save with an active mission.
@@ -224,6 +250,18 @@ Use `await locator.value()` for an immediate read. Assertions such as `toBe`, `t
 
 See [trading](api.md#trading) for merchant stock, gold purchases and barter.
 
+### Check the renderer's alpha pool
+
+Read the [renderer statistics](api.md#renderer-statistics) on the state returned by a command, or inspect a step in Studio or the offline report. For a changing view, sample one frame at a time.
+
+```ts
+const state = await game.advance(1);
+console.log(state.frame, state.numAlphaPolys, state.alphaLimitReached);
+if (state.alphaLimitReached === true) await game.screenshot('AlphaLimit');
+```
+
+`await game.state()` returns the same sample until the game renders again. If a render hangs, the last successful step tells you what happened **before** the timeout. The unfinished frame has no snapshot.
+
 ## Save and reload a checkpoint
 
 Use a separate game copy and a GothicTest.dll build with `saveSlot` support. Start a world first. Close the inventory and finish any conversation. The hero must be alive and conscious. Use an empty slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. The bridge can replace a save titled `GothicTest slot N` in the matching slot. It refuses to overwrite a regular save. With no argument, both methods use the project slot (default 1).
@@ -244,6 +282,31 @@ await expect(game.item(currency)).toBe(count);
 Saving returns a game snapshot and keeps the frame counter. Loading resets the counter and waits for the world to be ready. A save persists on disk across runs.
 
 ## Control the game
+
+The following extended input and inventory commands require runner 0.1.10 and GothicTest 0.1.7 or later.
+
+Use `await game.keyboard.press('X')` for the physical X key. Check the profile binding before asserting sneaking. To keep a key down across several actions, release it in `finally`. This example assumes a drawn bow, Gothic I controls and the stock aim and reload animation names.
+
+```ts
+const waitForAnimation = (name: string) =>
+  game.waitFor((s) => s.hero.animations.some((a) => a.name === name), { name });
+await game.keyboard.down('Ctrl');
+try {
+  await waitForAnimation('S_BOWAIM');
+  await game.mouse.move(7, -3);
+  for (let shot = 0; shot < 2; shot++) {
+    await game.press('Up', { frames: 3 });
+    await waitForAnimation('T_BOWRELOAD');
+    await waitForAnimation('S_BOWAIM');
+  }
+} finally {
+  await game.keyboard.up('Ctrl');
+}
+```
+
+Each down or up advances one tick. A duplicate down, a press of an already held key or an unmatched up fails. Release held inputs before entering menus. Starting or loading a world clears holds. Mouse buttons follow the same rules. Use `await game.mouse.click('right')` for a single right click. Relative mouse deltas go through the engine, so sensitivity and mods can affect the result. Check `cameraDirection` separately from `hero.direction`.
+
+On a profile with Tab bound to inventory, use `await game.press('Tab')`, then `await expect(game.locator('inventoryOpen')).toBe(true)`. Call `await game.inventory.select(instance)` and check `await game.inventory.selected()` before pressing the action key. Gothic I changes categories automatically. For equipment checks, read the [native slot names and hand items](api.md) before and after drawing a weapon.
 
 With Gothic I controls, draw a weapon or raise your fists, then use `await game.keyboard.press(['Ctrl', 'Up'], { frames: 6 })` for a forward attack. The shortcut `game.press()` takes the same arguments. All keys are held together for six simulation ticks and released together for one more tick. A single key still works with older bridges. Combinations require runner 0.1.9 and [GothicTest 0.1.5](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.5) or later. Menu navigation uses `game.menu.press()` one key at a time.
 

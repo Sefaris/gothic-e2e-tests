@@ -135,6 +135,8 @@ export const en = {
   yes: 'Yes',
   no: 'No',
   inventory: 'Inventory',
+  alphaPolys: 'Alpha polygons',
+  alphaLimitReached: 'Alpha limit reached',
   open: 'Open',
   shut: 'Closed',
   talk: 'Talking to',

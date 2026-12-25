@@ -161,6 +161,10 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
       Z: h.z.toFixed(1),
       [strings.dialog]: state.dialog ? strings.yes : strings.no,
       [strings.inventory]: state.inventoryOpen ? strings.open : strings.shut,
+      ...(state.numAlphaPolys != null && { [strings.alphaPolys]: state.numAlphaPolys }),
+      ...(state.alphaLimitReached != null && {
+        [strings.alphaLimitReached]: state.alphaLimitReached ? strings.yes : strings.no,
+      }),
     })) {
       const pair = el('div');
       pair.append(el('dt', key), el('dd', val));

@@ -86,6 +86,123 @@ test('keyboard combinations share one command, one hold and one release', async 
   ]);
 });
 
+test('held keys and mouse buttons span gameplay commands and use distinct input codes', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, perform) => perform());
+  await game.newGame();
+  await game.keyboard.press('X');
+  await game.keyboard.down('Ctrl');
+  await game.mouse.down();
+  await game.mouse.move(-11, 42);
+  await game.keyboard.press('Up', { frames: 3 });
+  await game.mouse.up('left');
+  await game.mouse.click('middle', { frames: 4 });
+  await game.mouse.click('right');
+  const released = await game.keyboard.up('CTRL');
+  assert.equal(game.current, released);
+  assert.throws(() => game.keyboard.down('Shift+W'));
+  assert.throws(() => game.keyboard.up('MOUSE_LEFT'));
+  assert.throws(() => game.mouse.click('back'));
+  assert.throws(() => game.mouse.down('left\nquit'));
+  assert.throws(() => game.mouse.click('left', { frames: 301 }), RangeError);
+  for (const bad of [Infinity, NaN, 0.1, 32768, -32769]) {
+    assert.throws(() => game.mouse.move(0, bad), RangeError);
+    assert.throws(() => game.mouse.move(bad, 0), RangeError);
+  }
+  assert.deepEqual(session.calls, [
+    'newgame',
+    'key X 1',
+    'keydown CTRL',
+    'keydown MOUSE_LEFT',
+    'mousemove -11 42',
+    'key UP 3',
+    'keyup MOUSE_LEFT',
+    'key MOUSE_MIDDLE 4',
+    'key MOUSE_RIGHT 1',
+    'keyup CTRL',
+  ]);
+});
+
+test('selecting an inventory instance uses the native cursor and querying it keeps the frame', async () => {
+  const calls = [];
+  let selected = null;
+  const game = new Game(
+    async (cmd) => {
+      calls.push(cmd);
+      if (cmd === 'inventory') return selected;
+      if (cmd === 'inventory ITFO_APPLE') selected = 'ITFO_APPLE';
+      return { frame: calls.length };
+    },
+    (_, perform) => perform(),
+  );
+  await game.newGame();
+  assert.equal(await game.inventory.selected(), null);
+  const frame = await game.inventory.select('itfo_apple');
+  assert.equal(await game.inventory.selected(), 'ITFO_APPLE');
+  assert.equal(game.current, frame);
+  assert.throws(() => game.inventory.select('SWORD 2'));
+  assert.deepEqual(calls, ['newgame', 'inventory', 'inventory ITFO_APPLE', 'inventory']);
+  selected = 123;
+  await assert.rejects(game.inventory.selected(), /Invalid inventory/);
+});
+
+test('hero and NPC snapshots expose native slots, model channels and facing independently of the camera', async () => {
+  const actor = {
+    dexterity: 25,
+    twoHanded: 32,
+    bow: 84,
+    crossbow: 10,
+    direction: { x: 0, y: 0, z: 1 },
+    slots: { ZS_LEFTHAND: 'BOW', EXTRA_MOUNT: null },
+    animations: [
+      { name: 'S_RUN', layer: 1, frame: 3.5, frameCount: 20 },
+      { name: 'T_DRAW', layer: 3, frame: 0, frameCount: 12 },
+    ],
+  };
+  const hero = { ...actor, ranged: 'BOW', leftHand: 'BOW', rightHand: 'ARROW', weaponMode: 5 };
+  const game = new Game(
+    async (cmd) =>
+      cmd === 'npc GUARD' ? [actor] : { hero, cameraDirection: { x: 1, y: 0, z: 0 } },
+    (_, perform) => perform(),
+  );
+  assert.deepEqual((await game.newGame()).hero, hero);
+  assert.equal(await game.locator('hero.animations.0.frame').value(), 3.5);
+  assert.equal(await game.locator('hero.slots.ZS_LEFTHAND').value(), 'BOW');
+  assert.equal(await game.locator('cameraDirection.x').value(), 1);
+  const [npc] = await game.npc('Guard').value();
+  assert.deepEqual(npc, actor);
+  assert.equal(npc.slots.EXTRA_MOUNT, null);
+  assert.equal(npc.slots.UNKNOWN, undefined);
+  assert.equal(await game.npc('Guard').field('0.animations.1.name').value(), 'T_DRAW');
+});
+
+test('older bridges leave character diagnostics unavailable and malformed channels are rejected', async () => {
+  const game = new Game(mock().request, (_, perform) => perform());
+  const state = await game.newGame();
+  const [npc] = await game.npc('Hero').value();
+  for (const actor of [state.hero, npc]) {
+    assert.deepEqual(actor.animations, []);
+    assert.deepEqual(actor.slots, {});
+    assert.equal(actor.direction, null);
+    assert.equal(actor.dexterity, null);
+  }
+  assert.equal(state.hero.weaponMode, null);
+  assert.equal(state.cameraDirection, null);
+  for (const invalid of [
+    { animations: [{ name: 'T_RUN' }] },
+    { direction: { x: 1 } },
+    { slots: { EXTRA: 2 } },
+    { bow: NaN },
+  ]) {
+    const broken = new Game(
+      async (cmd) => (cmd.startsWith('npc ') ? [invalid] : { hero: invalid }),
+      (_, perform) => perform(),
+    );
+    await assert.rejects(broken.newGame(), /Invalid/);
+    await assert.rejects(broken.npc('Guard').value(), /Invalid/);
+  }
+});
+
 test('newGame uses the profile instead of a slot and publishes the initial state', async () => {
   const session = mock();
   const game = new Game(session.request, (_, perform) => perform(), { slot: 7 });
@@ -204,7 +321,16 @@ test('unsupported menu, save and VOB commands explain how to update the bridge',
   for (const [command, run, hint] of [
     ['menu open', (game) => game.menu.open(), /menu support/],
     ['menu pause', (game) => game.menu.pause(), /menu support/],
+    ['menu escape', (game) => game.menu.escape(), /native Esc menu support/],
     ['menu journal', (game) => game.menu.journal(), /journal navigation/],
+    [
+      'menu WHEELDOWN',
+      async (game) => {
+        await game.menu.pause();
+        await game.menu.press('WHEELDOWN');
+      },
+      /Update GothicTest.dll for mouse wheel/,
+    ],
     [
       'menu RIGHT',
       async (game) => {
@@ -221,7 +347,7 @@ test('unsupported menu, save and VOB commands explain how to update the bridge',
     session.request = async (cmd) => {
       if (cmd === command)
         throw Error(
-          command === 'menu RIGHT'
+          command === 'menu RIGHT' || command === 'menu WHEELDOWN'
             ? 'Expected menu open|pause|UP|DOWN|ENTER|ESC|advance FRAMES'
             : 'Unexpected argument',
         );
@@ -268,6 +394,82 @@ test('pause requires a game and root ESC resumes the existing session', async ()
   await assert.rejects(game.menu.press('esc'), /open/);
 });
 
+test('gameplay Esc preserves the engine decision and captures its selection on a dead hero', async (t) => {
+  const options = await setup(t);
+  const session = mock();
+  const original = session.request;
+  const death = {
+    name: 'MENU_MAIN',
+    item: 'MENUITEM_MAIN_NEWGAME',
+    label: 'Nowa gra',
+    inGame: false,
+  };
+  session.request = async (cmd) => {
+    if (cmd === 'menu escape') {
+      session.calls.push(cmd);
+      return death;
+    }
+    return original(cmd);
+  };
+  const result = await execute(
+    {
+      id: 1,
+      name: 'native escape',
+      async fn({ game }) {
+        await assert.rejects(game.menu.escape(), /Load/);
+        const state = await game.newGame();
+        assert.equal(state.hero.hp, 0);
+        assert.deepEqual(await game.menu.escape(), death);
+        await assert.rejects(game.menu.escape(), /already/);
+        await game.screenshot('After death');
+        assert.equal(game.current, state);
+      },
+    },
+    { tests: [] },
+    { ...options, screenshots: 'manual' },
+    async () => session,
+  );
+  assert.equal(result.status, 'passed', result.error);
+  assert.deepEqual(result.steps.find((step) => step.image)?.menu, death);
+  assert.deepEqual(session.calls, ['newgame', 'menu escape', 'shot', 'close']);
+});
+
+test('Esc respects a mod-specific mode and rejects missing or invalid mode data', async () => {
+  const base = { name: 'MENU_MAIN', item: 'MOD_DEFAULT', label: 'Mod' };
+  const responses = [base, { ...base, inGame: 0 }, { ...base, inGame: true }];
+  const game = new Game(
+    async (cmd) => (cmd === 'newgame' ? { hero: { hp: 0 } } : responses.shift()),
+    (_, run) => run(),
+  );
+  await game.newGame();
+  await assert.rejects(game.menu.escape(), /Invalid menu mode/);
+  await assert.rejects(game.menu.escape(), /Invalid menu mode/);
+  assert.equal(game.menuState, undefined);
+  assert.deepEqual(await game.menu.escape(), { ...base, inGame: true });
+});
+
+test('one wheel notch sends one menu event and keeps the native selection', async () => {
+  const commands = [];
+  const replies = ['TOPIC_7', 'TOPIC_8', 'TOPIC_7', 'TOPIC_7'];
+  const game = new Game(
+    async (cmd) => {
+      commands.push(cmd);
+      return { name: 'MENU_TOPICS', item: replies.shift(), label: null };
+    },
+    (_, perform) => perform(),
+  );
+  assert.throws(() => game.menu.press('MOUSE_WHEELDOWN'), /Unsupported menu key/);
+  assert.throws(() => game.menu.press('WHEELDOWN 2'));
+  await assert.rejects(game.menu.press('WHEELUP'), /open/);
+  assert.equal((await game.menu.open()).item, 'TOPIC_7');
+  assert.equal((await game.menu.press('WHEELDOWN')).item, 'TOPIC_8');
+  assert.equal((await game.menu.press('wheelup')).item, 'TOPIC_7');
+  // An ignored wheel event must never be retried as an arrow.
+  assert.equal((await game.menu.press('WHEELUP')).item, 'TOPIC_7');
+  assert.equal(game.menuState.item, 'TOPIC_7');
+  assert.deepEqual(commands, ['menu open', 'menu WHEELDOWN', 'menu WHEELUP', 'menu WHEELUP']);
+});
+
 test('journal selections survive screenshot steps and clear on resume', async (t) => {
   const options = await setup(t);
   const session = mock();
@@ -299,6 +501,8 @@ test('journal selections survive screenshot steps and clear on resume', async (t
         await assert.rejects(game.menu.pause(), /already/);
         await assert.rejects(game.menu.journal(), /already/);
         assert.deepEqual((await game.menu.press('right')).journal, selected);
+        assert.deepEqual((await game.menu.press('wheeldown')).journal, selected);
+        assert.deepEqual((await game.menu.press('WHEELUP')).journal, selected);
         await game.screenshot('Topic');
         assert.equal((await game.menu.press('LEFT')).journal.content, selected.content);
         await game.menu.press('ESC');
@@ -314,7 +518,7 @@ test('journal selections survive screenshot steps and clear on resume', async (t
   assert.deepEqual(result.steps.find((step) => step.image)?.menu?.journal, selected);
   assert.deepEqual(
     session.calls.filter((c) => c.startsWith('menu ')),
-    ['menu journal', 'menu RIGHT', 'menu LEFT', 'menu ESC'],
+    ['menu journal', 'menu RIGHT', 'menu WHEELDOWN', 'menu WHEELUP', 'menu LEFT', 'menu ESC'],
   );
 });
 
@@ -857,6 +1061,58 @@ test('report counts successful simulated hits separately from forced globals', a
   assert.equal(result.simulatedKills, 2);
   assert.equal(result.simulatedHits, 1);
   assert.equal(result.forced, undefined);
+});
+
+test('alpha readings belong to each state, including frames without screenshots', async () => {
+  const game = new Game(
+    async (cmd) =>
+      cmd === 'newgame'
+        ? { frame: 1, numAlphaPolys: 0, alphaLimitReached: false, dxFrame: false }
+        : { frame: 2, numAlphaPolys: 271, alphaLimitReached: true, dxFrame: false },
+    (_, perform) => perform(),
+  );
+  const first = await game.newGame();
+  assert.equal(first.numAlphaPolys, 0);
+  assert.equal(first.alphaLimitReached, false);
+  const next = await game.advance(1);
+  assert.equal(next.numAlphaPolys, 271);
+  assert.equal(game.current.alphaLimitReached, true);
+  assert.equal((await game.state()).dxFrame, false);
+  assert.equal(await game.locator('numAlphaPolys').value(), 271);
+  assert.equal(await game.locator('alphaLimitReached').value(), true);
+  assert.equal(first.alphaLimitReached, false);
+});
+
+test('absent alpha data stays unknown on older bridges and Gothic I has no limit flag', async () => {
+  const game = new Game(
+    async (cmd) =>
+      cmd === 'newgame' ? { numAlphaPolys: 13, alphaLimitReached: null } : { frame: 2 },
+    (_, perform) => perform(),
+  );
+  const classic = await game.newGame();
+  assert.equal(classic.numAlphaPolys, 13);
+  assert.equal(classic.alphaLimitReached, null);
+  assert.equal(await game.locator('numAlphaPolys').value(), null);
+  assert.equal(await game.locator('alphaLimitReached').value(), null);
+  assert.equal(game.current.numAlphaPolys, null);
+});
+
+test('malformed renderer counters are rejected before replacing the last state', async () => {
+  for (const invalid of [
+    { numAlphaPolys: -1 },
+    { numAlphaPolys: 1.5 },
+    { numAlphaPolys: '0' },
+    { alphaLimitReached: 1 },
+    { alphaLimitReached: 'false' },
+  ]) {
+    const game = new Game(
+      async (cmd) => (cmd === 'state' ? invalid : { frame: 1 }),
+      (_, fn) => fn(),
+    );
+    const first = await game.newGame();
+    await assert.rejects(game.state(), /Invalid alpha statistics/);
+    assert.equal(game.current, first);
+  }
 });
 
 test('locators poll by advancing the game and validate input', async () => {

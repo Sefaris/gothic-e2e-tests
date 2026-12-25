@@ -1,13 +1,17 @@
 import { Trade } from './trade.ts';
+import { character, gameplay } from './character.ts';
 import { bounded, identifier } from './arguments.ts';
-import { keyboardKeys } from './types.ts';
+import { keyboardKeys, menuKeys } from './types.ts';
 import { Locator, field } from './locator.ts';
 import type {
   Dialogue,
   Journal,
   JournalMenuState,
   Keyboard,
+  Mouse,
+  Inventory,
   MenuState,
+  EscapeMenu,
   OpenJournal,
   TitleMenu,
   At,
@@ -24,6 +28,18 @@ import type {
 } from './types.ts';
 
 const supportedKeys = new Set(keyboardKeys.map((key) => key.toUpperCase()));
+const supportedMenuKeys = new Set<string>(menuKeys);
+
+function keyboardKey(name: string) {
+  const key = identifier(name);
+  if (!supportedKeys.has(key)) throw Error('Expected supported keyboard keys');
+  return key;
+}
+
+function buttonCode(button = 'left') {
+  if (!['left', 'middle', 'right'].includes(button)) throw Error('Expected left, middle or right');
+  return 'MOUSE_' + button.toUpperCase();
+}
 
 function isJournalMenu(value: unknown): value is JournalMenuState {
   if (
@@ -114,27 +130,35 @@ export class Game {
   readonly menu: TitleMenu = {
     open: () => this.menuCommand('open'),
     pause: () => this.menuCommand('pause'),
+    escape: () => this.menuCommand('escape'),
     journal: () => this.menuCommand('journal'),
     advance: (frames = 1) => this.menuCommand('advance ' + bounded(frames, 300)),
     press: (key) => {
       const button = identifier(key);
-      if (!['UP', 'DOWN', 'LEFT', 'RIGHT', 'ENTER', 'ESC'].includes(button))
-        throw Error('Unsupported menu key');
+      if (!supportedMenuKeys.has(button)) throw Error('Unsupported menu key');
       return this.menuCommand(button);
     },
   };
   private menuCommand(operation: 'journal'): Promise<OpenJournal>;
+  private menuCommand(operation: 'escape'): Promise<EscapeMenu>;
   private menuCommand(operation: string): Promise<MenuState>;
   private menuCommand(operation: string): Promise<MenuState> {
     const command = 'menu ' + operation;
     return this.step(command, async () => {
-      const opening = operation === 'open' || operation === 'pause' || operation === 'journal';
+      const opening =
+        operation === 'open' ||
+        operation === 'pause' ||
+        operation === 'escape' ||
+        operation === 'journal';
       if (operation === 'open' && this.current) throw Error('Start menu requires a fresh session');
       if (operation === 'pause' && !this.current) throw Error('Load a game before pausing');
+      if (operation === 'escape' && !this.current) throw Error('Load a game before pressing Esc');
       if (operation === 'journal' && !this.current)
         throw Error('Load a game before opening the journal');
       if (!opening && !this.menuState)
-        throw Error('Call game.menu.open(), game.menu.pause() or game.menu.journal() first');
+        throw Error(
+          'Call game.menu.open(), game.menu.pause(), game.menu.escape() or game.menu.journal() first',
+        );
       if (opening && this.menuState) throw Error('Menu already open');
       const reply = await this.request(command);
       if (
@@ -155,6 +179,10 @@ export class Game {
         return { name: '', item: null, label: null };
       }
       const menu: MenuState = { name: reply.name, item: reply.item, label: reply.label };
+      const mode = 'inGame' in reply ? reply.inGame : undefined;
+      if (typeof mode === 'boolean') menu.inGame = mode;
+      else if ('inGame' in reply || operation === 'escape')
+        throw Error('Invalid menu mode from GothicTest.dll');
       if ('value' in reply) {
         if (
           typeof reply.value !== 'string' &&
@@ -204,14 +232,36 @@ export class Game {
   }
   /** Press a key or combination in one game step. Equivalent to game.keyboard.press(). */
   readonly press: Keyboard['press'] = (key, { frames = 1 } = {}) => {
-    const keys = Array.from(Array.isArray(key) ? key : [key], identifier);
-    if (!keys.length || keys.some((name) => !supportedKeys.has(name)))
-      throw Error('Expected supported keyboard keys');
+    const keys = Array.from(Array.isArray(key) ? key : [key], keyboardKey);
+    if (!keys.length) throw Error('Expected supported keyboard keys');
     if (new Set(keys).size !== keys.length) throw Error('Duplicate key');
     return this.action('key ' + keys.join('+') + ' ' + bounded(frames, 300));
   };
   /** Simulate keyboard input for a fixed number of frames. */
-  readonly keyboard: Keyboard = { press: this.press };
+  readonly keyboard: Keyboard = {
+    press: this.press,
+    down: (key) => this.action('keydown ' + keyboardKey(key)),
+    up: (key) => this.action('keyup ' + keyboardKey(key)),
+  };
+  /** Relative movement and mouse buttons within the game. */
+  readonly mouse: Mouse = {
+    move: (dx, dy) =>
+      this.action('mousemove ' + bounded(dx, 32767, -32768) + ' ' + bounded(dy, 32767, -32768)),
+    down: (button) => this.action('keydown ' + buttonCode(button)),
+    up: (button) => this.action('keyup ' + buttonCode(button)),
+    click: (button, { frames = 1 } = {}) =>
+      this.action('key ' + buttonCode(button) + ' ' + bounded(frames, 300)),
+  };
+  /** Query and move the hero's inventory cursor. */
+  readonly inventory: Inventory = {
+    selected: () =>
+      this.step('inventory', async () => {
+        const item = await this.request('inventory');
+        if (item === null || typeof item === 'string') return item;
+        throw Error('Invalid inventory selection');
+      }),
+    select: (instance) => this.action('inventory ' + identifier(instance)),
+  };
   /** Start conversations and select responses by script identifier. */
   readonly dialog: Dialogue = {
     talk: (npc: string) => this.converse('talk', npc),
@@ -279,8 +329,22 @@ export class Game {
     const state = await this.request(command);
     if (!state || typeof state !== 'object' || Array.isArray(state))
       throw Error('Invalid game state after ' + command);
+    // Older protocol 1 bridges omit these fields. Keep unavailable readings
+    // distinct from a measured zero or a renderer reporting spare capacity.
+    const count = 'numAlphaPolys' in state ? state.numAlphaPolys : null;
+    const limit = 'alphaLimitReached' in state ? state.alphaLimitReached : null;
+    if (
+      (count !== null &&
+        (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)) ||
+      (limit !== null && typeof limit !== 'boolean')
+    )
+      throw Error('Invalid alpha statistics after ' + command);
     delete this.menuState;
-    this.current = state as GameState;
+    this.current = gameplay({
+      ...(state as GameState),
+      numAlphaPolys: count,
+      alphaLimitReached: limit,
+    });
     if (this.playback.headed) this.playback.onState?.(this.current);
     return this.current;
   }
@@ -472,7 +536,7 @@ export class Game {
             ? typeof value === 'boolean'
             : typeof value === 'number' && Number.isFinite(value);
       if (!valid) throw Error('Invalid response to ' + command);
-      return value as Queries[K];
+      return (type === 'npc' && Array.isArray(value) ? value.map(character) : value) as Queries[K];
     });
   }
   /**
