@@ -16,6 +16,7 @@ import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Connection } from './connection.ts';
+import { shutdown } from './shutdown.ts';
 import { unlockBackground } from './renderer.ts';
 import { isAltRenderer, standard } from '../project/settings.ts';
 import type { Launch, LaunchOptions, Session } from './session.ts';
@@ -35,6 +36,7 @@ async function start({
   resolution = standard.resolution,
   renderer = standard.renderer,
   multiProcess = standard.multiProcess,
+  minidump,
   language,
 }: LaunchOptions): Promise<Session> {
   const alt = isAltRenderer(renderer);
@@ -56,6 +58,8 @@ async function start({
 
   const restoreVideo = rememberVideoMode(cwd, resolution);
   const id = randomBytes(16).toString('hex');
+  const fault = folder && windows ? resolve(folder, 'shutdown-' + id + '.fault') : '';
+  const dump = fault && minidump && !headed ? fault.replace(/\.fault$/, '.dmp') : '';
   const connection = new Connection();
   let connected = false;
   const attach = (stream: Duplex) => {
@@ -129,6 +133,8 @@ async function start({
           }),
         ...(display && !headed && { DISPLAY: display }),
         GOTHIC_TEST_SESSION: id,
+        GOTHIC_TEST_FAULT: fault,
+        GOTHIC_TEST_MINIDUMP: dump,
         GOTHIC_TEST_ENGINE: binary === 'GothicMod.exe' ? 'g1mod' : edition,
         GOTHIC_TEST_LANGUAGE: gameLanguage ?? 'auto',
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
@@ -226,21 +232,19 @@ async function start({
     if (closed) return;
     closed = true;
     if (server.listening) server.close();
-    try {
-      await connection.request('quit', 2000);
-    } catch {
-      /* disconnected */
-    }
-    connection.fail(Error('Session closed'));
-    const timer = setTimeout(() => child.kill(), 8000);
-    const code = await exit;
-    clearTimeout(timer);
-    restoreVideo();
-    await releasePlugins();
-    if (code !== 0) {
-      const hex = code === null ? '' : ' (0x' + (code >>> 0).toString(16) + ')';
-      throw Error('Abnormal game exit: ' + code + hex);
-    }
+    return shutdown(
+      connection,
+      exit,
+      () => child.kill(),
+      async () => {
+        try {
+          restoreVideo();
+        } finally {
+          await releasePlugins();
+        }
+      },
+      { exited: child.exitCode !== null || child.signalCode !== null, fault, dump },
+    );
   }
   async function play() {
     if (!headed || closed) throw Error('Play requires a game window');

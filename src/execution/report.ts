@@ -3,6 +3,7 @@ import type { Engine } from '../project/engine.ts';
 import type { GameLanguage, Language } from '../i18n/index.ts';
 import type { GameState, MenuState } from '../api/types.ts';
 import type { Capture, Renderer } from '../project/settings.ts';
+import type { Shutdown } from '../transport/shutdown.ts';
 
 export type Mode = 'run' | 'debug' | 'play';
 
@@ -27,7 +28,8 @@ export interface TestResult {
   id?: number;
   name: string;
   fileIndex: number;
-  status: 'starting' | 'waiting' | 'running' | 'passed' | 'failed' | 'stopped';
+  status: 'starting' | 'waiting' | 'running' | 'passed' | 'failed' | 'shutdownFailed' | 'stopped';
+  shutdown?: Shutdown;
   steps: StepResult[];
   starts: number;
   error?: string;

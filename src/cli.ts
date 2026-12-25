@@ -47,6 +47,7 @@ gothic-test test [file|directory]
   --grep <text>               ${t.cliGrep}
   --screenshots all|manual|failure|off
   --trace                     ${t.cliTrace}
+  --minidump                  ${t.cliMinidump}
   --out <directory>           ${t.output}`;
 }
 
@@ -114,6 +115,7 @@ export async function runCli(
       headed: { type: 'boolean' },
       headless: { type: 'boolean' },
       trace: { type: 'boolean' },
+      minidump: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       screenshots: { type: 'string' },
       browser: { type: 'boolean' },
@@ -226,7 +228,10 @@ export async function runCli(
   });
   const options = runtime(config, settings);
   if (!ui && settings.screenshots === 'auto') options.screenshots = 'manual';
-  const studio = new Studio({ input, config, settings, ...options, grep: values.grep }, suites);
+  const studio = new Studio(
+    { input, config, settings, ...options, minidump: !!values.minidump, grep: values.grep },
+    suites,
+  );
   if (ui) {
     const panel = await serve(studio);
     console.log('Gothic E2E Studio ' + panel.url);

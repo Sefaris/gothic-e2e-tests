@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
 import { Connection } from '../src/transport/connection.ts';
+import { shutdown, ShutdownError } from '../src/transport/shutdown.ts';
 import { launch, waitForGame } from '../src/transport/launcher.ts';
 import { expect, Game, hooks, beforeAll, beforeEach, afterAll, afterEach } from '../src/index.ts';
 import { Debugger } from '../src/execution/debugger.ts';
@@ -241,6 +242,32 @@ test('saveSlot preserves the last snapshot on a rejected write', async () => {
   const first = await game.newGame();
   await assert.rejects(game.saveSlot(), /non-test save/);
   assert.equal(game.current, first);
+});
+
+test('a pooled shutdown failure belongs to the old world, not the next title menu', async (t) => {
+  const report = { tests: [] };
+  const old = mock();
+  old.close = async () => {
+    throw Error('Abnormal game exit: 255');
+  };
+  const menu = mock();
+  menu.request = async () => ({ name: 'MENU_MAIN', item: null, label: null });
+  const sessions = [old, menu];
+  await runSuite(
+    [
+      { name: 'world', id: 1, fn: async ({ game }) => game.newGame() },
+      { name: 'title', id: 2, fn: async ({ game }) => game.menu.open() },
+    ],
+    report,
+    { ...(await setup(t)), reuseGame: true, screenshots: 'off', logger },
+    async () => sessions.shift(),
+  );
+  assert.deepEqual(
+    report.tests.map((t) => t.status),
+    ['shutdownFailed', 'passed'],
+  );
+  assert.equal(report.tests[0].steps[0].status, 'passed');
+  assert.match(report.tests[0].shutdown.error, /255/);
 });
 
 test('menu captures and input use a fresh process even after a pooled world', async (t) => {
@@ -921,6 +948,133 @@ test('a failed pipe write releases its timer and rejects future requests', async
   await assert.rejects(pipe.request('state'), /pipe closed/);
   assert.ok(closed);
   await assert.rejects(pipe.request('state'), /pipe closed/);
+  assert.equal(pipe.lastCommand, undefined);
+});
+
+test('shutdown preserves the last screenshot and separates an acknowledged quit from a later crash', async (t) => {
+  const { folder } = await setup(t);
+  const pipe = new Connection();
+  const socket = Object.assign(new EventEmitter(), {
+    destroy() {},
+    write(line) {
+      const shot = line === 'shot\n';
+      const json = Buffer.from(shot ? '{"width":1,"height":1}' : 'true');
+      const header = Buffer.alloc(8);
+      header.writeUInt32LE(json.length);
+      header.writeUInt32LE(shot ? 4 : 0, 4);
+      queueMicrotask(() =>
+        socket.emit('data', Buffer.concat([header, json, Buffer.alloc(shot ? 4 : 0)])),
+      );
+    },
+  });
+  pipe.attach(socket);
+  await pipe.request('shot');
+  const fault = join(folder, 'game.fault');
+  const dump = join(folder, 'game.dmp');
+  const bytes = Buffer.alloc(4764);
+  bytes.writeUInt32LE(0x007acab3, 12);
+  bytes.writeUInt32LE(0x400000, 16);
+  bytes.writeUInt32LE(17, 8);
+  bytes.write('Gothic2.exe', 20, 'utf16le');
+  bytes.writeUInt32LE(0x424000, 540);
+  bytes.writeUInt32LE(0x420000, 544);
+  bytes.write('hud.dll', 548, 'utf16le');
+  await writeFile(fault, bytes);
+  await writeFile(dump, 'MDMP');
+  let cleaned = false;
+  await assert.rejects(
+    shutdown(
+      pipe,
+      Promise.resolve(0xc0000005),
+      assert.fail,
+      async () => {
+        cleaned = true;
+      },
+      { fault, dump },
+    ),
+    (e) => {
+      assert.ok(e instanceof ShutdownError);
+      assert.match(e.message, /0xc0000005/);
+      assert.equal(e.shutdown.lastCommand, 'shot');
+      assert.deepEqual(e.shutdown.lastResponse, {
+        command: 'shot',
+        json: '{"width":1,"height":1}',
+        imageBytes: 4,
+      });
+      assert.equal(e.shutdown.exitPhase, 'after-ack');
+      assert.equal(e.shutdown.quit, 'acknowledged');
+      assert.deepEqual(e.shutdown.fault, {
+        module: 'Gothic2.exe',
+        address: '0x007acab3',
+        offset: '0x003acab3',
+        operation: 'read',
+        target: '0x00000000',
+        thread: 17,
+        minidump: 'game.dmp',
+        stackCandidates: [{ module: 'hud.dll', address: '0x00424000', offset: '0x00004000' }],
+      });
+      return true;
+    },
+  );
+  assert.ok(cleaned);
+});
+
+test('shutdown distinguishes an observed exit, a broken pipe and a sent but unconfirmed quit', async () => {
+  for (const phase of ['before-quit', 'without-quit', 'after-send']) {
+    const connection = new Connection();
+    const socket = Object.assign(new EventEmitter(), {
+      destroy() {},
+      write() {
+        assert.equal(phase, 'after-send');
+        queueMicrotask(() => socket.emit('close'));
+      },
+    });
+    connection.attach(socket);
+    if (phase === 'without-quit') socket.emit('close');
+    await assert.rejects(
+      shutdown(connection, Promise.resolve(255), assert.fail, async () => {}, {
+        exited: phase === 'before-quit',
+      }),
+      (e) => {
+        assert.equal(e.shutdown.exitPhase, phase);
+        assert.equal(e.shutdown.quit, phase === 'after-send' ? 'sent' : 'not-sent');
+        if (phase !== 'before-quit') assert.match(e.shutdown.quitError, /disconnected/);
+        return true;
+      },
+    );
+  }
+});
+
+test('shutdown alone fails the run without changing successful steps or masking assertions', async (t) => {
+  const opts = await setup(t);
+  for (const assertion of [false, true]) {
+    const result = await execute(
+      {
+        name: 'shutdown',
+        fn: async ({ game }) => {
+          await game.load();
+          if (assertion) throw Error('missing item');
+        },
+      },
+      { tests: [] },
+      { ...opts, screenshots: 'off' },
+      async () => ({
+        ...mock(),
+        async close() {
+          throw Error('Abnormal game exit: 255');
+        },
+      }),
+    );
+    assert.equal(result.status, assertion ? 'failed' : 'shutdownFailed');
+    assert.equal(result.steps[0].status, 'passed');
+    assert.equal(result.shutdown.status, 'failed');
+    assert.match(result.shutdown.error, /Abnormal game exit/);
+    if (assertion) assert.match(result.error, /missing item/);
+    else {
+      assert.equal(result.error, undefined);
+      assert.equal(result.steps.length, 1);
+    }
+  }
 });
 
 test('Stop interrupts a polling assertion before it advances another frame', async () => {

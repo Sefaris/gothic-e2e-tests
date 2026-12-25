@@ -137,7 +137,37 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
         ? strings.frame + ' ' + state.frame + (snapshot !== step ? ' ' + strings.beforeStep : '')
         : '';
   get('world').textContent = menu?.name || state?.world || '';
-  const message = [step?.error || (step === steps.at(-1) && test?.error), step?.screenshotError]
+  const shutdown = test?.shutdown;
+  const phases = {
+    'before-quit': strings.beforeQuit,
+    'without-quit': strings.noQuit,
+    'after-send': strings.afterSend,
+    'after-ack': strings.afterAck,
+  };
+  const message = [
+    step?.error || (step === steps.at(-1) && test?.error),
+    step?.screenshotError,
+    shutdown?.status === 'failed' &&
+      [
+        strings.shutdownFailed,
+        shutdown.error,
+        phases[shutdown.exitPhase] +
+          (shutdown.afterAckMs === undefined ? '' : ' · ' + shutdown.afterAckMs + ' ms'),
+        shutdown.quitError,
+        shutdown.lastCommand !== shutdown.lastResponse?.command && shutdown.lastCommand,
+        shutdown.lastResponse && shutdown.lastResponse.command + ' → ' + shutdown.lastResponse.json,
+        shutdown.fault?.stackCandidates?.length &&
+          strings.stackCandidates +
+            ' · ' +
+            shutdown.fault.stackCandidates
+              .map((entry) =>
+                entry.module && entry.offset ? entry.module + '+' + entry.offset : entry.address,
+              )
+              .join(' · '),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+  ]
     .filter(Boolean)
     .join('\n');
   get('error').hidden = !message;

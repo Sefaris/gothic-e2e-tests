@@ -1,5 +1,6 @@
 mod picker;
 mod renderer_error;
+mod shutdown_dump;
 mod wine;
 
 use std::{env, mem::size_of, process};
@@ -16,7 +17,8 @@ use windows::{
             StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS},
             Threading::{
                 CreateProcessW, GetExitCodeProcess, GetProcessId, ResumeThread, TerminateProcess,
-                WaitForSingleObject, CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
+                WaitForMultipleObjects, CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION,
+                STARTUPINFOW,
             },
         },
     },
@@ -138,14 +140,29 @@ fn run_game(id: &str, engine: &str, args: &[String], in_wine: bool) -> Result<u3
         }
         let windowed = !in_wine && env::var("GOTHIC_TEST_WINDOWED").as_deref() == Ok("1");
         let line = command_line(exe, args, headed, windowed);
+        let dump = if !in_wine && !headed {
+            shutdown_dump::ShutdownDump::prepare(&name)?
+        } else {
+            None
+        };
         let child = spawn(*job, exe, &line, (!headed).then_some(&name))?;
+        let mut handles = vec![*child];
+        if let Some(dump) = &dump {
+            handles.push(*dump.request);
+        }
         let monitor = desktop
             .as_ref()
             .filter(|_| env::var("GOTHIC_TEST_ALT_RENDERER").as_deref() == Ok("1"));
         let interval = if monitor.is_some() { 250 } else { INFINITE };
         loop {
-            match WaitForSingleObject(*child, interval) {
+            match WaitForMultipleObjects(&handles, false, interval) {
                 WAIT_OBJECT_0 => break,
+                event if event.0 == WAIT_OBJECT_0.0 + 1 => {
+                    if let Some(dump) = &dump {
+                        dump.capture(*child);
+                        handles.truncate(1);
+                    }
+                }
                 WAIT_TIMEOUT => {
                     if let Some(desktop) = monitor {
                         if let Some(code) = renderer_error::detect(**desktop, GetProcessId(*child))

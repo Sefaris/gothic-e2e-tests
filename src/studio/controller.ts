@@ -23,6 +23,7 @@ import {
 } from '../project/settings.ts';
 
 interface Options extends ReturnType<typeof runtime> {
+  minidump?: boolean;
   config: string;
   settings: ProjectSettings;
   input: string;

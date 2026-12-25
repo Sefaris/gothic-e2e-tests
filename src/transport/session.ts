@@ -2,11 +2,12 @@ import type { Resolution } from '../project/resolution.ts';
 import type { EngineSetting } from '../project/engine.ts';
 import type { GameLanguage, Language } from '../i18n/index.ts';
 import type { Request } from '../api/types.ts';
+import type { Shutdown } from './shutdown.ts';
 import type { Capture, Renderer } from '../project/settings.ts';
 
 export interface Session {
   request: Request;
-  close(): Promise<void>;
+  close(): Promise<Shutdown | void>;
   play(): Promise<void>;
 }
 
@@ -17,6 +18,7 @@ export interface LaunchOptions {
   resolution?: Resolution;
   renderer?: Renderer;
   multiProcess?: boolean;
+  minidump?: boolean;
   language?: Language;
   gameLanguage?: GameLanguage;
   profile: string;

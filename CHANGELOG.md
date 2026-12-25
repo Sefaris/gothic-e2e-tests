@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.11 — 2026-12-25
+
+- Report a failed shutdown as `shutdownFailed` when all scenario steps passed. Keep the original error if a step failed. Both outcomes fail the run.
+- Record the last game exchange, the acknowledgement of `quit` and the process exit code in the report.
+- With [GothicTest 0.1.8](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.8) or later, report the module and address of a shutdown access violation on Windows. Use `--headless --minidump` to capture a local process dump.
+
 ## 0.1.10 — 2026-12-25
 
 The new commands and readings require [GothicTest 0.1.7](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.7) or later.

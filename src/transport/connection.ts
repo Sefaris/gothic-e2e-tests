@@ -2,6 +2,7 @@ import type { Duplex } from 'node:stream';
 import { png } from './png.ts';
 
 interface Pending {
+  command: string | null;
   buffers: Buffer[];
   length: number;
   size?: number;
@@ -12,6 +13,8 @@ interface Pending {
 }
 
 export class Connection {
+  lastCommand?: string;
+  lastResponse?: { command: string | null; json: string; imageBytes: number };
   #pending: Pending | null = null;
   #error?: Error;
   #socket?: Duplex;
@@ -45,7 +48,14 @@ export class Connection {
       clearTimeout(current.timer);
       try {
         const bytes = Buffer.concat(current.buffers);
-        const value: unknown = JSON.parse(bytes.toString('utf8', 8, current.end));
+        const json = bytes.toString('utf8', 8, current.end);
+        const value: unknown = JSON.parse(json);
+        // Keep only a bounded preview, never a reference to screenshot pixels.
+        this.lastResponse = {
+          command: current.command,
+          json: json.length > 512 ? json.slice(0, 512) + '…' : json,
+          imageBytes: bytes.length - current.end,
+        };
         if (value && typeof value === 'object' && 'error' in value)
           throw Error(String(value.error));
         current.resolve(
@@ -77,9 +87,12 @@ export class Connection {
         () => this.fail(Error('Timeout: ' + (command || 'GothicTest startup'))),
         timeout,
       );
-      this.#pending = { resolve, reject, timer, buffers: [], length: 0, end: 0 };
+      this.#pending = { command, resolve, reject, timer, buffers: [], length: 0, end: 0 };
       try {
-        if (command) socket?.write(command + '\n');
+        if (command && socket) {
+          socket.write(command + '\n');
+          this.lastCommand = command;
+        }
       } catch (error) {
         this.fail(error instanceof Error ? error : Error(String(error)));
       }

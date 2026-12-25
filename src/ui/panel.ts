@@ -18,6 +18,7 @@ const labels = {
   running: strings.running,
   passed: strings.passed,
   failed: strings.failed,
+  shutdownFailed: strings.shutdownFailed,
   paused: strings.paused,
   stopped: strings.stopped,
   queued: strings.queued,
@@ -50,6 +51,7 @@ function icon(name: string) {
   const path = document.createElementNS(svg.namespaceURI, 'path');
   const keys: Record<string, string> = {
     paused: 'pause',
+    shutdownFailed: 'failed',
     stopped: 'stop',
     starting: 'running',
     waiting: 'queued',
@@ -181,7 +183,9 @@ get('debug').onclick = () => start('debug');
 get('retry').onclick = () =>
   start(
     'run',
-    report.tests.filter((t) => t.id !== undefined && t.status === 'failed').map((t) => t.id!),
+    report.tests
+      .filter((t) => t.id !== undefined && (t.status === 'failed' || t.status === 'shutdownFailed'))
+      .map((t) => t.id!),
   );
 get('search').oninput = () => renderCatalog();
 get('latest').onclick = () => {
@@ -353,7 +357,7 @@ function clock() {
 function summary() {
   const tests = report.tests.filter((t) => t.id);
   const passed = tests.filter((t) => t.status === 'passed').length;
-  const failed = tests.filter((t) => t.status === 'failed').length;
+  const failed = tests.filter((t) => t.status === 'failed' || t.status === 'shutdownFailed').length;
   const hookErrors = report.tests.filter((t) => !t.id && t.status === 'failed');
   get('ok').textContent = String(passed);
   get('bad').textContent = String(failed + hookErrors.length);

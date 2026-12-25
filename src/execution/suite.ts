@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { mock } from 'node:test';
 import { Game, hooks } from '../index.ts';
 import { launch } from '../transport/launcher.ts';
+import { ShutdownError } from '../transport/shutdown.ts';
 import { sourceLine } from './source.ts';
 import { describe, message, hasFlag } from '../errors.ts';
 import type { Awaitable, Hooks, Spec, StepFlags, TestContext } from '../api/types.ts';
@@ -25,11 +26,37 @@ interface SuiteOptions extends LaunchOptions {
 }
 
 interface TestOptions extends SuiteOptions {
-  pool: { session: Session | null };
+  pool: { session: Session | null; owner?: TestResult };
   hasNext: boolean;
 }
 
 type Selected = Spec & { id: number };
+
+async function closeSession(
+  session: Session,
+  result: TestResult,
+  report: Report,
+  logger: Pick<Console, 'error'> = console,
+) {
+  try {
+    const details = await session.close();
+    if (details && typeof details === 'object') result.shutdown = details;
+  } catch (error) {
+    if (result.status === 'passed') result.status = 'shutdownFailed';
+    result.shutdown =
+      error instanceof ShutdownError
+        ? error.shutdown
+        : {
+            status: 'failed',
+            quit: 'not-sent',
+            exitPhase: 'without-quit',
+            exitCode: null,
+            forced: false,
+            error: message(error),
+          };
+    logger.error(messages(report.language).shutdownFailed, result.name, result.shutdown.error);
+  }
+}
 
 function localeContext(report: Report) {
   const language = report.language ?? 'en';
@@ -186,7 +213,7 @@ export async function execute(
       // A pooled process has already left the title screen. Never show a previous test's world.
       if (result.reused && command === 'menu open') {
         if (recording) throw Error('Open the title menu before starting a recording');
-        await activeSession.close();
+        await closeSession(activeSession, options.pool.owner ?? result, report, options.logger);
         session = undefined;
         delete result.reused;
         result.starts++;
@@ -364,14 +391,8 @@ export async function execute(
     const release = debug?.takeover || (options.play && passed);
     if (options.pool && session && (reuse || release)) {
       options.pool.session = session;
-    } else {
-      try {
-        await session?.close();
-      } catch (error) {
-        result.status = 'failed';
-        result.error = [result.error, message(error)].filter(Boolean).join('\n');
-      }
-    }
+      options.pool.owner = result;
+    } else if (session) await closeSession(session, result, report, options.logger);
     result.ms = Math.round(performance.now() - started);
     await writeFile(join(folder, 'report.json'), JSON.stringify(report, null, 2));
   }
@@ -475,16 +496,16 @@ export async function runSuite(
   try {
     await visit(0, selected.length, 0, [], lifecycle);
   } finally {
-    if (pool.session) {
-      try {
-        if (release && (!options.debug?.stopped || options.debug?.takeover)) {
+    if (pool.session && pool.owner) {
+      if (release && (!options.debug?.stopped || options.debug?.takeover)) {
+        try {
           await pool.session.play();
           report.handedOff = true;
-        } else await pool.session.close();
-      } catch (error) {
-        failure(messages(report.language).handover, error);
-        await pool.session.close().catch(() => {});
+        } catch (error) {
+          failure(messages(report.language).handover, error);
+        }
       }
+      if (!report.handedOff) await closeSession(pool.session, pool.owner, report, logger);
     }
   }
 }

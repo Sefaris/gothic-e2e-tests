@@ -55,6 +55,8 @@ This example targets the original Gothic I campaign. For a save-based route call
 
 ## Verify and diagnose
 
+If all steps passed but the report shows `shutdownFailed`, check `tests[i].shutdown` for the last exchange, quit acknowledgement and exit code. Acknowledging `quit` alone does not establish the cause of a crash. With runner 0.1.11 and GothicTest 0.1.8 or later on Windows, inspect `shutdown.fault` for access violations. Use `--headless --minidump` for a local dump and keep it private.
+
 Use `npm run typecheck` and `npm run tests:list` where available. Run the new case by file or full group title, then run related cases together. For example, from a project root use `npm run tests:run -- --headless --grep "Lester" --screenshots failure`. Use `--isolate` to investigate state that survives a reload. Run a different edition only with the matching configuration.
 
 Inspect the first failing step and its before/after state in the report. Compare the edition, profile, slot, skip setting, time multiplier and resolution before attributing a failure to timing. Reproduce in Studio with Debug and Next. Screenshots are evidence for visual checks. Use semantic assertions for gameplay. Report the executed cases, shortcuts and any unverified paths separately from type checks and mocks.

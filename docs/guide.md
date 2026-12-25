@@ -368,3 +368,21 @@ test('finds a translated entry', async ({ game, text }) => {
 Use a save with the expected journal entry. If detection is inconclusive, `text` uses the interface language. The runner leaves game assets, test titles, assertions and native diagnostics in their original language.
 
 Each run gets its own directory. Keep `report.html` beside its PNG and MP4 files to review the run offline. `report.json` keeps stable machine-readable status codes and records both languages. Review test source and captures before sharing.
+
+## Diagnose a game exit
+
+A test with passing steps can end with `status: "shutdownFailed"`. The run still fails in CI. A failing assertion keeps its original error and status. Look at `tests[i].shutdown` for the separate process result. With process reuse, only the test that owned the session when it closed gets this record.
+
+- `lastCommand` and `lastResponse` describe the exchange before shutdown. The reply includes its command, up to 512 characters of JSON and a separate image byte count.
+- `exitPhase` distinguishes an already observed exit (`before-quit`), a lost connection without a write (`without-quit`), a locally queued write (`after-send`) and a confirmed `true` reply (`after-ack`). Only the last proves the game received `quit`. `afterAckMs` measures time to observed exit, including any dump capture.
+- `exitCode`, `exitHex`, `forced` and `quitError` distinguish a crash, forced termination and transport errors. The exit code can describe the desktop helper. Wine limits it to 255.
+
+On Windows, runner 0.1.11 and [GothicTest 0.1.8](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.8) or later record the first access violation during quit. For exit code `0xc0000005`, inspect `shutdown.fault` for the instruction, module, offset, access type, target and thread. `stackCandidates` contains possible return addresses from the x86 stack. A plugin calling engine code may appear there even when the faulting instruction belongs to the game. Compare repeated runs with one change at a time.
+
+To also write a local minidump on a headless Windows run, use
+
+```powershell
+npx gothic-test test tests --headless --minidump
+```
+
+Keep the `.dmp`, `.fault` and report together. A dump can contain private process data. Studio does not serve these files. The helper captures the process while the x86 exception handler waits, so use the report for the original fault address. Older bridges, faults before shutdown and forced kills can leave no native record.
