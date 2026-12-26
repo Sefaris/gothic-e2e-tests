@@ -3,7 +3,7 @@ import type { GameLanguage, Language, Localized } from '../i18n/index.ts';
 import type { mock } from 'node:test';
 import type { Locator } from './locator.ts';
 import type { Game } from './game.ts';
-import type { Key } from './keys.ts';
+import type { Key, MenuButton, MouseButton } from './keys.ts';
 export { keyboardKeys, type Key } from './keys.ts';
 
 /** A named world object sampled on the current frame. */
@@ -260,8 +260,8 @@ export type Matchers<T> = {
 
 /** Selection in the native journal. The title and content come from the displayed list. */
 export interface JournalMenuState {
-  /** Current category, independent of the language of the menu. */
-  tab: 'active' | 'completed' | 'failed' | 'notes';
+  /** A custom tab has no native list. Identify it by the menu's item and label. */
+  tab: 'active' | 'completed' | 'failed' | 'notes' | 'custom';
   /** Which part of the journal receives navigation keys. */
   focus: 'tabs' | 'list' | 'content';
   /** Number of topics on the current tab. */
@@ -327,23 +327,27 @@ export interface OpenJournal extends MenuState {
   journal: JournalMenuState;
 }
 
-/** Menu commands in their wire spelling. */
-export const menuKeys = [
-  'UP',
-  'DOWN',
-  'LEFT',
-  'RIGHT',
-  'ENTER',
-  'ESC',
-  'WHEELUP',
-  'WHEELDOWN',
-] as const;
-
-/** Keys and mouse wheel directions accepted by the menu navigator. */
-export type MenuKey = (typeof menuKeys)[number] | Lowercase<(typeof menuKeys)[number]>;
+/** Physical keys, LMB, MMB, RMB and wheel directions accepted by the menu navigator. */
+export type MenuKey =
+  | Key
+  | Uppercase<Key>
+  | Lowercase<Key>
+  | MenuButton
+  | Lowercase<MenuButton>
+  | 'WHEELUP'
+  | 'WHEELDOWN'
+  | 'wheelup'
+  | 'wheeldown';
 
 /** Navigate the title menu, pause menu or journal. */
 export interface TitleMenu {
+  /** Control a rendered 3D title scene before loading a game. */
+  readonly camera: {
+    /** Fix the camera in world coordinates and draw one menu frame. */
+    set(options: CameraOptions): Promise<MenuState>;
+    /** Release the override and draw the original title view. */
+    reset(): Promise<MenuState>;
+  };
   /** Map equipment roles to your mod's model slots before inspecting a scene. */
   mapSlots(names: {
     /** Secondary weapon mount. Defaults to ZS_SWORD_LEFT. */
@@ -359,16 +363,45 @@ export interface TitleMenu {
   escape(): Promise<EscapeMenu>;
   /** Open the native journal after newGame() or load(), outside dialogue and inventory. */
   journal(): Promise<OpenJournal>;
-  /** Navigate menus. WHEELUP and WHEELDOWN send one native notch. LEFT and RIGHT adjust options. ESC at the pause or journal root resumes gameplay. */
+  /** Send a key, mouse button (LMB, MMB, RMB) or one wheel notch to the active menu control. A mod shortcut can resume gameplay. */
   press(key: MenuKey): Promise<MenuState>;
+  /** Expose signed relative mouse movement to the menu for one render, leaving the desktop pointer alone. */
+  moveMouse(dx: number, dy: number): Promise<MenuState>;
   /** Render 1–300 more menu frames without advancing gameplay. */
   advance(frames?: number): Promise<MenuState>;
 }
 
+/** Damage channels understood by both supported engines. */
+export const damageTypes = [
+  'barrier',
+  'blunt',
+  'edge',
+  'fire',
+  'fly',
+  'magic',
+  'point',
+  'fall',
+] as const;
+/** Parameters for a simulated incoming hit. The engine determines the final HP change. */
+export interface HeroHit {
+  /** Nearest living NPC of this instance within 20 m. Omit for a hit without an attacker. */
+  attacker?: string;
+  /** Raw damage before armor, scripts and other engine adjustments. */
+  damage: number;
+  /** Native damage channel. */
+  type: (typeof damageTypes)[number];
+}
+
 /** Input is held for rendered game frames, independently of desktop focus. */
 export interface Keyboard {
-  /** Type gameplay keys or append a line of text in the visible F2 console. Press Enter separately to submit. */
-  type(text: string): Promise<GameState>;
+  /** Type a gameplay code, send Unicode to an editor or append to F2. Use mode 'text' for ASCII editor input. */
+  type(
+    text: string,
+    options?: {
+      /** Auto uses physical keys for ASCII gameplay codes. Text sends characters to the focused editor. */
+      mode?: 'auto' | 'text';
+    },
+  ): Promise<GameState>;
   /** Hold a key until up(), including across commands. Advances one tick. */
   down(key: Key | Uppercase<Key>): Promise<GameState>;
   /** Release one held key and advance one tick. */
@@ -383,8 +416,7 @@ export interface Keyboard {
   ): Promise<GameState>;
 }
 
-/** A mouse button exposed by the engine. */
-export type MouseButton = 'left' | 'middle' | 'right';
+export type { MouseButton };
 
 /** Simulated game input that leaves the desktop pointer alone. */
 export interface Mouse {
@@ -503,7 +535,7 @@ export interface Spec {
 export interface LoadOptions {
   /** Save the first, middle and last progress frames, or up to eight increasing percentages (0–100). */
   loadingScreenshots?: boolean | readonly number[];
-  /** Include each progress redraw in the active MP4. Requires startVideo() first. Defaults to false. */
+  /** Include each progress redraw in the active recording. Requires startVideo() first. Defaults to false. */
   recordLoading?: boolean;
 }
 
@@ -517,11 +549,13 @@ export interface LoadingScreenshot {
   readonly image: string;
 }
 
-/** Settings for an MP4 recording of the game renderer. */
+/** Settings for a game recording in MP4 or audio-only M4A. */
 export interface VideoOptions {
   /** Render 60 frames per second by default. Choose 40 to preserve the normal simulation step. */
   fps?: 40 | 60;
-  /** Include game audio in real time. Requires a visible game window. Defaults to false. */
+  /** Disable video capture to write audio alone as M4A. Defaults to true. */
+  video?: boolean;
+  /** Record game sound in real time. Requires --headed or --headless-audio. Defaults to true only for video: false. */
   audio?: boolean;
 }
 

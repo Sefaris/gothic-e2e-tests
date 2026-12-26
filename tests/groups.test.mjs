@@ -1,13 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Script } from 'node:vm';
 import { discover } from '../src/execution/discovery.ts';
 import { runSuite } from '../src/execution/suite.ts';
 import { languages, messages } from '../src/i18n/index.ts';
-import { systemLanguage } from '../src/i18n/game.ts';
+import {
+  systemLanguage,
+  resolveGameEncoding,
+  resolveGameLanguage,
+  bridgeLanguage,
+} from '../src/i18n/game.ts';
 import { html } from '../src/studio/html.ts';
 import { validate } from '../src/project/settings.ts';
 
@@ -144,6 +149,27 @@ test('all four catalogs render as self-contained executable offline pages', asyn
   assert.throws(() => validate({ language: 'xx' }));
   assert.throws(() => validate({ gameLanguage: 'xx' }));
   assert.equal(validate({ language: 'pl', gameLanguage: 'ru' }).gameLanguage, 'ru');
+});
+
+test('game encoding can override the Union locale, including BOM-prefixed INI files', async (t) => {
+  const game = await mkdtemp(join(tmpdir(), 'ini-'));
+  t.after(() => rm(game, { recursive: true, force: true }));
+  await mkdir(join(game, 'System'));
+  for (const encoding of ['utf8', 'utf16le']) {
+    await writeFile(
+      join(game, 'System', 'SystemPack.ini'),
+      '\uFEFF[CORE]\r\nLanguage = "pl_PL" ; comment',
+      encoding,
+    );
+    assert.equal(await resolveGameLanguage(game), 'pl');
+    assert.equal(await resolveGameLanguage(game, 'en'), 'en');
+  }
+  assert.equal(resolveGameEncoding('pl'), 'windows-1250');
+  assert.equal(resolveGameEncoding('ru'), 'windows-1251');
+  assert.equal(resolveGameEncoding('de'), 'windows-1252');
+  assert.equal(resolveGameEncoding('en', 'windows-1250'), 'windows-1250');
+  assert.equal(bridgeLanguage('en', 'windows-1250'), 'pl');
+  assert.equal(bridgeLanguage('de', 'auto'), 'de');
 });
 
 test('detects only the Core language, leaving unknown code pages automatic', () => {

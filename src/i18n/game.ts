@@ -1,6 +1,31 @@
 import { readFile } from 'node:fs/promises';
 import { locate } from '../project/locate.ts';
-import type { GameLanguage, Language } from './index.ts';
+import type { GameEncoding, GameLanguage, Language } from './index.ts';
+
+const pages = {
+  pl: 'windows-1250',
+  ru: 'windows-1251',
+  en: 'windows-1252',
+  de: 'windows-1252',
+  auto: 'auto',
+} as const;
+
+export function resolveGameEncoding(
+  language: GameLanguage = 'auto',
+  encoding: GameEncoding = 'auto',
+): GameEncoding {
+  return encoding === 'auto' ? pages[language] : encoding;
+}
+
+// Protocol 1 DLLs use this environment value solely to select the ANSI code
+// page for engine strings and GetChar. Keep the actual locale for text().
+export function bridgeLanguage(
+  language: GameLanguage = 'auto',
+  encoding: GameEncoding = 'auto',
+): GameLanguage {
+  if (encoding === 'auto' || pages[language] === encoding) return language;
+  return encoding === 'windows-1250' ? 'pl' : encoding === 'windows-1251' ? 'ru' : 'en';
+}
 
 const aliases: Record<string, Language> = {
   eng: 'en',
@@ -9,6 +34,7 @@ const aliases: Record<string, Language> = {
   pol: 'pl',
   pl: 'pl',
   polish: 'pl',
+  polski: 'pl',
   deu: 'de',
   ger: 'de',
   de: 'de',
@@ -24,7 +50,9 @@ export function systemLanguage(ini: string): GameLanguage {
     const section = /^\s*\[([^\]]+)\]/.exec(line);
     if (section) core = section[1]?.trim().toLowerCase() === 'core';
     if (!core) continue;
-    const value = /^\s*Language\s*=\s*(\w+)\s*(?:[;#].*)?$/i.exec(line)?.[1]?.toLowerCase();
+    const value = /^\s*Language\s*=\s*"?([a-z]+)(?:[-_][a-z]{2})?"?\s*(?:[;#].*)?$/i
+      .exec(line)?.[1]
+      ?.toLowerCase();
     if (value) return Object.hasOwn(aliases, value) ? aliases[value]! : 'auto';
   }
   return 'auto';
@@ -36,7 +64,12 @@ export async function resolveGameLanguage(
 ): Promise<GameLanguage> {
   if (setting !== 'auto' || !game) return setting;
   try {
-    return systemLanguage(await readFile(locate(game, 'System', 'SystemPack.ini'), 'latin1'));
+    const bytes = await readFile(locate(game, 'System', 'SystemPack.ini'));
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return systemLanguage(bytes.toString('utf16le'));
+    if (bytes[0] === 0xfe && bytes[1] === 0xff)
+      return systemLanguage(new TextDecoder('utf-16be').decode(bytes));
+    // Section names and language tags are ASCII in both UTF-8 and ANSI files.
+    return systemLanguage(bytes.toString('utf8'));
   } catch {
     // Older installs and custom code pages keep the system ANSI default.
     return 'auto';

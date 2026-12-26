@@ -1,6 +1,6 @@
 import type { Resolution } from '../project/resolution.ts';
 import type { EngineSetting } from '../project/engine.ts';
-import type { GameLanguage, Language } from '../i18n/index.ts';
+import type { GameEncoding, GameLanguage, Language } from '../i18n/index.ts';
 import type { Request } from '../api/types.ts';
 import type { Shutdown } from './shutdown.ts';
 import type { Capture, Renderer } from '../project/settings.ts';
@@ -21,8 +21,10 @@ export interface LaunchOptions {
   minidump?: boolean;
   language?: Language;
   gameLanguage?: GameLanguage;
+  gameEncoding?: GameEncoding;
   profile: string;
   headed: boolean;
+  headlessAudio?: boolean;
   timeout: number;
   shutdownTimeout?: number;
   textMap?: Record<string, string>;

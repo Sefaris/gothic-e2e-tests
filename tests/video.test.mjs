@@ -14,19 +14,22 @@ async function setup(t, overrides = {}) {
   t.after(() => rm(folder, { recursive: true, force: true }));
   const report = { tests: [], run: 1 };
   const calls = [];
-  let clip, rate, audio;
+  let clip, rate, audio, audioOnly;
   const session = {
     async request(cmd) {
       calls.push(cmd);
       if (cmd.startsWith('startvideo ')) {
         const [, stem, fps, option] = cmd.split(' ');
-        audio = option === 'audio';
-        clip = join(folder, stem + '.mp4');
+        audioOnly = option === 'audio-only';
+        audio = option === 'audio' || audioOnly;
+        clip = join(folder, stem + (audioOnly ? '.m4a' : '.mp4'));
         rate = Number(fps);
         return true;
       }
       if (cmd === 'stopvideo') {
         await writeFile(clip, bytes);
+        if (audioOnly)
+          return { width: 0, height: 0, video: false, audio: true, fps: rate, frames: rate * 2 };
         return { width: 1920, height: 1080, fps: rate, frames: rate * 2, ...(audio && { audio }) };
       }
       if (cmd === 'shot') return Buffer.from('screenshot');
@@ -214,6 +217,41 @@ test('audio is opt-in per clip at either rate, including cleanup and pre-load st
   );
 });
 
+test('hidden audio is independent of the picture and Studio serves only recorded M4As', async (t) => {
+  const { run, calls, folder, report } = await setup(t, { headed: false, headlessAudio: true });
+  const result = await run(async ({ game }) => {
+    await game.newGame();
+    await game.startVideo('Voice', { video: false, fps: 40 });
+    await game.advance(80);
+    assert.match(await game.stopVideo(), /-Voice\.m4a$/);
+    await game.startVideo('Both', { audio: true });
+    await game.advance(80);
+  });
+  assert.equal(result.status, 'passed', result.error);
+  assert.deepEqual(
+    calls.filter((c) => c.startsWith('startvideo')),
+    ['startvideo 1-002-Voice 40 audio-only', 'startvideo 1-005-Both 60 audio'],
+  );
+  const step = result.steps.find((s) => s.video);
+  assert.deepEqual(step.videoInfo, {
+    audio: true,
+    video: false,
+    width: 0,
+    height: 0,
+    fps: 40,
+    frames: 80,
+  });
+  assert.match(result.steps.at(-1).video, /-Both\.mp4$/);
+  const panel = await serve({ folder, report, archives: new Map() });
+  t.after(panel.close);
+  const url = panel.url + 'runs/1/';
+  const response = await fetch(url + step.video, { headers: { Range: 'bytes=0-3' } });
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get('content-type'), 'audio/mp4');
+  assert.equal(await response.text(), 'fake');
+  assert.equal((await fetch(url + '1-002-private.m4a')).status, 404);
+});
+
 test('audio rejects a muted session, an old bridge or a missing track', async (t) => {
   const record = async ({ game }) => {
     await game.startVideo('Sound', { audio: true });
@@ -257,6 +295,8 @@ test('invalid starts, duplicate starts, missing stops and old DLLs fail explicit
   const game = new Game(session.request, (_, perform) => perform());
   assert.throws(() => game.startVideo('bad', { fps: 30 }), /fps/);
   assert.throws(() => game.startVideo('bad', { audio: 'true' }), /audio/);
+  assert.throws(() => game.startVideo('bad', { video: false, audio: false }), /video or audio/);
+  assert.throws(() => game.startVideo('bad', { video: 'true' }), /video/);
   assert.throws(() => game.startVideo(' '), /name/);
   const missing = await run(({ game }) => game.stopVideo());
   assert.match(missing.error, /game.startVideo/);

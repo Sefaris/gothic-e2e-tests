@@ -37,9 +37,19 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-fn command_line(exe: &str, args: &[String], headed: bool, windowed: bool) -> String {
+fn command_line(
+    exe: &str,
+    args: &[String],
+    headed: bool,
+    windowed: bool,
+    headless_audio: bool,
+) -> String {
     // Both engines read the z-prefixed switches before the bridge reaches the menu.
-    let silence = if headed { "" } else { " -zNoSound -zNoMusic" };
+    let silence = if headed || headless_audio {
+        ""
+    } else {
+        " -zNoSound -zNoMusic"
+    };
     // DirectDraw cannot acquire the foreground on a hidden Windows desktop.
     let window = if !headed && windowed { " -zwindow" } else { "" };
     format!("{exe} {}{silence}{window}", args.join(" "))
@@ -139,7 +149,8 @@ fn run_game(id: &str, engine: &str, args: &[String], in_wine: bool) -> Result<u3
             wine::hidden_desktop(*job, &name, resolution)?;
         }
         let windowed = !in_wine && env::var("GOTHIC_TEST_WINDOWED").as_deref() == Ok("1");
-        let line = command_line(exe, args, headed, windowed);
+        let headless_audio = env::var("GOTHIC_TEST_HEADLESS_AUDIO").as_deref() == Ok("1");
+        let line = command_line(exe, args, headed, windowed, headless_audio);
         let dump = if !in_wine && !headed {
             shutdown_dump::ShutdownDump::prepare(&name)?
         } else {
@@ -209,15 +220,19 @@ mod tests {
             let exe = executable(engine).unwrap();
             let expected =
                 format!("{exe} -game:GothicGame.ini -zRes:640,480,32 -zNoSound -zNoMusic");
-            assert_eq!(command_line(exe, &args, false, false), expected);
+            assert_eq!(command_line(exe, &args, false, false, false), expected);
             assert_eq!(
-                command_line(exe, &args, false, true),
+                command_line(exe, &args, false, true, true),
+                format!("{exe} -game:GothicGame.ini -zRes:640,480,32 -zwindow")
+            );
+            assert_eq!(
+                command_line(exe, &args, false, true, false),
                 expected + " -zwindow"
             );
         }
         let args = ["-game:GothicGame.ini".into(), "-zwindow".into()];
         assert_eq!(
-            command_line("Gothic2.exe", &args, true, true),
+            command_line("Gothic2.exe", &args, true, true, false),
             "Gothic2.exe -game:GothicGame.ini -zwindow"
         );
     }

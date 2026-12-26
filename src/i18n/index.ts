@@ -9,6 +9,10 @@ export const languages = ['en', 'pl', 'de', 'ru'] as const;
 export type Language = (typeof languages)[number];
 /** Explicit text language or automatic detection from SystemPack.ini. */
 export type GameLanguage = Language | 'auto';
+/** Code pages understood by the native bridge. Auto follows gameLanguage. */
+export const gameEncodings = ['auto', 'windows-1250', 'windows-1251', 'windows-1252'] as const;
+/** Optional encoding for game text independent of the test locale. */
+export type GameEncoding = (typeof gameEncodings)[number];
 /** One value for each supported language, selected by the test context’s text() helper. */
 export type Localized<T = string> = Readonly<Record<Language, T>>;
 export const catalog = { en, pl, de, ru };

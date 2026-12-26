@@ -78,7 +78,9 @@ test('enters the starting world', async ({ game }) => {
 
 The INI profile supplies the initial world in `[SETTINGS]`. Scripts, waypoints, items and dialogue identifiers vary across editions and mods. In Gothic I the one-handed value is a talent rank. Gothic II reports a hit chance.
 
-Headless runs launch the game with `-zNoSound -zNoMusic` and skip video playback. These switches apply only to the test process. Windowed runs use the game's normal audio settings. If a custom `GOTHIC_TEST_DESKTOP` path points to an older helper, update that executable or unset the override to use the bundled helper.
+By default, headless runs launch the game with `-zNoSound -zNoMusic` and skip video playback. These switches apply only to the test process. Windowed runs use the game's normal audio settings. If a custom `GOTHIC_TEST_DESKTOP` path points to an older helper, update that executable or unset the override to use the bundled helper.
+
+Enable **Game sound in headless mode** in Studio, set `"headlessAudio": true` or pass `--headless-audio` at launch. `--no-headless-audio` restores silence for one run. Sound can be audible for the whole session, including outside recordings. The game stays on the hidden desktop and Bink playback remains disabled.
 
 ## Run without GD3D11
 
@@ -171,6 +173,10 @@ test('title screen', async ({ game }) => {
 
 Menu operations return the active menu symbol `name`, selected script symbol `item` and localized `label`. The latter two can be null. `game.menuState` holds the last selection. Use UP or DOWN to send one event through the menu's native handler, ENTER for a submenu, Back or a title screen's new game action and ESC for the parent. Loading a save, playing a movie and quitting via ENTER are unsupported. Use `game.menu.advance(1)` through `game.menu.advance(300)` for extra menu frames. You can capture PNGs throughout.
 
+With runner 0.1.15 and GothicTest 0.1.12, `menu.press()` accepts every key in `keyboardKeys`, including aliases. For example, `await game.menu.press('J')` sends J to the current control. A mod decides what J means. When a shortcut closes the journal or pause menu, `game.menuState` becomes `undefined`. Check the expected gameplay state before continuing. A single physical key produces one event. Use `keyboard.press()` for chords in gameplay.
+
+Use `game.menu.press('LMB')`, `game.menu.press('MMB')` and `game.menu.press('RMB')` for mouse buttons. The active control receives the engine's mouse event. A mod may ignore a right-click on the title screen and use it to go back in Options. See the [title and Options test](https://github.com/Sefaris/gothic-e2e-tests/blob/master/examples/menu-mouse.ts). A request to close the root title screen fails the step. Use `await game.menu.moveMouse(dx, dy)` to supply relative motion to menus that poll `GetMousePos` during rendering. It leaves the desktop pointer alone. The stock menu can ignore motion.
+
 For a mod that opens a character selection screen, follow its menu path. When the menu issues `NEW_GAME`, the result has an empty name and a `started` snapshot. The runner sets `game.current` and clears `game.menuState`. Calling `game.newGame()` directly bypasses the selection. On the stock menu the first ENTER can start the game immediately.
 
 ```ts
@@ -214,6 +220,10 @@ assert.equal((await game.menu.press('WHEELDOWN')).item, 'MENUITEM_TOPIC_8');
 assert.equal((await game.menu.press('WHEELUP')).item, 'MENUITEM_TOPIC_7');
 ```
 
+### Frame a 3D title menu
+
+With runner 0.1.15 and GothicTest 0.1.12, call `game.menu.camera.set({ position, target, fov: 65 })` after `game.menu.open()`. Use the same coordinates as the gameplay camera. If the menu has a `scene`, its actor position is a useful starting point for the target. Each camera command renders one frame and returns the menu selection. The camera stays fixed across menu renders until `game.menu.camera.reset()` or a world load. A flat title screen has no 3D camera and rejects the override.
+
 ## Navigate the journal
 
 Journal navigation and option changes require runner 0.1.8 and [GothicTest 0.1.4](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.4) or later. Open the journal in a loaded game outside dialogue and inventory. The game stays paused until you leave the journal. This example expects a save with an active mission.
@@ -239,11 +249,40 @@ test('Read the first mission', async ({ game }) => {
 });
 ```
 
-UP and DOWN move between tabs, move through a list or scroll the open text. ENTER or RIGHT enters the list and then opens the selected topic. LEFT or ESC goes back one level. ESC on the tabs resumes play. Empty tabs stay on the tabs when you press ENTER.
+UP and DOWN move between tabs, move through a list or scroll the open text. ENTER or RIGHT enters the list and then opens the selected topic. LEFT or ESC goes back one level. ESC on the tabs resumes play. An empty native list stays on the tabs when you press ENTER.
 
-Read `game.menuState?.journal` or the latest command result. The `tab` is `active`, `completed`, `failed` or `notes`. The `focus` is `tabs`, `list` or `content`. The selection includes the topic count, zero-based `index`, localized `title` and full `content`. The last three fields are null on an empty tab. Use `game.journal.topics().value()` before opening the menu to compare the displayed selection with the underlying quest log.
+Read `game.menuState?.journal` or the latest command result. The native tabs are `active`, `completed`, `failed` and `notes`. The `focus` is `tabs`, `list` or `content`. The selection includes the topic count, zero-based `index`, localized `title` and full `content`. The last three fields are null on an empty tab. Use `game.journal.topics().value()` before opening the menu to compare the displayed selection with the underlying quest log.
+
+Runner 0.1.15 and GothicTest 0.1.12 also support selectable actions without native lists. These have `journal.tab === 'custom'`, focus `tabs` and count zero. Check the script symbol and label to identify the action. ENTER goes to the mod. When its handler closes the journal, the reply has an empty name and `game.menuState` is cleared. Use a polling assertion for a panel that opens on a subsequent tick.
+
+```ts
+await game.menu.journal();
+for (let i = 0; i < 4; i++) await game.menu.press('DOWN');
+assert.equal(game.menuState?.item, 'MENU_ITEM_MY_NOTES');
+assert.equal(game.menuState?.journal?.tab, 'custom');
+await game.screenshot('Extra tab');
+await game.menu.press('ENTER');
+assert.equal(game.menuState, undefined);
+await expect(game.global('MY_NOTES_OPEN')).toBe(1);
+```
 
 ## Inspect game state
+
+### Prepare and interrupt an action
+
+With runner 0.1.15 and GothicTest 0.1.12, read an integer array element with `game.globalAt(name, index)`. Indices start at zero. The bridge checks the actual length. A symbol with one element is indistinguishable from a scalar in ZenGin. Use `global()` and `setVar()` for those symbols. Indexed writes check mutability and mark the report as forced.
+
+```ts
+await game.setVarAt('PLAYER_TALENT_ALCHEMY', 0, 1);
+await expect(game.globalAt('PLAYER_TALENT_ALCHEMY', 0)).toBe(1);
+await expect(game.global('PORTIONS_DONE')).toBe(2);
+const hit = await game.hitHero({ damage: 10, type: 'edge' });
+await expect(game.global('CRAFTING_OPEN')).toBe(0);
+```
+
+Replace the example symbols with your mod's names. A simulated hit calls the native damage handler and advances one tick. For an attributed attack add `attacker: 'WOLF'` to select the closest living wolf within 20 m. Damage is an input between 1 and 1000000. Attacker stats, protection and scripts can change the HP loss. Inspect `hit.hero.hp` and check subsequent reactions. Available types are `edge`, `blunt`, `point`, `fire`, `magic`, `fly`, `fall` and `barrier`.
+
+Use `await game.equip(id)` for owned bows and crossbows. The engine checks requirements and runs the normal equip callback. Verify `game.locator('hero.ranged')` after equipping. Giving the hero an item bypasses acquisition.
 
 For both the hero and NPCs, inspect `head`, `faceTex`, `bodyTex` and `animations[i].isFadingOut`. Older bridges return null for missing readings. Gothic II exposes `hitChance` in native order starting with unarmed, then one-handed, two-handed, bow and crossbow. Gothic I and older bridges return an empty array.
 
@@ -362,7 +401,16 @@ assert.equal(typed.consoleInput, 'toggle time');
 await game.keyboard.press('Enter');
 ```
 
-Outside F2, `type` sends physical keys for letters, digits, spaces and US punctuation. Letter case is ignored for gameplay codes. In the visible console, it appends text in the game's code page without submitting. Use one printable line, up to 255 UTF-8 bytes per call and 255 encoded bytes for the entire console line.
+Outside F2, ASCII gameplay codes use physical keys. Letter case is ignored. In the visible console, `type` appends text in the game's code page without submitting. Use one printable line, up to 255 UTF-8 bytes per call and 255 encoded bytes for the entire console line.
+
+With runner 0.1.15 and GothicTest 0.1.12, focus the editor before typing. A line containing non-ASCII characters uses character events for the entire line. Force that path for ASCII with `mode: 'text'`.
+
+```ts
+await game.keyboard.type('Pokaż zęby');
+await game.keyboard.type(' Take 2', { mode: 'text' });
+```
+
+Each Unicode scalar takes one tick. The game window receives WM_UNICHAR or WM_CHAR. A field polling GetChar can read characters in the configured game code page. Use `gameLanguage: 'pl'` for Polish Windows-1250. Check the editor's value or screenshot separately. A field that only watches physical keys needs its own text event handler.
 
 Held keys, the X key, mouse movement and buttons, and inventory selection require runner 0.1.10 and GothicTest 0.1.7 or later.
 
@@ -402,6 +450,8 @@ Each wheel call sends one event and exposes the same notch through ZenGin's mous
 On a profile with Tab bound to inventory, use `await game.press('Tab')`, then `await expect(game.locator('inventoryOpen')).toBe(true)`. Call `await game.inventory.select(instance)` and check `await game.inventory.selected()` before pressing the action key. Gothic I changes categories automatically. For equipment checks, read the [native slot names and hand items](api.md) before and after drawing a weapon.
 
 With Gothic I controls, draw a weapon or raise your fists, then use `await game.keyboard.press(['Ctrl', 'Up'], { frames: 6 })` for a forward attack. The shortcut `game.press()` takes the same arguments. All keys are held together for six simulation ticks and released together for one more tick. A single key still works with older bridges. Combinations require runner 0.1.9 and [GothicTest 0.1.5](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.5) or later. Menu navigation uses `game.menu.press()` one key at a time.
+
+`walkTo()` uses the current forward binding (`GAME_UP`). If the game has no usable binding, the step reports the problem.
 
 Use `gotoWaypoint`, `gotoPosition`, `walkTo`, `advance`, `waitUntil` and `keyboard.press` for movement and timing. Use `game.dialog.talk(instance)`, `game.dialog.offers(info)` and `game.dialog.choose(info)` with identifiers from the tested scripts. Use `equip` for owned equipment. `giveItem`, `setVar` and `simulateKill` change the test state directly. A forced variable alone does not complete the underlying quest.
 
@@ -451,9 +501,17 @@ test('record a walk', async ({ game }) => {
 
 By default the bridge renders **60 distinct engine steps per second** of normal gameplay. `advance(40)` still represents one second. The shorter physics step can affect movement and triggers. For a regression test that needs the original physics step, use `await game.startVideo('Walk', { fps: 40 })`. Silent recording follows the simulation even in headless mode and at accelerated window speeds.
 
-**Game audio is opt-in per clip.** Use `await game.startVideo('Walk', { audio: true })` with `--headed --full-dialogs` or select window mode and disable dialogue skipping in Studio. You can combine `audio: true` with `fps: 40`. Install a GothicTest.dll that supports audio and use [Windows build 20348 or later](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/). Headless mode disables the game's sound at launch and rejects audio requests.
+**Game audio is opt-in per clip.** Start the game with `--headless --headless-audio --full-dialogs` or `--headed --full-dialogs`. In Studio, enable sound for headless runs and turn off dialogue skipping. Use GothicTest 0.1.12 or later for hidden sound and audio-only clips on [Windows build 20348 or later](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/).
 
-The MP4 includes stereo AAC at 48 kHz from the Gothic process and its children. The recorder never opens a microphone or records the whole desktop. Check the game's volume settings before recording. Audio paces gameplay at 1× for this clip, then the configured multiplier resumes. Skipping lines still cuts off speech. For smooth sound, avoid pausing mid-sentence and choose a resolution your computer can encode in real time. Long pauses and render stalls discard queued sound.
+```ts
+await game.startVideo('Voice', { video: false, fps: 40 });
+await game.advance(80);
+const voice = await game.stopVideo(); // Two seconds of stereo AAC in an M4A file.
+```
+
+`video: false` enables audio by default. Explicitly disabling both tracks is an error. For MP4 with sound, pass `{ audio: true }`. To avoid PNGs as well, use `--screenshots off`. The game still renders to advance the simulation.
+
+Both formats capture stereo AAC at 48 kHz from the Gothic process and its children. The recorder never opens a microphone or records the whole desktop. Check the game's volume settings before recording. Audio paces gameplay at 1× for this clip, then the configured multiplier resumes. Skipping lines still cuts off speech. For smooth sound, avoid pausing mid-sentence and choose a resolution your computer can encode in real time. Long pauses and render stalls discard queued sound.
 
 The name is optional. You can start before loading, use the calls in hooks or record several clips in sequence. Include at least one action that renders a frame between start and stop. Debugger pauses, screenshots and state queries add no frames. [Loading frames](#capture-the-loading-screen) require `recordLoading: true`. The screenshot policy, including `--screenshots off`, only controls PNGs.
 
@@ -468,11 +526,13 @@ const file = await game.stopVideo();
 
 `game.menu.advance(160)` renders 160 frames at either recording rate. The default 60 fps gives a shorter clip. Menu navigation during recording adds its own frames. You can also record the pause menu and journal without advancing the world. If a DX9 clip or screenshot shows only part of the menu, match the resolution in the test copy's `Gothic.ini` to `--resolution`.
 
-Select the step marked **MP4** to play or download the clip in Studio or the offline report. `stopVideo()` returns the file name relative to the report directory. If you leave a recording open, the runner finalizes it after `afterEach` and attaches it to the last step, including after an assertion failure. A game crash or forced process termination can prevent finalization.
+Select the step marked **MP4** or **M4A** to play or download the clip in Studio or the offline report. `stopVideo()` returns the file name relative to the report directory. If you leave a recording open, the runner finalizes it after `afterEach` and attaches it to the last step, including after an assertion failure. A game crash or forced process termination can prevent finalization.
 
 ## Language and reports
 
-`language` selects the interface, standard CLI messages and report language. `gameLanguage` selects the encoding of strings read by the native bridge. The default `auto` reads `[CORE] Language` from `System/SystemPack.ini` and otherwise keeps the system code page. A test can select a string using the detected language.
+`language` selects Studio, the CLI and the report language. `gameLanguage` selects the locale for `text()` and the default code page. Automatic detection reads `[CORE] Language` from `System/SystemPack.ini`. With no known locale the bridge keeps the Windows ANSI default.
+
+If a Polish mod runs on an English installation, choose **Game text encoding → Windows-1250** in Studio, pass `--game-encoding windows-1250`, or set `"gameEncoding": "windows-1250"`. Other values are `auto`, `windows-1251` and `windows-1252`. Run the test again. The state preview and report show the effective encoding. This setting affects game strings and `GetChar()` input. `textMap` can still override individual display bytes. The game locale used below stays independent.
 
 ```ts
 test('finds a translated entry', async ({ game, text }) => {
@@ -484,7 +544,7 @@ test('finds a translated entry', async ({ game, text }) => {
 
 Use a save with the expected journal entry. If detection is inconclusive, `text` uses the interface language. The runner leaves game assets, test titles, assertions and native diagnostics in their original language.
 
-Each run gets its own directory. Keep `report.html` beside its PNG and MP4 files to review the run offline. `report.json` keeps stable machine-readable status codes and records both languages. Review test source and captures before sharing.
+Each run gets its own directory. Keep `report.html` beside its PNG, M4A and MP4 files to review the run offline. `report.json` keeps stable machine-readable status codes and records both languages. Review test source and captures before sharing.
 
 ## Diagnose a game exit
 

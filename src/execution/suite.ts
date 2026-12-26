@@ -100,11 +100,11 @@ export async function execute(
   let game: Game;
   let context: TestContext | undefined;
   let busy = false;
-  let recording: { file: string; fps: number; audio: boolean } | undefined;
+  let recording: { file: string; fps: number; audio: boolean; video: boolean } | undefined;
 
   async function stopVideo(): Promise<string> {
     if (!recording) throw Error('Call game.startVideo() before game.stopVideo()');
-    const { file, fps, audio } = recording;
+    const { file, fps, audio, video } = recording;
     recording = undefined;
     const info = await session?.request('stopvideo');
     if (
@@ -124,14 +124,19 @@ export async function execute(
       typeof width !== 'number' ||
       typeof height !== 'number' ||
       typeof frames !== 'number' ||
-      ![width, height, frames].every((n) => Number.isSafeInteger(n) && n > 0)
+      ![width, height, frames].every((n) => Number.isSafeInteger(n)) ||
+      frames < 1 ||
+      (video
+        ? width < 1 || height < 1
+        : width !== 0 || height !== 0 || !('video' in info) || info.video !== false)
     )
       throw Error('Invalid video dimensions or frame count');
     const output = await stat(join(folder, file));
-    if (!output.isFile() || !output.size) throw Error('Missing MP4 recording');
+    if (!output.isFile() || !output.size)
+      throw Error(video ? 'Missing MP4 recording' : 'Missing M4A recording');
     const last = result.steps.at(-1)!;
     last.video = file;
-    last.videoInfo = { width, height, frames, fps, audio };
+    last.videoInfo = { width, height, frames, fps, audio, ...(!video && { video: false }) };
     return file;
   }
 
@@ -230,7 +235,8 @@ export async function execute(
         !command.startsWith('loadframes ')
       )
         throw Error('Call game.load(slot) first or start a new game with game.newGame()');
-      if (command.startsWith('setglobal ')) result.forced = true;
+      if (command.startsWith('setglobal ') || command.startsWith('setglobalat '))
+        result.forced = true;
       const reply = await activeSession.request(command).catch((error: unknown) => {
         const unsupported = ['Unknown command', 'Unexpected argument'].includes(message(error));
         if (
@@ -242,6 +248,20 @@ export async function execute(
           });
         const unsupportedMenu = unsupported || message(error).startsWith('Expected menu ');
         if (
+          command.startsWith('menu camera ') &&
+          (unsupportedMenu || message(error) === 'Too many arguments')
+        )
+          throw Error('Update GothicTest.dll for title camera support', { cause: error });
+        if (
+          (unsupported || message(error) === 'Too many arguments') &&
+          /^(globalat|setglobalat|hithero|text) /.test(command)
+        )
+          throw Error('Update GothicTest.dll for array elements, hero hits and editor text', {
+            cause: error,
+          });
+        if (command.startsWith('menu ') && message(error) === 'Unsupported journal tab')
+          throw Error('Update GothicTest.dll for custom journal tabs', { cause: error });
+        if (
           (unsupported || message(error) === 'Too many arguments') &&
           /^(worldready$|hud |camera )/.test(command)
         )
@@ -250,6 +270,13 @@ export async function execute(
           });
         if (unsupportedMenu && command === 'menu escape')
           throw Error('Update GothicTest.dll for native Esc menu support', { cause: error });
+        if (
+          (unsupportedMenu || message(error) === 'Too many arguments') &&
+          /^menu (SC_|MOUSE_|mousemove )/.test(command)
+        )
+          throw Error('Update GothicTest.dll for keyboard and mouse events in menus', {
+            cause: error,
+          });
         if (unsupportedMenu && (command === 'menu WHEELUP' || command === 'menu WHEELDOWN'))
           throw Error('Update GothicTest.dll for mouse wheel support in menus', { cause: error });
         if (unsupported && command.startsWith('mousewheel '))
@@ -286,23 +313,21 @@ export async function execute(
       });
       if (command.startsWith('simulatekill '))
         result.simulatedKills = (result.simulatedKills ?? 0) + 1;
-      if (command.startsWith('simulatehit '))
+      if (command.startsWith('simulatehit ') || command.startsWith('hithero '))
         result.simulatedHits = (result.simulatedHits ?? 0) + 1;
       return reply;
     };
     game = new Game(request, step, {
-      startVideo: async (name, { fps, audio }) => {
+      startVideo: async (name, { fps, audio, video }) => {
         if (recording) throw Error('Video recording already active. Call game.stopVideo() first');
-        if (audio && !options.headed)
-          throw Error('Video with audio requires --headed. Headless runs disable game sound');
+        if (audio && !options.headed && !options.headlessAudio)
+          throw Error('Game audio requires --headed or --headless-audio');
+        const track = !video ? ' audio-only' : audio ? ' audio' : '';
         const stem = filename(index, result.steps.at(-1)!, name);
         // A clip may be armed before load, including when reusing the process.
         // The bridge writes frames rendered by subsequent commands.
         try {
-          if (
-            (await activeSession.request(`startvideo ${stem} ${fps}${audio ? ' audio' : ''}`)) !==
-            true
-          )
+          if ((await activeSession.request(`startvideo ${stem} ${fps}${track}`)) !== true)
             throw Error('Invalid video response from GothicTest.dll');
         } catch (error) {
           // Older protocol-1 parsers can reject the arguments before checking the verb.
@@ -311,6 +336,8 @@ export async function execute(
               'Unknown command',
               'Unexpected argument',
               'Expected startvideo NAME 40|60',
+              'Expected startvideo NAME 40|60 [audio]',
+              'Game audio requires --headed',
               'Too many arguments',
             ].includes(message(error))
           )
@@ -322,7 +349,7 @@ export async function execute(
             );
           throw error;
         }
-        recording = { file: stem + '.mp4', fps, audio };
+        recording = { file: stem + (video ? '.mp4' : '.m4a'), fps, audio, video };
       },
       stopVideo,
       screenshots: capture === 'manual' || capture === 'all',

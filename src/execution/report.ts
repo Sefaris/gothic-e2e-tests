@@ -1,6 +1,6 @@
 import type { Resolution } from '../project/resolution.ts';
 import type { Engine } from '../project/engine.ts';
-import type { GameLanguage, Language } from '../i18n/index.ts';
+import type { GameEncoding, GameLanguage, Language } from '../i18n/index.ts';
 import type { GameState, MenuState } from '../api/types.ts';
 import type { Capture, Renderer } from '../project/settings.ts';
 import type { Shutdown } from '../transport/shutdown.ts';
@@ -18,7 +18,14 @@ export interface StepResult {
   value?: unknown;
   image?: string;
   video?: string;
-  videoInfo?: { width: number; height: number; frames: number; fps: number; audio?: boolean };
+  videoInfo?: {
+    width: number;
+    height: number;
+    frames: number;
+    fps: number;
+    audio?: boolean;
+    video?: boolean;
+  };
   skippedCapture?: boolean;
   screenshotError?: string;
   error?: string;
@@ -57,12 +64,14 @@ export interface Report {
   multiProcess: boolean;
   language: Language;
   gameLanguage: GameLanguage;
+  gameEncoding: GameEncoding;
   file: string;
   source: string[];
   files: { file: string; source: string[]; breakpoints: number[] }[];
   catalog: CatalogEntry[];
   profile: string;
   headed: boolean;
+  headlessAudio: boolean;
   slot: number;
   skipDialogs: boolean;
   timeMultiplier: number;

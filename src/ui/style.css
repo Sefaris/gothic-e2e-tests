@@ -532,6 +532,10 @@ input[type='checkbox'] {
   position: absolute;
   inset: 0;
 }
+#video.audio-only {
+  height: 54px;
+  margin: auto;
+}
 #video,
 #image {
   width: 100%;

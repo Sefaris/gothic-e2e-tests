@@ -29,10 +29,12 @@ gothic-test studio [file|directory] [--browser | --no-open]
 gothic-test test [file|directory]
   --lang en|pl|de|ru          ${t.cliLanguage}
   --game-language auto|en|pl|de|ru   ${t.gameLanguage}
+  --game-encoding auto|windows-1250|windows-1251|windows-1252   ${t.gameEncoding}
   --engine auto|g1|g2         Gothic I / Gothic II
   --game <path>               ${t.cliGame} (GOTHIC_TEST_GAME)
   --profile <filename.ini>    ${t.cliProfile} (GothicGame.ini)
   --headed | --headless       ${t.cliMode}
+  --headless-audio | --no-headless-audio   ${t.headlessAudio}
   --renderer ${renderers.join('|')}
   --no-dx11                   ${t.disableDx11}
   --alt-renderer [API]        ${t.altRenderer} (DX9)
@@ -91,6 +93,7 @@ export async function runCli(
       lang: { type: 'string' },
       language: { type: 'string' },
       'game-language': { type: 'string' },
+      'game-encoding': { type: 'string' },
       resolution: { type: 'string' },
       engine: { type: 'string' },
       game: { type: 'string' },
@@ -116,6 +119,8 @@ export async function runCli(
       ui: { type: 'boolean' },
       headed: { type: 'boolean' },
       headless: { type: 'boolean' },
+      'headless-audio': { type: 'boolean' },
+      'no-headless-audio': { type: 'boolean' },
       trace: { type: 'boolean' },
       minidump: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
@@ -132,6 +137,10 @@ export async function runCli(
     resolution: values.resolution ?? saved.resolution,
     language: values.lang ?? values.language ?? saved.language,
     gameLanguage: values['game-language'] ?? saved.gameLanguage,
+    gameEncoding: values['game-encoding'] ?? saved.gameEncoding,
+    headlessAudio: values['no-headless-audio']
+      ? false
+      : (values['headless-audio'] ?? saved.headlessAudio),
   });
   const t = messages(preferred.language);
   const ui = command === 'studio' || !!values.ui;
@@ -150,6 +159,7 @@ export async function runCli(
     ((values.multiprocess || values['multi-process']) && values['single-process']) ||
     (values['reuse-game'] && values.isolate) ||
     (values.headless && values.headed) ||
+    (values['headless-audio'] && values['no-headless-audio']) ||
     (values.browser && values['no-open'])
   ) {
     console.log(usage(t));

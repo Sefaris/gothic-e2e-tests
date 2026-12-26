@@ -119,7 +119,21 @@ test('all physical keys support taps, holds, chords and aliases', async () => {
   ]);
   assert.throws(() => game.keyboard.press(['Enter', 'Return']));
   await assert.rejects(game.keyboard.type('bad\nline'));
-  await assert.rejects(game.keyboard.type('bad🙂'));
+  await assert.rejects(game.keyboard.type('bad\ud800'));
+});
+
+test('editor typing preserves the entire line without pressing gameplay keys', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, perform) => perform());
+  const line = 'Pokaż zęby. ' + 'ę🙂'.repeat(16);
+  await game.keyboard.type(line);
+  await game.keyboard.type('ABC', { mode: 'text' });
+  await assert.rejects(game.keyboard.type('x', { mode: 'bad' }));
+  assert.ok(session.calls.every((cmd) => /^text [a-f0-9]+$/.test(cmd) && cmd.length <= 128));
+  assert.equal(
+    session.calls.map((cmd) => Buffer.from(cmd.slice(5), 'hex').toString()).join(''),
+    line + 'ABC',
+  );
 });
 
 test('typing in the F2 console appends Unicode text without submitting it', async () => {
@@ -187,6 +201,32 @@ test('world readiness requires consecutive rendered frames independently from dx
   assert.equal(state, game.current);
   assert.equal(calls.filter((c) => c === 'advance 1').length, 4);
   await assert.rejects(game.waitForWorldReady({ timeout: 0 }), /waitForWorldReady/);
+});
+
+test('title camera keeps the menu selected and does not create a gameplay state', async () => {
+  const calls = [];
+  const selection = { name: 'MENU_MAIN', item: 'NEW', label: 'Start' };
+  const game = new Game(
+    async (command) => {
+      calls.push(command);
+      return selection;
+    },
+    (_, run) => run(),
+  );
+  const position = { x: -100, y: 25, z: 300 },
+    target = { x: 100, y: 0, z: 100 };
+  await assert.rejects(game.menu.camera.reset(), /open/);
+  await game.menu.open();
+  assert.throws(() => game.menu.camera.set({ position, target: position }));
+  assert.deepEqual(await game.menu.camera.set({ position, target }), selection);
+  await game.menu.camera.reset();
+  assert.equal(game.current, undefined);
+  assert.deepEqual(game.menuState, selection);
+  assert.deepEqual(calls, [
+    'menu open',
+    'menu camera -100 25 300 100 0 100 65',
+    'menu camera reset',
+  ]);
 });
 
 test('photo camera and HUD controls use validated world coordinates', async () => {
@@ -700,6 +740,82 @@ test('Esc respects a mod-specific mode and rejects missing or invalid mode data'
   assert.deepEqual(await game.menu.escape(), { ...base, inGame: true });
 });
 
+test('menu sends real mouse buttons, motion and wheel events without substituting keyboard shortcuts', async () => {
+  const commands = [];
+  const title = { name: 'MENU_MAIN', item: 'MAIN_OPTIONS', label: 'Opcje' };
+  const options = { name: 'MENU_OPTIONS', item: 'OPT_GAME', label: 'Gra' };
+  const game = new Game(
+    async (command) => {
+      commands.push(command);
+      return command === 'menu MOUSE_LEFT' ? options : title;
+    },
+    (_, perform) => perform(),
+  );
+  await game.menu.open();
+  assert.deepEqual(await game.menu.press('RMB'), title);
+  assert.deepEqual(await game.menu.press('LMB'), options);
+  assert.deepEqual(await game.menu.press('rmb'), title);
+  await game.menu.press('MMB');
+  await game.menu.moveMouse(-8, 12);
+  await game.menu.press('WHEELDOWN');
+  assert.throws(() => game.menu.moveMouse(0, 32768), RangeError);
+  assert.throws(() => game.menu.press('RMB 2'));
+  assert.deepEqual(commands, [
+    'menu open',
+    'menu MOUSE_RIGHT',
+    'menu MOUSE_LEFT',
+    'menu MOUSE_RIGHT',
+    'menu MOUSE_MIDDLE',
+    'menu mousemove -8 12',
+    'menu WHEELDOWN',
+  ]);
+});
+
+test('every gameplay keyboard name also has a menu event', async () => {
+  const calls = new Set();
+  const game = new Game(
+    async (command) => {
+      calls.add(command);
+      return { name: 'MENU_MAIN', item: 'MOD_ITEM', label: null };
+    },
+    (_, perform) => perform(),
+  );
+  await game.menu.open();
+  calls.clear();
+  for (const key of keyboardKeys) await game.menu.press(key);
+  assert.equal(calls.size, 144);
+  for (const command of calls)
+    assert.match(command, /^menu (?:SC_\d+|UP|DOWN|LEFT|RIGHT|ENTER|ESC)$/);
+});
+
+test('menu routes aliases and physical shortcuts and respects a native close signal', async () => {
+  const calls = [];
+  const open = { name: 'MENU_MAIN', item: 'MOD_ITEM', label: 'Wybór' };
+  const game = new Game(
+    async (command) => {
+      calls.push(command);
+      if (command === 'newgame') return { world: 'WORLD', frame: 1 };
+      if (command === 'menu SC_36') return { name: '', item: null, label: null, resumed: true };
+      return open;
+    },
+    (_, perform) => perform(),
+  );
+  await game.newGame();
+  await game.menu.pause();
+  for (const key of ['F', 'End', 'PgDn', 'ArrowUp', 'Return', 'J']) await game.menu.press(key);
+  assert.equal(game.menuState, undefined);
+  assert.deepEqual(calls, [
+    'newgame',
+    'menu pause',
+    'menu SC_33',
+    'menu SC_207',
+    'menu SC_209',
+    'menu UP',
+    'menu ENTER',
+    'menu SC_36',
+  ]);
+});
+
 test('one wheel notch sends one menu event and keeps the native selection', async () => {
   const commands = [];
   const replies = ['TOPIC_7', 'TOPIC_8', 'TOPIC_7', 'TOPIC_7'];
@@ -774,6 +890,36 @@ test('journal selections survive screenshot steps and clear on resume', async (t
   );
 });
 
+test('a custom journal action may stay open or resume gameplay on Enter', async () => {
+  const tabs = { tab: 'active', focus: 'tabs', count: 0, index: null, title: null, content: null };
+  const active = { name: 'MENU_LOG', item: 'MISSIONS', label: 'Quests', journal: tabs };
+  const custom = {
+    ...active,
+    item: 'MY_MOD_TAB',
+    label: 'Zapiski',
+    journal: { ...tabs, tab: 'custom' },
+  };
+  const closed = { name: '', item: null, label: null };
+  let reply = active;
+  const game = new Game(
+    async (cmd) => (cmd === 'newgame' ? { world: 'TEST' } : reply),
+    (_, run) => run(),
+  );
+  const world = await game.newGame();
+  await game.menu.journal();
+  reply = closed;
+  await assert.rejects(game.menu.press('ENTER'), /Invalid menu/);
+  reply = custom;
+  await game.menu.press('DOWN');
+  assert.deepEqual(game.menuState, custom);
+  assert.deepEqual(await game.menu.press('ENTER'), custom);
+  reply = closed;
+  await assert.rejects(game.menu.press('DOWN'), /Invalid menu/);
+  assert.deepEqual(await game.menu.press('ENTER'), closed);
+  assert.equal(game.menuState, undefined);
+  assert.equal(game.current, world);
+});
+
 test('menu validates journal bounds and option values before replacing its snapshot', async () => {
   const item = { name: 'MENU_OPTIONS', item: 'OPTION', label: 'Brightness' };
   const journal = {
@@ -797,6 +943,8 @@ test('menu validates journal bounds and option values before replacing its snaps
     { ...journal, count: -1 },
     { ...journal, focus: 'other' },
     { ...journal, tab: 'other' },
+    { ...journal, tab: 'custom' },
+    { tab: 'custom', focus: 'list', count: 0, index: null, title: null, content: null },
     { ...journal, content: 3 },
     { ...journal, count: 0 },
   ]) {
@@ -897,6 +1045,10 @@ test('settings find game profiles and populated save slots relative to the proje
   assert.equal(validate(input).multiProcess, false);
   assert.throws(() => validate({ renderer: 'other' }));
   assert.throws(() => validate({ multiProcess: 'false' }));
+  assert.throws(() => validate({ headlessAudio: 'false' }));
+  assert.equal(validate(input).headlessAudio, false);
+  assert.equal(validate(input).gameEncoding, 'auto');
+  assert.throws(() => validate({ gameEncoding: 'unknown' }));
 });
 
 test('process reuse requires a load and discards a failed or still interacting session', async (t) => {
@@ -1038,22 +1190,34 @@ test('Run, Debug and Play share the saved multiplier, dialogue and capture polic
       report.renderer,
       run.multiProcess,
       report.multiProcess,
+      run.headlessAudio,
+      report.headlessAudio,
+      run.gameLanguage,
+      run.gameEncoding,
+      report.gameEncoding,
     ]);
   });
   for (const multiplier of [5, 3]) {
     const renderer = multiplier === 3 ? 'no-dx11' : 'dx9';
     const multiProcess = multiplier !== 3;
+    const headlessAudio = multiplier === 3;
+    const gameEncoding = headlessAudio ? 'windows-1250' : 'auto';
     await studio.configure({
       ...standard,
       out: folder,
       timeMultiplier: multiplier,
       renderer,
       multiProcess,
+      headlessAudio,
+      gameLanguage: 'en',
+      gameEncoding,
     });
     const saved = JSON.parse(await readFile(config, 'utf8'));
     assert.equal(saved.timeMultiplier, multiplier);
     assert.equal(saved.renderer, renderer);
     assert.equal(saved.multiProcess, multiProcess);
+    assert.equal(saved.gameEncoding, gameEncoding);
+    assert.equal(saved.headlessAudio, headlessAudio);
     for (const mode of ['run', 'debug', 'play']) {
       assert.equal(studio.start([1], mode, 'manual', true, false), true);
       await studio.pending;
@@ -1070,9 +1234,86 @@ test('Run, Debug and Play share the saved multiplier, dialogue and capture polic
         renderer,
         multiProcess,
         multiProcess,
+        headlessAudio,
+        headlessAudio,
+        'en',
+        headlessAudio ? 'windows-1250' : 'windows-1252',
+        headlessAudio ? 'windows-1250' : 'windows-1252',
       ]),
     );
   }
+});
+
+test('indexed globals verify int32 values, reject invalid inputs and flag forced state', async (t) => {
+  const options = await setup(t);
+  const session = mock();
+  const request = session.request;
+  session.request = async (cmd) => {
+    if (!/^(set)?globalat /.test(cmd)) return request(cmd);
+    session.calls.push(cmd);
+    return -2147483648;
+  };
+  const result = await execute(
+    {
+      id: 1,
+      name: 'array',
+      async fn({ game }) {
+        await game.newGame();
+        for (const index of [-1, 0.5, NaN, 4095]) {
+          assert.throws(() => game.globalAt('flags', index));
+          assert.throws(() => game.setVarAt('flags', index, 1));
+        }
+        assert.throws(() => game.globalAt('flags x', 1));
+        assert.throws(() => game.setVarAt('flags', 1, 2147483648));
+        assert.equal(await game.setVarAt('flags', 0, -2147483648), -2147483648);
+        assert.equal(await game.globalAt('flags', 0).value(), -2147483648);
+      },
+    },
+    { tests: [] },
+    options,
+    async () => session,
+  );
+  assert.equal(result.status, 'passed', result.error);
+  assert.equal(result.forced, true);
+  assert.deepEqual(
+    session.calls.filter((c) => c.includes('globalat')),
+    ['setglobalat FLAGS 0 -2147483648', 'globalat FLAGS 0'],
+  );
+  const game = new Game(
+    async () => false,
+    (_, run) => run(),
+  );
+  await assert.rejects(game.setVarAt('X', 1, 1), /Could not set/);
+  await assert.rejects(game.globalAt('X', 1).value(), /Invalid response/);
+});
+
+test('incoming damage validates the attacker, channel and amount and counts simulated hits', async (t) => {
+  const session = mock();
+  const result = await execute(
+    {
+      id: 1,
+      name: 'hits',
+      async fn({ game }) {
+        await game.newGame();
+        const hit = { attacker: 'wolf', damage: 10, type: 'edge' };
+        for (const damage of [0, -1, 1.5, 1000001, Infinity])
+          assert.throws(() => game.hitHero({ ...hit, damage }));
+        assert.throws(() => game.hitHero({ ...hit, attacker: 'A B' }));
+        assert.throws(() => game.hitHero({ ...hit, type: 'poison' }));
+        await game.hitHero(hit);
+        await game.hitHero({ damage: 1, type: 'fire' });
+      },
+    },
+    { tests: [] },
+    await setup(t),
+    async () => session,
+  );
+  assert.equal(result.status, 'passed', result.error);
+  assert.equal(result.simulatedHits, 2);
+  assert.deepEqual(
+    session.calls.filter((c) => c.startsWith('hithero ')),
+    ['hithero WOLF 10 EDGE', 'hithero - 1 FIRE'],
+  );
 });
 
 test('setVar checks names, int32 bounds and engine readback, setGlobal stays compatible', async () => {
@@ -1130,6 +1371,33 @@ test('takeover can only release a loaded window and leaves the current test inco
   assert.equal(report.handedOff, true);
   assert.equal(report.tests[0].status, 'stopped');
   assert.deepEqual(session.calls, ['load 1', 'play']);
+});
+
+test('Studio receives intact UTF-8 and legacy Polish fields even across pipe fragments', async () => {
+  const pipe = new Connection('windows-1250');
+  const socket = Object.assign(new EventEmitter(), { write() {}, destroy() {} });
+  pipe.attach(socket);
+  const reply = async (body) => {
+    const sizes = Buffer.alloc(8);
+    sizes.writeUInt32LE(body.length);
+    const result = pipe.request('state');
+    for (const byte of Buffer.concat([sizes, body])) socket.emit('data', Buffer.from([byte]));
+    return result;
+  };
+  const state = { choices: ['Zażółć gęślą jaźń', 'Помощь — Łódź'], hud: ['Öl, Straße'] };
+  assert.deepEqual(await reply(Buffer.from(JSON.stringify(state))), state);
+  const legacy = Buffer.from('5a61bff3b3e62067ea9c6cb9206a619ff1', 'hex');
+  assert.deepEqual(
+    await reply(
+      Buffer.concat([
+        Buffer.from('{"choices":["'),
+        legacy,
+        Buffer.from('","Помощь — Łódź"],"hud":["Öl, Straße"]}'),
+      ]),
+    ),
+    state,
+  );
+  assert.equal(pipe.lastResponse.json, JSON.stringify(state));
 });
 
 test('framing, fragmented replies, errors and disconnect', async () => {

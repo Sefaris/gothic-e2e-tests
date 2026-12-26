@@ -88,6 +88,14 @@
             </select></label
           >
           <label
+            >{{gameEncoding}}<select name="gameEncoding">
+              <option value="auto">{{detect}}</option>
+              <option value="windows-1250">Windows-1250 · PL</option>
+              <option value="windows-1251">Windows-1251 · RU</option>
+              <option value="windows-1252">Windows-1252 · EN / DE</option>
+            </select></label
+          >
+          <label
             >{{engine}}<select name="engine">
               <option value="auto">{{detectEngine}}</option>
               <option value="g1">Gothic I</option>
@@ -158,6 +166,9 @@
             </select>
           </label>
           <label class="check"><input type="checkbox" name="skipDialogs" />{{skip}}</label>
+          <label class="check"
+            ><input type="checkbox" name="headlessAudio" />{{headlessAudio}}</label
+          >
           <label class="check" title="{{reuseHint}}"
             ><input type="checkbox" name="reuseGame" />{{reuse}}</label
           >

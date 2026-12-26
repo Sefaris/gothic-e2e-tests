@@ -6,6 +6,7 @@ import { prepareMultiProcess } from '../project/multi-process.ts';
 import { locate } from '../project/locate.ts';
 import { windowsPath, windowsProgram } from '../project/wine.ts';
 import { messages } from '../i18n/index.ts';
+import { bridgeLanguage, resolveGameEncoding } from '../i18n/game.ts';
 import { createServer } from 'node:net';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -27,6 +28,7 @@ async function start({
   folder,
   profile = 'GothicGame.ini',
   headed = false,
+  headlessAudio = false,
   timeout = 90000,
   shutdownTimeout = 8000,
   textMap = {},
@@ -34,6 +36,7 @@ async function start({
   timeMultiplier = standard.timeMultiplier,
   debug,
   gameLanguage,
+  gameEncoding,
   engine: selection,
   resolution = standard.resolution,
   renderer = standard.renderer,
@@ -62,7 +65,7 @@ async function start({
   const id = randomBytes(16).toString('hex');
   const fault = folder && windows ? resolve(folder, 'shutdown-' + id + '.fault') : '';
   const dump = fault && minidump && !headed ? fault.replace(/\.fault$/, '.dmp') : '';
-  const connection = new Connection();
+  const connection = new Connection(resolveGameEncoding(gameLanguage, gameEncoding));
   let connected = false;
   const attach = (stream: Duplex) => {
     connected = true;
@@ -142,11 +145,12 @@ async function start({
           (renderer === 'auto' || renderer === 'dx11') && isGd3d11(locate(cwd, 'ddraw.dll'))
             ? '1'
             : '0',
-        GOTHIC_TEST_LANGUAGE: gameLanguage ?? 'auto',
+        GOTHIC_TEST_LANGUAGE: bridgeLanguage(gameLanguage, gameEncoding),
         GOTHIC_TEST_TEXT_MAP: Object.entries(textMap)
           .map(([byte, char]) => byte + '=' + char.codePointAt(0))
           .join(' '),
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
+        GOTHIC_TEST_HEADLESS_AUDIO: headlessAudio ? '1' : '0',
         GOTHIC_TEST_ALT_RENDERER: alt ? '1' : '0',
         GOTHIC_TEST_WINDOWED: windows && !headed && (renderer === 'no-dx11' || alt) ? '1' : '0',
         GOTHIC_TEST_SPEED: String(timeMultiplier),

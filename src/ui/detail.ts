@@ -81,7 +81,9 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
       el(
         'small',
         entry.video
-          ? 'MP4'
+          ? entry.videoInfo?.video === false
+            ? 'M4A'
+            : 'MP4'
           : entry.skippedCapture
             ? strings.noPng
             : duration(entry.ms) || labels[entry.status],
@@ -104,6 +106,9 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
   const zoom = get('zoom');
   const base = offline ? '' : 'runs/' + report.run + '/';
   const video = get('video');
+  const audioOnly = step?.videoInfo?.video === false;
+  get('mp4').textContent = audioOnly ? strings.downloadAudio : strings.downloadVideo;
+  video.classList.toggle('audio-only', audioOnly);
   video.hidden = get('mp4').hidden = !step?.video;
   if (step?.video) {
     const url = base + step.video;
@@ -130,7 +135,9 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
           : strings.awaitLoad;
   const clip = step?.videoInfo;
   get('frame').textContent = clip
-    ? `${clip.width}×${clip.height} · ${clip.fps} fps${clip.audio ? ' · AAC' : ''}`
+    ? audioOnly
+      ? `AAC · ${(clip.frames / clip.fps).toFixed(2)} s`
+      : `${clip.width}×${clip.height} · ${clip.fps} fps${clip.audio ? ' · AAC' : ''}`
     : menu
       ? menu.label || menu.item || ''
       : state
@@ -180,6 +187,10 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
       [strings.health]: h.hp + ' / ' + h.maxHp,
       [strings.mana]: h.mana + ' / ' + h.maxMana,
       [strings.level]: h.level,
+      ...(report.gameEncoding &&
+        report.gameEncoding !== 'auto' && {
+          [strings.gameEncoding]: report.gameEncoding.replace('windows-', 'CP'),
+        }),
       [strings.xp]: h.xp,
       [strings.lp]: h.lp,
       [strings.strength]: h.strength,

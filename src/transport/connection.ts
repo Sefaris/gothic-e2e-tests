@@ -1,4 +1,6 @@
 import type { Duplex } from 'node:stream';
+import { isUtf8 } from 'node:buffer';
+import type { GameEncoding } from '../i18n/index.ts';
 import { png } from './png.ts';
 
 interface Pending {
@@ -13,6 +15,32 @@ interface Pending {
 }
 
 export class Connection {
+  readonly #encoding: GameEncoding;
+
+  constructor(encoding: GameEncoding = 'auto') {
+    this.#encoding = encoding;
+  }
+
+  #decode(body: Buffer): string {
+    // Protocol 1 is UTF-8. Older plugins can leak ANSI bytes into individual
+    // strings. Decode those fields only, after reassembling the entire frame.
+    if (isUtf8(body)) return body.toString('utf8');
+    if (this.#encoding === 'auto')
+      throw Error(
+        'Invalid UTF-8 in game text. Select a game encoding in Studio or use --game-encoding',
+      );
+    const decoder = new TextDecoder(this.#encoding);
+    const parts: string[] = [];
+    let start = 0;
+    for (let i = 0; i <= body.length; i++) {
+      if (i !== body.length && body[i] !== 0x22) continue;
+      const field = body.subarray(start, i);
+      parts.push(isUtf8(field) ? field.toString('utf8') : decoder.decode(field));
+      start = i + 1;
+    }
+    return parts.join('"');
+  }
+
   lastCommand?: string;
   lastResponse?: { command: string | null; json: string; imageBytes: number };
   #pending: Pending | null = null;
@@ -48,7 +76,7 @@ export class Connection {
       clearTimeout(current.timer);
       try {
         const bytes = Buffer.concat(current.buffers);
-        const json = bytes.toString('utf8', 8, current.end);
+        const json = this.#decode(bytes.subarray(8, current.end));
         const value: unknown = JSON.parse(json);
         // Keep only a bounded preview, never a reference to screenshot pixels.
         this.lastResponse = {

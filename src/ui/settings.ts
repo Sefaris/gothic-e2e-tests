@@ -50,7 +50,13 @@ function setupSettings() {
   };
   let textMap: Record<string, string> = {};
   function field(
-    name: 'skipDialogs' | 'reuseGame' | 'multiProcess' | 'seconds' | 'shutdownSeconds',
+    name:
+      | 'skipDialogs'
+      | 'headlessAudio'
+      | 'reuseGame'
+      | 'multiProcess'
+      | 'seconds'
+      | 'shutdownSeconds',
   ): HTMLInputElement;
   function field(name: string): HTMLInputElement | HTMLSelectElement;
   function field(name: string) {
@@ -212,6 +218,7 @@ function setupSettings() {
         'timeMultiplier',
         'language',
         'gameLanguage',
+        'gameEncoding',
         'engine',
       ] as const)
         field(key).value = String(values[key]);
@@ -247,6 +254,7 @@ function setupSettings() {
       field('renderer').value = values.renderer;
       field('multiProcess').checked = values.multiProcess;
       field('skipDialogs').checked = values.skipDialogs;
+      field('headlessAudio').checked = values.headlessAudio;
       field('seconds').valueAsNumber = values.timeout / 1000;
       field('shutdownSeconds').valueAsNumber = values.shutdownTimeout / 1000;
       textMap = values.textMap;
@@ -293,6 +301,7 @@ function setupSettings() {
         engine: field('engine').value,
         language: field('language').value,
         gameLanguage: field('gameLanguage').value,
+        gameEncoding: field('gameEncoding').value,
         game: field('game').value.trim(),
         profile: field('profile').value.trim(),
         slot: Number(field('slot').value),
@@ -307,6 +316,7 @@ function setupSettings() {
         mode: field('mode').value,
         screenshots: field('screenshots').value,
         skipDialogs: field('skipDialogs').checked,
+        headlessAudio: field('headlessAudio').checked,
       };
       const response = await fetch('settings', {
         method: 'POST',

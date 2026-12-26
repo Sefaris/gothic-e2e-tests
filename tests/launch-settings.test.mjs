@@ -194,7 +194,11 @@ test('partial activation rolls back, cleanup preserves concurrent replacements',
 test('CLI resolves renderer aliases and persists opt-ins for new projects', async (t) => {
   const cli = fileURLToPath(new URL('../src/run.ts', import.meta.url));
   for (const [args, mode, mp] of [
-    [['--alt-renderer', '--multiprocess'], 'dx9', true],
+    [
+      ['--alt-renderer', '--multiprocess', '--headless-audio', '--game-encoding', 'windows-1250'],
+      'dx9',
+      true,
+    ],
     [['--alt-renderer', 'opengl'], 'opengl', false],
     [['--no-dx11'], 'no-dx11', false],
     [['--dx11'], 'dx11', false],
@@ -208,6 +212,8 @@ test('CLI resolves renderer aliases and persists opt-ins for new projects', asyn
     const config = JSON.parse(await readFile(join(cwd, 'gothic-test.config.json'), 'utf8'));
     assert.equal(config.renderer, mode);
     assert.equal(config.multiProcess, mp);
+    assert.equal(config.headlessAudio, args.includes('--headless-audio'));
+    assert.equal(config.gameEncoding, args.includes('--game-encoding') ? 'windows-1250' : 'auto');
   }
 });
 test('LegacyAltRenderer IDs match the v1.5 launcher and exclude GD3D11', () => {

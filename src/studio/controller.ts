@@ -2,7 +2,7 @@ import { installBridge } from '../project/bridge.ts';
 import { resolveEngine } from '../project/engine.ts';
 import { locate } from '../project/locate.ts';
 import { messages } from '../i18n/index.ts';
-import { resolveGameLanguage } from '../i18n/game.ts';
+import { resolveGameEncoding, resolveGameLanguage } from '../i18n/game.ts';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { describe } from '../errors.ts';
@@ -54,11 +54,13 @@ function emptyReport(suites: Suites, options: Options): Report {
     engine: resolveEngine(locate(options.game ?? '', 'System'), options.engine),
     language: options.language ?? 'en',
     gameLanguage: options.gameLanguage ?? 'auto',
+    gameEncoding: resolveGameEncoding(options.gameLanguage, options.gameEncoding),
     resolution: options.resolution ?? standard.resolution,
     renderer: options.renderer ?? standard.renderer,
     multiProcess: options.multiProcess ?? standard.multiProcess,
     profile: options.profile,
     headed: options.headed,
+    headlessAudio: options.headlessAudio ?? false,
     tests: [],
     slot: options.slot ?? 1,
     skipDialogs: options.skipDialogs ?? true,
@@ -139,9 +141,11 @@ export class Studio {
           engine: resolveEngine(locate(this.options.game, 'System'), settings.engine),
           language: settings.language,
           gameLanguage: settings.gameLanguage,
+          gameEncoding: resolveGameEncoding(settings.gameLanguage, settings.gameEncoding),
           profile: settings.profile,
           slot: settings.slot,
           headed: this.options.headed,
+          headlessAudio: settings.headlessAudio,
           screenshots: this.options.screenshots,
           skipDialogs: this.options.skipDialogs,
           resolution: settings.resolution,
@@ -235,11 +239,13 @@ export class Studio {
     );
     this.folder = folder;
     report.gameLanguage = await resolveGameLanguage(options.game, options.gameLanguage);
+    report.gameEncoding = resolveGameEncoding(report.gameLanguage, options.gameEncoding);
     console.log(messages(report.language).resultFolder + ' ' + folder);
     const execution = {
       ...options,
       engine: report.engine,
       gameLanguage: report.gameLanguage,
+      gameEncoding: report.gameEncoding,
       folder,
       headed: report.headed,
       screenshots: report.screenshots,

@@ -1,14 +1,15 @@
 import { Trade } from './trade.ts';
 import { character, gameplay, itemSlots } from './character.ts';
 import { bounded, identifier } from './arguments.ts';
-import { menuKeys } from './types.ts';
-import { keyboardKey, textKey } from './keys.ts';
+import { damageTypes } from './types.ts';
+import { buttonCode, keyboardKey, menuKey, textKey } from './keys.ts';
 import { Locator, field } from './locator.ts';
 import type {
   Dialogue,
   Journal,
   JournalMenuState,
   Keyboard,
+  HeroHit,
   Mouse,
   Inventory,
   MenuState,
@@ -31,8 +32,6 @@ import type {
   WaitOptions,
 } from './types.ts';
 
-const supportedMenuKeys = new Set<string>(menuKeys);
-
 function loadingTargets(value: LoadOptions['loadingScreenshots'] = false): number[] {
   if (typeof value === 'boolean') return value ? [0, 50, 100] : [];
   if (!Array.isArray(value) || !value.length || value.length > 8)
@@ -48,9 +47,22 @@ function loadingTargets(value: LoadOptions['loadingScreenshots'] = false): numbe
   return targets;
 }
 
-function buttonCode(button = 'left') {
-  if (!['left', 'middle', 'right'].includes(button)) throw Error('Expected left, middle or right');
-  return 'MOUSE_' + button.toUpperCase();
+function mouseMotion(dx: number, dy: number) {
+  return 'mousemove ' + bounded(dx, 32767, -32768) + ' ' + bounded(dy, 32767, -32768);
+}
+
+function cameraCommand({ position, target, fov = 65 }: CameraOptions) {
+  const coordinates = [position.x, position.y, position.z, target.x, target.y, target.z];
+  if (coordinates.some((value) => !Number.isFinite(value) || Math.abs(value) > 1000000))
+    throw RangeError('Invalid camera coordinates');
+  if (
+    Math.fround(position.x) === Math.fround(target.x) &&
+    Math.fround(position.z) === Math.fround(target.z)
+  )
+    throw RangeError('Camera target must differ horizontally from the position');
+  if (!Number.isFinite(fov) || fov < 15 || fov > 110)
+    throw RangeError('Expected horizontal FOV 15..110');
+  return 'camera ' + [...coordinates, fov].map((v) => Number(v.toPrecision(9))).join(' ');
 }
 
 function isJournalMenu(value: unknown): value is JournalMenuState {
@@ -58,7 +70,7 @@ function isJournalMenu(value: unknown): value is JournalMenuState {
     !value ||
     typeof value !== 'object' ||
     !('tab' in value) ||
-    !['active', 'completed', 'failed', 'notes'].some((tab) => tab === value.tab) ||
+    !['active', 'completed', 'failed', 'notes', 'custom'].some((tab) => tab === value.tab) ||
     !('focus' in value) ||
     !['tabs', 'list', 'content'].some((focus) => focus === value.focus) ||
     !('count' in value) ||
@@ -70,6 +82,7 @@ function isJournalMenu(value: unknown): value is JournalMenuState {
     !('content' in value)
   )
     return false;
+  if (value.tab === 'custom' && (value.focus !== 'tabs' || value.count !== 0)) return false;
   if (value.count === 0)
     return value.index === null && value.title === null && value.content === null;
   return (
@@ -121,7 +134,7 @@ interface Playback {
   onState?: (state: GameState) => void;
   /** Start a named report recording, using the active test and step for its file name. */
   startVideo?: (name: string, options: Required<VideoOptions>) => Promise<void>;
-  /** Finalize the MP4 and return its report-relative file name. */
+  /** Finalize the recording and return its report-relative file name. */
   stopVideo?: () => Promise<string>;
 }
 
@@ -148,6 +161,10 @@ export class Game {
   private sceneSlots = { secondSword: 'ZS_SWORD_LEFT', shield: 'ZS_SHIELD' };
   /** Inspect the title screen, pause menu or in-game journal. */
   readonly menu: TitleMenu = {
+    camera: {
+      set: (options) => this.menuCommand(cameraCommand(options)),
+      reset: () => this.menuCommand('camera reset'),
+    },
     mapSlots: ({ secondSword, shield }) => {
       if (secondSword !== undefined) this.sceneSlots.secondSword = identifier(secondSword);
       if (shield !== undefined) this.sceneSlots.shield = identifier(shield);
@@ -157,11 +174,8 @@ export class Game {
     escape: () => this.menuCommand('escape'),
     journal: () => this.menuCommand('journal'),
     advance: (frames = 1) => this.menuCommand('advance ' + bounded(frames, 300)),
-    press: (key) => {
-      const button = identifier(key);
-      if (!supportedMenuKeys.has(button)) throw Error('Unsupported menu key');
-      return this.menuCommand(button);
-    },
+    press: (key) => this.menuCommand(menuKey(key)),
+    moveMouse: (dx, dy) => this.menuCommand(mouseMotion(dx, dy)),
   };
   private menuCommand(operation: 'journal'): Promise<OpenJournal>;
   private menuCommand(operation: 'escape'): Promise<EscapeMenu>;
@@ -184,6 +198,8 @@ export class Game {
           'Call game.menu.open(), game.menu.pause(), game.menu.escape() or game.menu.journal() first',
         );
       if (opening && this.menuState) throw Error('Menu already open');
+      if (operation.startsWith('camera ') && this.current)
+        throw Error('Camera requires the title menu');
       const reply = await this.request(command);
       if (
         !reply ||
@@ -202,7 +218,14 @@ export class Game {
           const started = this.acceptState(reply.started, command);
           return { name: '', item: null, label: null, started };
         }
-        if (!this.current || operation !== 'ESC' || reply.item !== null || reply.label !== null)
+        const customEnter = operation === 'ENTER' && this.menuState?.journal?.tab === 'custom';
+        const resumed = !opening && 'resumed' in reply && reply.resumed === true;
+        if (
+          !this.current ||
+          (operation !== 'ESC' && !customEnter && !resumed) ||
+          reply.item !== null ||
+          reply.label !== null
+        )
           throw Error('Invalid menu state from GothicTest.dll');
         delete this.menuState;
         return { name: '', item: null, label: null };
@@ -275,16 +298,21 @@ export class Game {
   };
   /** Simulate keyboard input for a fixed number of frames. */
   readonly keyboard: Keyboard = {
-    type: async (text) => {
+    type: async (text, { mode = 'auto' } = {}) => {
       if (typeof text !== 'string' || !text || /[\p{Cc}\p{Cs}]/u.test(text))
         throw TypeError('Expected a non-empty line of printable text');
-      if (this.current?.consoleOpen) {
-        const bytes = Buffer.from(text, 'utf8');
-        if (bytes.length > 255) throw RangeError('Console text exceeds 255 UTF-8 bytes');
+      if (mode !== 'auto' && mode !== 'text') throw TypeError('Expected auto or text input mode');
+      const consoleOpen = this.current?.consoleOpen;
+      if (consoleOpen || mode === 'text' || /[^ -~]/u.test(text)) {
+        if (consoleOpen && Buffer.byteLength(text) > 255)
+          throw RangeError('Console text exceeds 255 UTF-8 bytes');
+        // Keep UTF-8 scalars intact within the 128-byte protocol line limit.
+        const command = consoleOpen ? 'type ' : 'text ';
         const parts = text.match(/.{1,14}/gsu)!;
-        let state = this.current;
-        for (const part of parts)
-          state = await this.action('type ' + Buffer.from(part, 'utf8').toString('hex'));
+        const send = (part: string) =>
+          this.action(command + Buffer.from(part, 'utf8').toString('hex'));
+        let state = await send(parts[0]!);
+        for (const part of parts.slice(1)) state = await send(part);
         return state;
       }
       const keys = Array.from(text, textKey);
@@ -298,8 +326,7 @@ export class Game {
   };
   /** Relative movement, wheel and mouse buttons within the game. */
   readonly mouse: Mouse = {
-    move: (dx, dy) =>
-      this.action('mousemove ' + bounded(dx, 32767, -32768) + ' ' + bounded(dy, 32767, -32768)),
+    move: (dx, dy) => this.action(mouseMotion(dx, dy)),
     wheel: (direction) => {
       if (direction !== 'up' && direction !== 'down') throw Error('Expected up or down');
       return this.action('mousewheel ' + direction.toUpperCase());
@@ -312,21 +339,7 @@ export class Game {
   /** Override the world camera during rendering until reset or a new load. Each call advances one tick. */
   readonly camera = {
     /** Fix the camera in world coordinates without moving the player. */
-    set: ({ position, target, fov = 65 }: CameraOptions) => {
-      const coordinates = [position.x, position.y, position.z, target.x, target.y, target.z];
-      if (coordinates.some((value) => !Number.isFinite(value) || Math.abs(value) > 1000000))
-        throw RangeError('Invalid camera coordinates');
-      if (
-        Math.fround(position.x) === Math.fround(target.x) &&
-        Math.fround(position.z) === Math.fround(target.z)
-      )
-        throw RangeError('Camera target must differ horizontally from the position');
-      if (!Number.isFinite(fov) || fov < 15 || fov > 110)
-        throw RangeError('Expected horizontal FOV 15..110');
-      return this.action(
-        'camera ' + [...coordinates, fov].map((v) => Number(v.toPrecision(9))).join(' '),
-      );
-    },
+    set: (options: CameraOptions) => this.action(cameraCommand(options)),
     /** Return control to the active game camera. */
     reset: () => this.action('camera reset'),
   };
@@ -597,7 +610,7 @@ export class Game {
   waitUntil(hour: number, minute = 0): Promise<GameState> {
     return this.action('waituntil ' + bounded(hour, 23, 0) + ' ' + bounded(minute, 59, 0));
   }
-  /** Equip owned melee weapons or armor subject to the hero's requirements. */
+  /** Equip owned melee weapons, ranged weapons or armor subject to the hero's requirements. */
   equip(instance: string): Promise<GameState> {
     return this.action('equip ' + identifier(instance));
   }
@@ -608,6 +621,14 @@ export class Game {
   /** Simulate a high damage hit on a nearby NPC, including talking opponents. Check the outcome separately. */
   simulateHit(npc: string): Promise<GameState> {
     return this.action('simulatehit ' + identifier(npc));
+  }
+  /** Deliver one simulated hit through the engine's damage handler and advance one tick. */
+  hitHero({ attacker, damage, type }: HeroHit): Promise<GameState> {
+    if (!damageTypes.includes(type)) throw Error('Unsupported damage type');
+    const source = attacker === undefined ? '-' : identifier(attacker);
+    return this.action(
+      'hithero ' + source + ' ' + bounded(damage, 1000000) + ' ' + type.toUpperCase(),
+    );
   }
   /** Pick up an existing loose item within 350 world units. */
   takeItem(instance: string): Promise<GameState> {
@@ -671,22 +692,28 @@ export class Game {
   /**
    * Record rendered frames until stopVideo() or test cleanup. Loading adds frames only with
    * recordLoading on newGame() or load(). Debugger pauses and screenshots add no frames.
-   * In windowed runs, pass { audio: true } to capture Gothic's sound at normal speed.
+   * Pass { audio: true } to include sound or { video: false } for M4A audio only.
+   * Enable sound before launch with --headed or --headless-audio.
    * @example
    * await game.startVideo('Harbor');
    * await game.advance(80);
    * const clip = await game.stopVideo();
    */
-  startVideo(name = 'video', { fps = 60, audio = false }: VideoOptions = {}): Promise<void> {
+  startVideo(
+    name = 'video',
+    { fps = 60, video = true, audio = !video }: VideoOptions = {},
+  ): Promise<void> {
     if (typeof name !== 'string' || !name.trim()) throw Error('Expected a video name');
     if (fps !== 40 && fps !== 60) throw RangeError('Expected video fps 40 or 60');
     if (typeof audio !== 'boolean') throw TypeError('Expected video audio to be a boolean');
+    if (typeof video !== 'boolean' || (!audio && !video))
+      throw TypeError('Enable video or audio recording');
     return this.step('startVideo ' + name, () => {
       if (!this.playback.startVideo) throw Error('Video recording requires the test runner');
-      return this.playback.startVideo(name, { fps, audio });
+      return this.playback.startVideo(name, { fps, audio, video });
     });
   }
-  /** Finish the active clip and return its MP4 file name relative to the report directory. */
+  /** Finish the active clip and return its MP4 or M4A file name relative to the report directory. */
   stopVideo(): Promise<string> {
     return this.step('stopVideo', () => {
       if (!this.playback.stopVideo) throw Error('Video recording requires the test runner');
@@ -746,6 +773,27 @@ export class Game {
   /** Locate a scalar Daedalus integer by script symbol. */
   global(name: string): Locator<number> {
     return this.query('global', name);
+  }
+  /** Locate a zero-based element of a Daedalus global integer array. */
+  globalAt(name: string, index: number): Locator<number> {
+    const command = 'globalat ' + identifier(name) + ' ' + bounded(index, 4094, 0);
+    return new Locator(this, command, async () => {
+      const value = await this.request(command);
+      if (typeof value !== 'number' || !Number.isInteger(value))
+        throw Error('Invalid response to ' + command);
+      return bounded(value, 2147483647, -2147483648);
+    });
+  }
+  /** Force one writable array element, verify it and mark the report as forced. */
+  setVarAt(name: string, index: number, value: number): Promise<number> {
+    const key = identifier(name);
+    bounded(index, 4094, 0);
+    bounded(value, 2147483647, -2147483648);
+    return this.step(`game.setVarAt('${key}', ${index}, ${value})`, async () => {
+      const actual = await this.request(`setglobalat ${key} ${index} ${value}`);
+      if (actual !== value) throw Error(`Could not set ${key}[${index}]`);
+      return value;
+    });
   }
   /**
    * Force a signed 32-bit Daedalus integer and verify the result. The report flags the intervention.

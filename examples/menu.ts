@@ -18,7 +18,7 @@ describe('Title screen', () => {
     const first = await game.menu.open();
     assert.equal(first.name, 'MENU_MAIN');
     await game.screenshot('Title');
-    const second = await game.menu.press('DOWN');
+    const second = await game.menu.press('ArrowDown');
     assert.notEqual(second.item, first.item);
     await game.menu.advance(8);
     await game.screenshot('Next item');

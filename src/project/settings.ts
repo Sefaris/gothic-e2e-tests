@@ -4,7 +4,14 @@ import { inspectInstallation, isProfile } from './installation.ts';
 import { locate } from './locate.ts';
 import { steamFolders } from './steam.ts';
 import { windowsPath, windowsProgram } from './wine.ts';
-import { messages, isLanguage, type Language, type GameLanguage } from '../i18n/index.ts';
+import {
+  messages,
+  isLanguage,
+  gameEncodings,
+  type GameEncoding,
+  type Language,
+  type GameLanguage,
+} from '../i18n/index.ts';
 import { existsSync } from 'node:fs';
 import { readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
@@ -31,8 +38,10 @@ export type Renderer = (typeof renderers)[number];
 export interface ProjectSettings {
   /** Language of Studio, reports and standard CLI messages. */
   language: Language;
-  /** Game text encoding override. Auto reads the Union language from SystemPack.ini. */
+  /** Game locale for test translations. Auto reads the Union language from SystemPack.ini. */
   gameLanguage: GameLanguage;
+  /** Override the game's text encoding when a mod uses a different code page. */
+  gameEncoding: GameEncoding;
   /** Decimal game font byte to Unicode character overrides for displayed text. */
   textMap: Record<string, string>;
   /** Game installation root containing System and Data. */
@@ -49,7 +58,7 @@ export interface ProjectSettings {
   profile: string;
   /** Default slot for game.load() and game.saveSlot(). Gothic I uses 1–15 and Gothic II uses 1–20. */
   slot: number;
-  /** Parent folder for timestamped reports, screenshots and MP4 clips. */
+  /** Parent folder for timestamped reports, screenshots and recordings. */
   out: string;
   /** Startup and world loading timeout in milliseconds, from 1000 to 1800000. Defaults to 90000. */
   timeout: number;
@@ -57,6 +66,8 @@ export interface ProjectSettings {
   shutdownTimeout: number;
   /** Studio launch mode. CLI test runs default to headless. */
   mode: 'window' | 'headless';
+  /** Enable the game's sound engine on a hidden desktop. Off by default. */
+  headlessAudio: boolean;
   /** Select automatic capture, explicit captures, failures or no images. */
   screenshots: Capture | 'auto';
   /** Advance past spoken lines while preserving choices. */
@@ -70,6 +81,7 @@ export interface ProjectSettings {
 export const standard: ProjectSettings = {
   language: 'en',
   gameLanguage: 'auto',
+  gameEncoding: 'auto',
   textMap: {},
   engine: 'auto',
   resolution: '640x480',
@@ -82,6 +94,7 @@ export const standard: ProjectSettings = {
   timeout: 90000,
   shutdownTimeout: 8000,
   mode: 'window',
+  headlessAudio: false,
   screenshots: 'auto',
   skipDialogs: true,
   timeMultiplier: 5,
@@ -101,6 +114,8 @@ export function validate(data: unknown): ProjectSettings {
   const s = { ...standard, ...values };
   if (!isLanguage(s.language) || (s.gameLanguage !== 'auto' && !isLanguage(s.gameLanguage)))
     throw Error(t.badLanguage);
+  if (!gameEncodings.includes(s.gameEncoding))
+    throw Error(t.badOptions + ' gameEncoding (' + gameEncodings.join(', ') + ')');
   for (const key of ['game', 'out'] as const) {
     if (typeof s[key] !== 'string' || !s[key].trim() || /[\0\n\r]/.test(s[key]))
       throw Error(t.badPath + ' ' + key);
@@ -138,6 +153,7 @@ export function validate(data: unknown): ProjectSettings {
     !['auto', 'g1', 'g2'].includes(s.engine) ||
     !['window', 'headless'].includes(s.mode) ||
     typeof s.skipDialogs !== 'boolean' ||
+    typeof s.headlessAudio !== 'boolean' ||
     typeof s.multiProcess !== 'boolean' ||
     typeof s.reuseGame !== 'boolean' ||
     (s.screenshots !== 'auto' && !captures.includes(s.screenshots))

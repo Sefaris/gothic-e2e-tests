@@ -186,10 +186,10 @@ const legacy = new Set(
     ' ',
   ),
 );
-const names = new Map<string, string>();
+const names = new Map<string, { name: string; scan: string }>();
 for (const [name, code] of Object.entries(scanCodes)) {
   const upper = name.toUpperCase();
-  names.set(upper, legacy.has(upper) ? upper : 'SC_' + code);
+  names.set(upper, { name: upper, scan: 'SC_' + code });
 }
 for (const [name, target] of Object.entries(aliases))
   names.set(name.toUpperCase(), names.get(target.toUpperCase())!);
@@ -197,11 +197,41 @@ for (const [name, target] of Object.entries(aliases))
 export function keyboardKey(name: string) {
   const code = names.get(identifier(name));
   if (!code) throw Error('Expected supported keyboard keys');
-  return code;
+  return legacy.has(code.name) ? code.name : code.scan;
 }
 
-// Printable US keyboard layout for gameplay codes. Text in the F2 console
-// goes through its edit buffer instead, preserving case, spaces and punctuation.
+/** Menu shortcuts and their corresponding gameplay mouse buttons. */
+const menuButtons = {
+  /** Primary mouse button. */
+  LMB: 'left',
+  /** Middle mouse button. */
+  MMB: 'middle',
+  /** Secondary mouse button. */
+  RMB: 'right',
+} as const;
+/** Short names for the mouse buttons in menu.press(). */
+export type MenuButton = keyof typeof menuButtons;
+/** Physical mouse buttons shared by gameplay and menus. */
+export type MouseButton = (typeof menuButtons)[MenuButton];
+
+export function buttonCode(button: MouseButton = 'left') {
+  if (!Object.values(menuButtons).includes(button)) throw Error('Expected left, middle or right');
+  return 'MOUSE_' + button.toUpperCase();
+}
+
+// Keep the original menu wire spellings for protocol 1. Mod shortcuts use
+// the same physical key table (including aliases) as gameplay.
+export function menuKey(key: string) {
+  const name = identifier(key);
+  if (name === 'WHEELUP' || name === 'WHEELDOWN') return name;
+  if (Object.hasOwn(menuButtons, name)) return buttonCode(menuButtons[name as MenuButton]);
+  const code = names.get(name);
+  if (!code) throw Error('Unsupported menu key');
+  if (code.name === 'ESCAPE') return 'ESC';
+  return ['UP', 'DOWN', 'LEFT', 'RIGHT', 'ENTER'].includes(code.name) ? code.name : code.scan;
+}
+
+// Only ASCII gameplay codes reach this mapping. Editors and F2 receive text.
 const plain = "1234567890-=[];'`,./\\";
 const shifted = '!@#$%^&*()_+{}:"~<>?|';
 const punctuation: readonly Key[] = [
@@ -235,5 +265,5 @@ export function textKey(char: string): Key | readonly Key[] {
   if (index >= 0) return punctuation[index]!;
   const shift = shifted.indexOf(char);
   if (shift >= 0) return ['Shift', punctuation[shift]!];
-  throw Error('Gameplay typing requires printable US keyboard characters');
+  throw Error('No physical key mapping for this character');
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.15 — 2026-12-26
+
+The new engine operations and recording modes require [GothicTest 0.1.12](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.12) or later. The encoding override works with existing language-aware bridges.
+
+- Send the full keyboard, mouse buttons (`LMB`, `MMB`, `RMB`) and wheel events to `menu.press()` and let the active menu or journal control interpret the event. Send relative mouse movement with `menu.moveMouse()`. `walkTo()` follows the player's forward binding.
+- Enable game sound on a hidden desktop in Studio or with `--headless-audio`. Use `{ video: false }` for AAC-only M4A clips or `{ audio: true }` for MP4 with sound.
+- Select `gameEncoding` independently of game language. Studio shows the resolved code page and preserves Windows-1250 dialog text from older bridges alongside UTF-8 fields.
+- Inspect custom journal tabs by item and label. Enter can resume gameplay through the mod's own action.
+- Read and force individual script array elements with `globalAt()` and `setVarAt()`. Reports flag indexed writes as forced state.
+- Simulate damage with `hitHero()`, optionally from a nearby attacker. Equip owned bows and crossbows with `equip()`.
+- Use `keyboard.type()` for Unicode editor text outside F2 and `{ mode: 'text' }` for ASCII fields.
+- Frame a 3D title scene with `menu.camera.set()` and restore the original view with `menu.camera.reset()`.
+
 ## 0.1.14 — 2026-12-26
 
 The new engine operations and readings require [GothicTest 0.1.11](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.11) or later. The shutdown setting works independently.

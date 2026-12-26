@@ -20,7 +20,7 @@ export async function saveReport(folder: string, report: Report): Promise<void> 
 async function streamVideo(path: string, range: string | undefined, res: ServerResponse) {
   const { size } = await stat(path);
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Content-Type', 'video/mp4');
+  res.setHeader('Content-Type', path.endsWith('.m4a') ? 'audio/mp4' : 'video/mp4');
   const match = range?.match(/^bytes=(\d*)-(\d*)$/);
   let start = 0,
     end = size - 1;
@@ -75,7 +75,7 @@ export async function serve(studio: Studio) {
         }
         if (route === 'report') return send(JSON.stringify(studio.report));
         if (route === 'settings') return send(JSON.stringify(await studio.settings()));
-        const match = route.match(/^runs\/(\d+)\/(report\.html|\d+-\d+-[\w-]+\.(?:png|mp4))$/);
+        const match = route.match(/^runs\/(\d+)\/(report\.html|\d+-\d+-[\w-]+\.(?:png|mp4|m4a))$/);
         if (match) {
           const run = Number(match[1]),
             file = match[2]!;
@@ -90,7 +90,8 @@ export async function serve(studio: Studio) {
           if (allowed) {
             try {
               const path = join(archive?.folder ?? studio.folder, file);
-              if (file.endsWith('.mp4')) return await streamVideo(path, req.headers.range, res);
+              if (file.endsWith('.mp4') || file.endsWith('.m4a'))
+                return await streamVideo(path, req.headers.range, res);
               const bytes = await readFile(path);
               return send(bytes, file === 'report.html' ? 'text/html' : 'image/png');
             } catch {

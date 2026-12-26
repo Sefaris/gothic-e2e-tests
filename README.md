@@ -23,7 +23,7 @@ npx @sefaris/gothic-e2e-tests init
 With a local release archive, install the package first.
 
 ```powershell
-npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.14.tgz
+npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.15.tgz
 npx gothic-test init
 ```
 
@@ -113,6 +113,8 @@ Example configuration
   "out": "./gothic-results",
   "language": "en",
   "gameLanguage": "auto",
+  "gameEncoding": "auto",
+  "headlessAudio": false,
   "mode": "window",
   "screenshots": "auto",
   "skipDialogs": true,
@@ -125,19 +127,21 @@ Example configuration
 ```
 
 - Select the edition in Studio or use `--engine auto|g1|g2`. Auto prefers `Gothic2.exe` if both games are present. Classic uses `GothicMod.exe` when installed and otherwise tries `Gothic.exe`.
-- Headless mode silences the game and skips video playback. Windowed tests use the game's audio settings.
+- Headless mode skips movies and defaults to silence. Enable game sound with `--headless-audio` or the matching Studio setting. Use `--full-dialogs` for speech.
+- If a mod uses Polish text with a different game language, set **Game text encoding** to **Windows-1250** in Studio or pass `--game-encoding windows-1250`.
 - In Studio **Settings**, choose the [renderer](docs/guide.md#run-without-gd3d11) and whether to [run multiple games](docs/guide.md#run-multiple-games). Use `--no-dx11` to skip GD3D11, `--alt-renderer` for LegacyAltRenderer (DX9 by default), `--renderer vulkan` to choose another backend and `--multiprocess` for concurrent sessions on separate copies. Optional components download on first use.
 - Hold several keys together with `await game.press(['Ctrl', 'Up'], { frames: 6 })` or `game.keyboard.press()`. With GothicTest 0.1.11, use all 144 physical keys or [type in the F2 console](docs/guide.md#control-the-game).
 - [Start a new game from the title menu](docs/guide.md#test-the-title-menu), inspect character and menu equipment, [wait for world renders and control the camera](docs/guide.md#wait-for-a-rendered-world-and-frame-a-shot).
 - Interface languages are English, German, Polish and Russian (`en`, `de`, `pl`, `ru`). Use `--game-language` to override text decoding independently.
 - Default game resolution is `640x480` in both modes. Choose a preset in Studio or use `--resolution 1280x720` to override it once. Custom dimensions range from 640×480 to 5120×2880. The runner temporarily applies the display overrides to GD3D11 during startup.
 - Playback in a visible window ranges from 1× to 8×. Headless runs omit frame pacing. The startup and load timeout is in milliseconds.
-- [Inspect the title menu](docs/guide.md#test-the-title-menu) with `await game.menu.open()` before entering the world. In a loaded game use `await game.menu.pause()`. Navigate submenus and capture PNGs in either menu.
+- [Inspect the title menu](docs/guide.md#test-the-title-menu) with `await game.menu.open()` before entering the world. In a loaded game use `await game.menu.pause()`. Send keyboard and mouse events with `game.menu.press()` and `game.menu.moveMouse(dx, dy)`. See the [right-click test](https://github.com/Sefaris/gothic-e2e-tests/blob/master/examples/menu-mouse.ts).
 - [Open the journal](docs/guide.md#navigate-the-journal) with `await game.menu.journal()`. Read the selected topic and capture its text with `game.screenshot()`. In Options, use `game.menu.press('LEFT')` or `game.menu.press('RIGHT')` to adjust the selected value.
+- Runner 0.1.15 and GothicTest 0.1.12 support custom journal actions, [integer arrays and incoming damage](docs/guide.md#prepare-and-interrupt-an-action), ranged equipment, Unicode editor input and [3D title camera controls](docs/guide.md#frame-a-3d-title-menu).
 - [Inspect a named world object](docs/api.md#named-world-objects) with `await game.vob(name).value()` to read its visual and morph animation.
 - [Save a checkpoint](docs/guide.md#save-and-reload-a-checkpoint) with `await game.saveSlot(10)` and restore it with `await game.load(10)`. Reserve an empty slot on a test copy.
 - Screenshot policies are `all`, `manual`, `failure`, `off` and the config default `auto`. Manual capture also saves failed steps.
-- [Record gameplay](docs/guide.md#record-gameplay) with `await game.startVideo('Walk')` and `await game.stopVideo()`. The MP4 uses the entire game view at 60 fps and is independent of the screenshot policy. To include game audio, use `await game.startVideo('Walk', { audio: true })` in a windowed run.
+- [Record gameplay](docs/guide.md#record-gameplay) with `await game.startVideo('Walk')` and `await game.stopVideo()`. The MP4 uses the entire game view at 60 fps and is independent of the screenshot policy. To include game audio, use `await game.startVideo('Walk', { audio: true })` with sound enabled. Use `{ video: false }` for a standalone M4A file.
 - Reuse reloads a save in the same process within a file when safe. Use `--isolate` when testing a plugin with process-wide state.
 
 ## Linux
