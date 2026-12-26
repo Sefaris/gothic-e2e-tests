@@ -1,5 +1,6 @@
 export { Trade } from './api/trade.ts';
 export { Game } from './api/game.ts';
+export { keyboardKeys } from './api/keys.ts';
 export { Locator, expect } from './api/locator.ts';
 export {
   test,
@@ -23,6 +24,7 @@ export type {
   MouseButton,
   Inventory,
   CharacterAnimation,
+  CameraOptions,
   Direction,
   MenuKey,
   MenuState,

@@ -48,7 +48,10 @@ function setupSettings() {
   box.oncancel = (e) => {
     if (form.inert) e.preventDefault();
   };
-  function field(name: 'skipDialogs' | 'reuseGame' | 'multiProcess' | 'seconds'): HTMLInputElement;
+  let textMap: Record<string, string> = {};
+  function field(
+    name: 'skipDialogs' | 'reuseGame' | 'multiProcess' | 'seconds' | 'shutdownSeconds',
+  ): HTMLInputElement;
   function field(name: string): HTMLInputElement | HTMLSelectElement;
   function field(name: string) {
     const node = form.elements.namedItem(name);
@@ -245,6 +248,8 @@ function setupSettings() {
       field('multiProcess').checked = values.multiProcess;
       field('skipDialogs').checked = values.skipDialogs;
       field('seconds').valueAsNumber = values.timeout / 1000;
+      field('shutdownSeconds').valueAsNumber = values.shutdownTimeout / 1000;
+      textMap = values.textMap;
       get('configPath').textContent = strings.config + '  ' + file;
       get('gameCheck').replaceChildren();
       showError('');
@@ -297,6 +302,8 @@ function setupSettings() {
         renderer: field('renderer').value,
         multiProcess: field('multiProcess').checked,
         timeout: Math.round(field('seconds').valueAsNumber * 1000),
+        shutdownTimeout: Math.round(field('shutdownSeconds').valueAsNumber * 1000),
+        textMap,
         mode: field('mode').value,
         screenshots: field('screenshots').value,
         skipDialogs: field('skipDialogs').checked,

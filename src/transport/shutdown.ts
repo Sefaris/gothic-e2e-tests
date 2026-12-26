@@ -20,6 +20,8 @@ export interface Shutdown {
   exitCode: number | null;
   exitHex?: string;
   forced: boolean;
+  timedOut?: boolean;
+  shutdownTimeout?: number;
   fault?: FaultLocation & {
     stackCandidates: FaultLocation[];
     operation: string;
@@ -80,7 +82,7 @@ export async function shutdown(
   exit: Promise<number | null>,
   kill: () => boolean,
   cleanup: () => Promise<void>,
-  options: { exited?: boolean; fault?: string; dump?: string } = {},
+  options: { exited?: boolean; fault?: string; dump?: string; shutdownTimeout?: number } = {},
 ): Promise<Shutdown> {
   const { lastCommand, lastResponse } = connection;
   const result: Shutdown = {
@@ -109,16 +111,22 @@ export async function shutdown(
     }
   }
   connection.fail(Error('Session closed'));
+  const timeout = options.shutdownTimeout ?? 8000;
   const timer = setTimeout(() => {
+    result.timedOut = true;
+    result.shutdownTimeout = timeout;
     result.forced = kill();
-  }, 8000);
-  const code = await exit;
+  }, timeout);
+  const code = await exit.finally(() => clearTimeout(timer));
   if (acknowledged !== undefined) result.afterAckMs = Math.round(performance.now() - acknowledged);
-  clearTimeout(timer);
   result.exitCode = code;
   if (code !== null) result.exitHex = '0x' + (code >>> 0).toString(16);
   const errors = [];
-  if (code !== 0 || result.forced) {
+  if (result.timedOut)
+    errors.push(
+      'Game shutdown timed out after ' + timeout + ' ms' + (result.forced ? ' (forced exit)' : ''),
+    );
+  if (code !== 0 && !(result.timedOut && code === null)) {
     const hex = result.exitHex ? ' (' + result.exitHex + ')' : '';
     errors.push('Abnormal game exit: ' + code + hex);
     if (code !== null && code >>> 0 === 0xc0000005 && options.fault) {

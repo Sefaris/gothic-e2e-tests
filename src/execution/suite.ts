@@ -241,6 +241,13 @@ export async function execute(
             cause: error,
           });
         const unsupportedMenu = unsupported || message(error).startsWith('Expected menu ');
+        if (
+          (unsupported || message(error) === 'Too many arguments') &&
+          /^(worldready$|hud |camera )/.test(command)
+        )
+          throw Error('Update GothicTest.dll for world readiness, camera and HUD controls', {
+            cause: error,
+          });
         if (unsupportedMenu && command === 'menu escape')
           throw Error('Update GothicTest.dll for native Esc menu support', { cause: error });
         if (unsupportedMenu && (command === 'menu WHEELUP' || command === 'menu WHEELDOWN'))
@@ -258,7 +265,7 @@ export async function execute(
           });
         if (
           (unsupported || message(error) === 'Unsupported key') &&
-          /^(keydown |keyup |mousemove |inventory(?: |$)|key (?:MOUSE_|(?:\w+\+)*(?:X|B|C|V|N|4|F2|ESCAPE)(?:\+| )))/.test(
+          /^(type |keydown |keyup |mousemove |inventory(?: |$)|key (?:MOUSE_|(?:\w+\+)*(?:SC_\d+|X|B|C|V|N|4|F2|ESCAPE)(?:\+| )))/.test(
             command,
           )
         )

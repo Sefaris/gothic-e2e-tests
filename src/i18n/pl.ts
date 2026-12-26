@@ -52,6 +52,8 @@ export const pl = {
   pickOutput: 'Wybierz katalog raportów',
   studioMode: 'Tryb Studio',
   timeout: 'Limit startu i wczytania (s)',
+  shutdownTimeout: 'Limit zamykania gry (s)',
+  shutdownTimeoutMs: 'Limit zamykania gry (ms)',
   speedHint: 'Wspólne tempo testu, debugowania i gry po teście',
   speed: 'Mnożnik czasu testu',
   default: 'domyślnie',

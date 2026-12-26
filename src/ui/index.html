@@ -127,6 +127,15 @@
               required
           /></label>
           <label
+            >{{shutdownTimeout}}<input
+              type="number"
+              name="shutdownSeconds"
+              min="1"
+              max="1800"
+              step="0.001"
+              required
+          /></label>
+          <label
             >{{screenshots}}<select name="screenshots">
               <option value="auto">{{auto}}</option>
               <option value="all">{{every}}</option>

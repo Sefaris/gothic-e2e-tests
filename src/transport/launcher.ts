@@ -28,6 +28,8 @@ async function start({
   profile = 'GothicGame.ini',
   headed = false,
   timeout = 90000,
+  shutdownTimeout = 8000,
+  textMap = {},
   screenshots,
   timeMultiplier = standard.timeMultiplier,
   debug,
@@ -136,7 +138,14 @@ async function start({
         GOTHIC_TEST_FAULT: fault,
         GOTHIC_TEST_MINIDUMP: dump,
         GOTHIC_TEST_ENGINE: binary === 'GothicMod.exe' ? 'g1mod' : edition,
+        GOTHIC_TEST_DX11:
+          (renderer === 'auto' || renderer === 'dx11') && isGd3d11(locate(cwd, 'ddraw.dll'))
+            ? '1'
+            : '0',
         GOTHIC_TEST_LANGUAGE: gameLanguage ?? 'auto',
+        GOTHIC_TEST_TEXT_MAP: Object.entries(textMap)
+          .map(([byte, char]) => byte + '=' + char.codePointAt(0))
+          .join(' '),
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
         GOTHIC_TEST_ALT_RENDERER: alt ? '1' : '0',
         GOTHIC_TEST_WINDOWED: windows && !headed && (renderer === 'no-dx11' || alt) ? '1' : '0',
@@ -243,7 +252,12 @@ async function start({
           await releasePlugins();
         }
       },
-      { exited: child.exitCode !== null || child.signalCode !== null, fault, dump },
+      {
+        exited: child.exitCode !== null || child.signalCode !== null,
+        fault,
+        dump,
+        shutdownTimeout,
+      },
     );
   }
   async function play() {
@@ -278,6 +292,8 @@ async function start({
         connection.request(
           command,
           command === 'newgame' ||
+            command === 'menu ENTER' ||
+            command.startsWith('menu advance ') ||
             command.startsWith('load ') ||
             command.startsWith('loadframes ') ||
             command.startsWith('save ')

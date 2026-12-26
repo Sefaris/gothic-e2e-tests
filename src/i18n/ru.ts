@@ -53,6 +53,8 @@ export const ru = {
   pickOutput: 'Выбрать папку отчётов',
   studioMode: 'Режим Studio',
   timeout: 'Тайм-аут запуска и загрузки (с)',
+  shutdownTimeout: 'Тайм-аут завершения игры (с)',
+  shutdownTimeoutMs: 'Тайм-аут завершения игры (мс)',
   speedHint: 'Общая скорость для теста, отладки и перехода в игру',
   speed: 'Скорость теста',
   default: 'по умолчанию',

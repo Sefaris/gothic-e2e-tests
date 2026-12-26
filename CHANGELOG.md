@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.14 — 2026-12-26
+
+The new engine operations and readings require [GothicTest 0.1.11](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.11) or later. The shutdown setting works independently.
+
+- Use all 144 physical DirectInput keys supported by Gothic with `press`, `down` and `up`. Import `keyboardKeys` for the accepted names and aliases. Use `keyboard.type()` for character screen codes and F2 text. Read `consoleInput` before submitting with Enter.
+- Pass navigation through the menu event handler. Start a game by confirming a title menu's `NEW_GAME` action, including a queued selection from a custom screen. Read the resulting `started` state or `game.current`.
+- Inspect the full Gothic II `hitChance` array, animation fade flags and head, face and body variants for the hero and NPCs. Read menu actor equipment with configurable slot names.
+- Wait for rendered world frames, set a fixed camera and hide the native status display. Map custom font bytes with `textMap`.
+- Configure `shutdownTimeout` in the project, Studio or CLI. Timeout reports distinguish forced shutdown from a crash.
+
 ## 0.1.13 — 2026-12-26
 
 Loading screen capture and the new keyboard and console features require [GothicTest 0.1.10](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.10) or later.

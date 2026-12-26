@@ -8,7 +8,16 @@ import { inflateSync } from 'node:zlib';
 import { Connection } from '../src/transport/connection.ts';
 import { shutdown, ShutdownError } from '../src/transport/shutdown.ts';
 import { launch, waitForGame } from '../src/transport/launcher.ts';
-import { expect, Game, hooks, beforeAll, beforeEach, afterAll, afterEach } from '../src/index.ts';
+import {
+  expect,
+  Game,
+  keyboardKeys,
+  hooks,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  afterEach,
+} from '../src/index.ts';
 import { Debugger } from '../src/execution/debugger.ts';
 import { execute, runSuite } from '../src/execution/suite.ts';
 import { saveReport, serve } from '../src/studio/server.ts';
@@ -84,6 +93,119 @@ test('keyboard combinations share one command, one hold and one release', async 
     'key SHIFT+W+LEFT 1',
     'key TAB 1',
     'key UP 300',
+  ]);
+});
+
+test('all physical keys support taps, holds, chords and aliases', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, perform) => perform());
+  for (const key of keyboardKeys) {
+    await game.keyboard.down(key);
+    await game.keyboard.up(key);
+    await game.keyboard.press(key);
+  }
+  const taps = session.calls.filter((cmd) => cmd.startsWith('key '));
+  assert.equal(new Set(taps).size, 144);
+  session.calls.length = 0;
+  await game.keyboard.press(['RightCtrl', 'End', 'F']);
+  await game.keyboard.down('Numpad0');
+  await game.keyboard.up('Numpad0');
+  await game.keyboard.type('bMaRvInB');
+  assert.deepEqual(session.calls, [
+    'key SC_157+SC_207+SC_33 1',
+    'keydown SC_82',
+    'keyup SC_82',
+    ...'BMARVINB'.split('').map((k) => 'key ' + k + ' 1'),
+  ]);
+  assert.throws(() => game.keyboard.press(['Enter', 'Return']));
+  await assert.rejects(game.keyboard.type('bad\nline'));
+  await assert.rejects(game.keyboard.type('bad🙂'));
+});
+
+test('typing in the F2 console appends Unicode text without submitting it', async () => {
+  const calls = [];
+  let input = '';
+  const game = new Game(
+    async (command) => {
+      calls.push(command);
+      if (command.startsWith('type ')) input += Buffer.from(command.slice(5), 'hex').toString();
+      return { consoleOpen: true, consoleInput: input };
+    },
+    (_, perform) => perform(),
+  );
+  await game.state();
+  const text = 'sotf debug Zażółć 42! /?';
+  assert.equal((await game.keyboard.type(text)).consoleInput, text);
+  assert.ok(
+    calls.slice(1).every((command) => /^type [a-f0-9]+$/.test(command) && command.length <= 128),
+  );
+  await assert.rejects(game.keyboard.type('x'.repeat(256)));
+});
+
+test('title equipment uses configured slot names and NEW_GAME switches to gameplay', async () => {
+  const scene = {
+    world: 'TITLE',
+    actor: 'NPC',
+    armor: null,
+    x: 1,
+    y: 2,
+    z: 3,
+    melee: 'AXE',
+    slots: { OTHER: 'SWORD', ZS_SHIELD: 'BUCKLER' },
+  };
+  const world = { world: 'GAME', hero: { hitChance: [34, 28, 12, 10, 10] } };
+  const game = new Game(
+    async (command) =>
+      command === 'menu open'
+        ? { name: 'MAIN', item: 'NEW_GAME', label: 'New game', scene }
+        : { name: '', item: null, label: null, started: world },
+    (_, perform) => perform(),
+  );
+  game.menu.mapSlots({ secondSword: 'OTHER' });
+  const menu = await game.menu.open();
+  assert.deepEqual(menu.scene, { ...scene, secondSword: 'SWORD', shield: 'BUCKLER' });
+  const result = await game.menu.press('ENTER');
+  assert.equal(game.current, result.started);
+  assert.equal(game.current.hero.hitChance[0], 34);
+  assert.equal(game.menuState, undefined);
+});
+
+test('world readiness requires consecutive rendered frames independently from dxFrame', async () => {
+  const ready = [true, false, true, true, true];
+  const calls = [];
+  const game = new Game(
+    async (command) => {
+      calls.push(command);
+      if (command === 'worldready') return ready.shift() ?? false;
+      return { world: 'TEST', dxFrame: true, frame: 5 - ready.length };
+    },
+    (_, perform) => perform(),
+  );
+  await assert.rejects(game.waitForWorldReady());
+  await game.newGame();
+  const state = await game.waitForWorldReady();
+  assert.equal(state, game.current);
+  assert.equal(calls.filter((c) => c === 'advance 1').length, 4);
+  await assert.rejects(game.waitForWorldReady({ timeout: 0 }), /waitForWorldReady/);
+});
+
+test('photo camera and HUD controls use validated world coordinates', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, perform) => perform());
+  const position = { x: 1200, y: 180, z: 350 };
+  const target = { x: 1500, y: 160, z: 500 };
+  assert.throws(() => game.camera.set({ position, target: position }));
+  assert.throws(() => game.camera.set({ position, target, fov: Infinity }));
+  assert.throws(() => game.camera.set({ position, target: { ...target, z: NaN } }));
+  await game.camera.set({ position, target });
+  await game.hud.hide();
+  await game.camera.reset();
+  await game.hud.show();
+  assert.deepEqual(session.calls, [
+    'camera 1200 180 350 1500 160 500 65',
+    'hud hide',
+    'camera reset',
+    'hud show',
   ]);
 });
 
@@ -223,6 +345,10 @@ test('selecting an inventory instance uses the native cursor and querying it kee
 
 test('hero and NPC snapshots expose native slots, model channels and facing independently of the camera', async () => {
   const actor = {
+    head: 'HUM_HEAD_FIGHTER',
+    faceTex: 8,
+    bodyTex: 4,
+    hitChance: [13, 30, 32, 84, 10],
     dexterity: 25,
     twoHanded: 32,
     bow: 84,
@@ -230,8 +356,8 @@ test('hero and NPC snapshots expose native slots, model channels and facing inde
     direction: { x: 0, y: 0, z: 1 },
     slots: { ZS_LEFTHAND: 'BOW', EXTRA_MOUNT: null },
     animations: [
-      { name: 'S_RUN', layer: 1, frame: 3.5, frameCount: 20 },
-      { name: 'T_DRAW', layer: 3, frame: 0, frameCount: 12 },
+      { name: 'S_RUN', layer: 1, frame: 3.5, frameCount: 20, isFadingOut: true },
+      { name: 'T_DRAW', layer: 3, frame: 0, frameCount: 12, isFadingOut: false },
     ],
   };
   const hero = { ...actor, ranged: 'BOW', leftHand: 'BOW', rightHand: 'ARROW', weaponMode: 5 };
@@ -509,7 +635,10 @@ test('pause requires a game and root ESC resumes the existing session', async ()
   );
   await assert.rejects(game.menu.pause(), /Load/);
   const world = await game.newGame();
-  assert.deepEqual(await game.menu.pause(), title);
+  assert.deepEqual(await game.menu.pause(), {
+    ...title,
+    scene: { ...scene, melee: null, shield: null, secondSword: null, slots: {} },
+  });
   await assert.rejects(game.menu.pause(), /already/);
   assert.equal((await game.menu.press('esc')).name, '');
   assert.equal(game.menuState, undefined);
@@ -1113,6 +1242,46 @@ test('shutdown preserves the last screenshot and separates an acknowledged quit 
     },
   );
   assert.ok(cleaned);
+});
+
+test('shutdown deadline is configurable and reports a timeout separately from an access violation', async () => {
+  assert.equal(validate({}).shutdownTimeout, 8000);
+  assert.equal(validate({ shutdownTimeout: 30000 }).shutdownTimeout, 30000);
+  for (const shutdownTimeout of [0, 500, Infinity, 3000.5, '10000'])
+    assert.throws(() => validate({ shutdownTimeout }));
+  const { promise, resolve } = Promise.withResolvers();
+  let cleaned = false;
+  const connection = { request: async () => true, fail() {} };
+  await assert.rejects(
+    shutdown(
+      connection,
+      promise,
+      () => {
+        resolve(null);
+        return true;
+      },
+      async () => {
+        cleaned = true;
+      },
+      { shutdownTimeout: 10 },
+    ),
+    (error) => {
+      assert.equal(error.shutdown.timedOut, true);
+      assert.equal(error.shutdown.shutdownTimeout, 10);
+      assert.equal(error.shutdown.forced, true);
+      assert.equal(error.shutdown.quit, 'acknowledged');
+      assert.match(error.message, /timed out after 10 ms/);
+      assert.doesNotMatch(error.message, /Abnormal game exit/);
+      return true;
+    },
+  );
+  assert.ok(cleaned);
+});
+
+test('font overrides map individual bytes and preserve all other characters', () => {
+  assert.deepEqual(validate({ textMap: { 154: 'Р', 205: 'у' } }).textMap, { 154: 'Р', 205: 'у' });
+  for (const textMap of [null, [], { 256: 'A' }, { 1: 'ab' }, { '-1': 'x' }, { 2: '\n' }, { 3: 2 }])
+    assert.throws(() => validate({ textMap }));
 });
 
 test('shutdown distinguishes an observed exit, a broken pipe and a sent but unconfirmed quit', async () => {

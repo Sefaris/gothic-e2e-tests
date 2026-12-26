@@ -1,7 +1,8 @@
 import { Trade } from './trade.ts';
-import { character, gameplay } from './character.ts';
+import { character, gameplay, itemSlots } from './character.ts';
 import { bounded, identifier } from './arguments.ts';
-import { keyboardKeys, menuKeys } from './types.ts';
+import { menuKeys } from './types.ts';
+import { keyboardKey, textKey } from './keys.ts';
 import { Locator, field } from './locator.ts';
 import type {
   Dialogue,
@@ -17,6 +18,7 @@ import type {
   At,
   Awaitable,
   Character,
+  CameraOptions,
   VobState,
   GameState,
   LoadOptions,
@@ -29,14 +31,7 @@ import type {
   WaitOptions,
 } from './types.ts';
 
-const supportedKeys = new Set(keyboardKeys.map((key) => key.toUpperCase()));
 const supportedMenuKeys = new Set<string>(menuKeys);
-
-function keyboardKey(name: string) {
-  const key = identifier(name);
-  if (!supportedKeys.has(key)) throw Error('Expected supported keyboard keys');
-  return key;
-}
 
 function loadingTargets(value: LoadOptions['loadingScreenshots'] = false): number[] {
   if (typeof value === 'boolean') return value ? [0, 50, 100] : [];
@@ -150,8 +145,13 @@ export class Game {
   current?: GameState;
   /** Last menu selection. Cleared when entering or resuming gameplay. */
   menuState?: MenuState;
+  private sceneSlots = { secondSword: 'ZS_SWORD_LEFT', shield: 'ZS_SHIELD' };
   /** Inspect the title screen, pause menu or in-game journal. */
   readonly menu: TitleMenu = {
+    mapSlots: ({ secondSword, shield }) => {
+      if (secondSword !== undefined) this.sceneSlots.secondSword = identifier(secondSword);
+      if (shield !== undefined) this.sceneSlots.shield = identifier(shield);
+    },
     open: () => this.menuCommand('open'),
     pause: () => this.menuCommand('pause'),
     escape: () => this.menuCommand('escape'),
@@ -197,6 +197,11 @@ export class Game {
       )
         throw Error('Invalid menu state from GothicTest.dll');
       if (!reply.name) {
+        if ('started' in reply && !this.current && reply.item === null && reply.label === null) {
+          this.loadingImages = [];
+          const started = this.acceptState(reply.started, command);
+          return { name: '', item: null, label: null, started };
+        }
         if (!this.current || operation !== 'ESC' || reply.item !== null || reply.label !== null)
           throw Error('Invalid menu state from GothicTest.dll');
         delete this.menuState;
@@ -241,7 +246,14 @@ export class Game {
           ![scene.x, scene.y, scene.z].every(Number.isFinite)
         )
           throw Error('Invalid menu scene from GothicTest.dll');
+        const slots = itemSlots('slots' in scene ? scene.slots : undefined);
+        const melee = 'melee' in scene ? scene.melee : null;
+        if (melee !== null && typeof melee !== 'string') throw Error('Invalid menu scene weapon');
         menu.scene = {
+          slots,
+          melee,
+          secondSword: slots[this.sceneSlots.secondSword] ?? null,
+          shield: slots[this.sceneSlots.shield] ?? null,
           world: scene.world,
           actor: scene.actor,
           armor: scene.armor,
@@ -263,6 +275,23 @@ export class Game {
   };
   /** Simulate keyboard input for a fixed number of frames. */
   readonly keyboard: Keyboard = {
+    type: async (text) => {
+      if (typeof text !== 'string' || !text || /[\p{Cc}\p{Cs}]/u.test(text))
+        throw TypeError('Expected a non-empty line of printable text');
+      if (this.current?.consoleOpen) {
+        const bytes = Buffer.from(text, 'utf8');
+        if (bytes.length > 255) throw RangeError('Console text exceeds 255 UTF-8 bytes');
+        const parts = text.match(/.{1,14}/gsu)!;
+        let state = this.current;
+        for (const part of parts)
+          state = await this.action('type ' + Buffer.from(part, 'utf8').toString('hex'));
+        return state;
+      }
+      const keys = Array.from(text, textKey);
+      let state = await this.press(keys[0]!);
+      for (const key of keys.slice(1)) state = await this.press(key);
+      return state;
+    },
     press: this.press,
     down: (key) => this.action('keydown ' + keyboardKey(key)),
     up: (key) => this.action('keyup ' + keyboardKey(key)),
@@ -280,6 +309,60 @@ export class Game {
     click: (button, { frames = 1 } = {}) =>
       this.action('key ' + buttonCode(button) + ' ' + bounded(frames, 300)),
   };
+  /** Override the world camera during rendering until reset or a new load. Each call advances one tick. */
+  readonly camera = {
+    /** Fix the camera in world coordinates without moving the player. */
+    set: ({ position, target, fov = 65 }: CameraOptions) => {
+      const coordinates = [position.x, position.y, position.z, target.x, target.y, target.z];
+      if (coordinates.some((value) => !Number.isFinite(value) || Math.abs(value) > 1000000))
+        throw RangeError('Invalid camera coordinates');
+      if (
+        Math.fround(position.x) === Math.fround(target.x) &&
+        Math.fround(position.z) === Math.fround(target.z)
+      )
+        throw RangeError('Camera target must differ horizontally from the position');
+      if (!Number.isFinite(fov) || fov < 15 || fov > 110)
+        throw RangeError('Expected horizontal FOV 15..110');
+      return this.action(
+        'camera ' + [...coordinates, fov].map((v) => Number(v.toPrecision(9))).join(' '),
+      );
+    },
+    /** Return control to the active game camera. */
+    reset: () => this.action('camera reset'),
+  };
+  /** Control the native player status display during gameplay. Custom plugin overlays may draw independently. */
+  readonly hud = {
+    /** Suppress player status while rendering. */
+    hide: () => this.action('hud hide'),
+    /** Restore the game's own HUD policy. */
+    show: () => this.action('hud show'),
+  };
+  /** Wait for consecutive world renders with no load screen. DX11 also requires presentation. */
+  async waitForWorldReady({
+    stableFrames = 3,
+    timeout = 30000,
+    maxFrames = 3000,
+    name = 'waitForWorldReady',
+  }: WaitOptions & {
+    /** Number of consecutive ready frames required. Defaults to three. */
+    stableFrames?: number;
+  } = {}): Promise<GameState> {
+    bounded(stableFrames, 100000);
+    if (!this.current || this.menuState) throw Error('Wait for a world during gameplay');
+    let consecutive = 0;
+    await this.poll(
+      name,
+      async () => {
+        const ready = await this.request('worldready');
+        if (typeof ready !== 'boolean') throw Error('Invalid world readiness response');
+        consecutive = ready ? consecutive + 1 : 0;
+        return consecutive;
+      },
+      (count) => count >= stableFrames,
+      { timeout, maxFrames },
+    );
+    return this.current;
+  }
   /** Query and move the hero's inventory cursor. */
   readonly inventory: Inventory = {
     selected: () =>
@@ -365,6 +448,9 @@ export class Game {
     const limit = 'alphaLimitReached' in state ? state.alphaLimitReached : null;
     const mode = 'game_testmode' in state ? state.game_testmode : null;
     const consoleOpen = 'consoleOpen' in state ? state.consoleOpen : null;
+    const consoleInput = 'consoleInput' in state ? state.consoleInput : null;
+    if (consoleInput !== null && typeof consoleInput !== 'string')
+      throw Error('Invalid console input');
     if (mode !== null && (typeof mode !== 'number' || !Number.isSafeInteger(mode)))
       throw Error('Invalid game_testmode');
     if (consoleOpen !== null && typeof consoleOpen !== 'boolean')
@@ -381,6 +467,7 @@ export class Game {
       game_testmode: mode,
       testMode: mode === null ? null : mode !== 0,
       consoleOpen,
+      consoleInput,
       numAlphaPolys: count,
       alphaLimitReached: limit,
     });

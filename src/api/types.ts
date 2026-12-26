@@ -3,6 +3,8 @@ import type { GameLanguage, Language, Localized } from '../i18n/index.ts';
 import type { mock } from 'node:test';
 import type { Locator } from './locator.ts';
 import type { Game } from './game.ts';
+import type { Key } from './keys.ts';
+export { keyboardKeys, type Key } from './keys.ts';
 
 /** A named world object sampled on the current frame. */
 export interface VobState {
@@ -36,10 +38,30 @@ export interface CharacterAnimation {
   readonly frame: number;
   /** Number of frames in the animation prototype. */
   readonly frameCount: number;
+  /** True while this channel is blending out. Null on older bridges. */
+  readonly isFadingOut: boolean | null;
+}
+
+/** A fixed world-space camera for screenshots and recording. */
+export interface CameraOptions {
+  /** Camera origin in world coordinates. */
+  position: Direction;
+  /** Point the camera should face. Must differ horizontally from the origin. */
+  target: Direction;
+  /** Horizontal field of view in degrees, from 15 through 110. Defaults to 65. */
+  fov?: number;
 }
 
 /** A hero or NPC snapshot. Coordinates use the active world's engine units. */
 export interface Character {
+  /** Native Gothic II hit chances, starting with unarmed combat. Empty in Gothic I or on older bridges. */
+  readonly hitChance: readonly number[];
+  /** Head visual name, or null if unavailable. */
+  readonly head: string | null;
+  /** Face texture variant, or null if unavailable. */
+  readonly faceTex: number | null;
+  /** Body texture variant, or null if unavailable. */
+  readonly bodyTex: number | null;
   /** Current hit points. Compare with maxHp after healing or damage. */
   readonly hp: number;
   /** Hit point cap from the character’s current attributes. */
@@ -149,6 +171,8 @@ export interface GameState {
   readonly testMode: boolean | null;
   /** Whether the active ZenGin console is visible. Null on older bridges. */
   readonly consoleOpen: boolean | null;
+  /** Current F2 edit buffer, or null if hidden or unavailable. */
+  readonly consoleInput: string | null;
   /** Active merchant window. Returns null during ordinary dialogue. */
   readonly trade: 'barter' | 'gold' | null;
   /** Whether a conversation is in progress, including speech and merchant interactions. */
@@ -184,49 +208,6 @@ export interface WaitOptions {
   /** Step label for game.waitFor in Studio and the HTML report. */
   name?: string;
 }
-
-/** Supported physical keys in their canonical spelling. */
-export const keyboardKeys = [
-  'W',
-  'X',
-  'A',
-  'S',
-  'D',
-  'E',
-  'Q',
-  'R',
-  'I',
-  'L',
-  'M',
-  'B',
-  'C',
-  'V',
-  'N',
-  'U',
-  'J',
-  'Up',
-  'Down',
-  'Left',
-  'Right',
-  'Enter',
-  'Tab',
-  'Space',
-  'Backspace',
-  'Escape',
-  'Insert',
-  'Ctrl',
-  'Shift',
-  'Alt',
-  'F2',
-  'F7',
-  '1',
-  '2',
-  '3',
-  '4',
-] as const;
-
-/** Keys accepted by the native input adapter. Bindings depend on the game profile. */
-export type Key = (typeof keyboardKeys)[number];
 
 /** Add a parent key to the supported nested paths of its value. */
 type Append<K extends string, T> = K | `${K}.${Path<T>}`;
@@ -295,6 +276,8 @@ export interface JournalMenuState {
 
 /** Native title, pause or journal menu selection. */
 export interface MenuState {
+  /** Initial world state when a title menu action started a new game. */
+  started?: GameState;
   /** Menu script symbol such as MENU_MAIN, or an empty string after resuming. */
   name: string;
   /** Native in-game menu mode. Absent after closing a menu and on older bridges. */
@@ -315,6 +298,14 @@ export interface MenuState {
     actor: string;
     /** Equipped armor instance, or null when unequipped. */
     armor: string | null;
+    /** Equipped melee weapon, if any. */
+    melee: string | null;
+    /** Item instance names keyed by the actor's model slots. */
+    slots: Readonly<Record<string, string | null>>;
+    /** Item in the configured second sword slot. */
+    secondSword: string | null;
+    /** Item in the configured shield slot. */
+    shield: string | null;
     /** Horizontal engine coordinate in centimeters. */
     x: number;
     /** Height in centimeters. */
@@ -353,6 +344,13 @@ export type MenuKey = (typeof menuKeys)[number] | Lowercase<(typeof menuKeys)[nu
 
 /** Navigate the title menu, pause menu or journal. */
 export interface TitleMenu {
+  /** Map equipment roles to your mod's model slots before inspecting a scene. */
+  mapSlots(names: {
+    /** Secondary weapon mount. Defaults to ZS_SWORD_LEFT. */
+    secondSword?: string;
+    /** Shield mount. Defaults to ZS_SHIELD. */
+    shield?: string;
+  }): void;
   /** Render the title screen in a fresh session. */
   open(): Promise<MenuState>;
   /** Force the in-game pause menu. Use escape() to let the game choose its mode. */
@@ -369,6 +367,8 @@ export interface TitleMenu {
 
 /** Input is held for rendered game frames, independently of desktop focus. */
 export interface Keyboard {
+  /** Type gameplay keys or append a line of text in the visible F2 console. Press Enter separately to submit. */
+  type(text: string): Promise<GameState>;
   /** Hold a key until up(), including across commands. Advances one tick. */
   down(key: Key | Uppercase<Key>): Promise<GameState>;
   /** Release one held key and advance one tick. */

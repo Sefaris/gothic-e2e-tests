@@ -2,6 +2,18 @@ import { describe, test } from '../src/index.ts';
 import { strict as assert } from 'node:assert';
 
 describe('Title screen', () => {
+  test('start a new game from the stock title menu', async ({ game, engine }) => {
+    const menu = await game.menu.open();
+    assert.equal(menu.item, 'MENUITEM_MAIN_NEWGAME');
+    const { started } = await game.menu.press('ENTER');
+    assert.ok(started);
+    assert.equal(started, game.current);
+    const { hero } = await game.waitForWorldReady();
+    assert.equal(hero.hitChance.length, engine === 'g2' ? 5 : 0);
+    assert.ok(hero.animations.every((animation) => typeof animation.isFadingOut === 'boolean'));
+    await game.screenshot('Opening scene');
+  });
+
   test('inspect the menu without loading a world', async ({ game, engine }) => {
     const first = await game.menu.open();
     assert.equal(first.name, 'MENU_MAIN');

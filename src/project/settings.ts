@@ -33,6 +33,8 @@ export interface ProjectSettings {
   language: Language;
   /** Game text encoding override. Auto reads the Union language from SystemPack.ini. */
   gameLanguage: GameLanguage;
+  /** Decimal game font byte to Unicode character overrides for displayed text. */
+  textMap: Record<string, string>;
   /** Game installation root containing System and Data. */
   game: string;
   /** Select an edition or detect it from the installed executables. */
@@ -51,6 +53,8 @@ export interface ProjectSettings {
   out: string;
   /** Startup and world loading timeout in milliseconds, from 1000 to 1800000. Defaults to 90000. */
   timeout: number;
+  /** Time allowed for process exit after the quit handshake, in milliseconds. Defaults to 8000. */
+  shutdownTimeout: number;
   /** Studio launch mode. CLI test runs default to headless. */
   mode: 'window' | 'headless';
   /** Select automatic capture, explicit captures, failures or no images. */
@@ -66,6 +70,7 @@ export interface ProjectSettings {
 export const standard: ProjectSettings = {
   language: 'en',
   gameLanguage: 'auto',
+  textMap: {},
   engine: 'auto',
   resolution: '640x480',
   renderer: 'auto',
@@ -75,6 +80,7 @@ export const standard: ProjectSettings = {
   slot: 1,
   out: 'gothic-results',
   timeout: 90000,
+  shutdownTimeout: 8000,
   mode: 'window',
   screenshots: 'auto',
   skipDialogs: true,
@@ -107,6 +113,25 @@ export function validate(data: unknown): ProjectSettings {
   if (!Number.isInteger(s.slot) || s.slot < 1 || s.slot > 20) throw Error(t.badSlot);
   if (!Number.isInteger(s.timeout) || s.timeout < 1000 || s.timeout > 1800000)
     throw Error(t.badTimeout);
+  if (
+    !Number.isInteger(s.shutdownTimeout) ||
+    s.shutdownTimeout < 1000 ||
+    s.shutdownTimeout > 1800000
+  )
+    throw Error(t.badOptions + ' shutdownTimeout (1000..1800000 ms)');
+  if (
+    !s.textMap ||
+    typeof s.textMap !== 'object' ||
+    Array.isArray(s.textMap) ||
+    Object.entries(s.textMap).some(
+      ([byte, char]) =>
+        !/^[1-9]\d{0,2}$/.test(byte) ||
+        Number(byte) > 255 ||
+        typeof char !== 'string' ||
+        !/^[^\p{Cc}\p{Cs}]$/u.test(char),
+    )
+  )
+    throw Error(t.badOptions + ' textMap (1..255 → Unicode)');
   if (!Number.isInteger(s.timeMultiplier) || s.timeMultiplier < 1 || s.timeMultiplier > 8)
     throw Error(t.badSpeed);
   if (

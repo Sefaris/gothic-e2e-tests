@@ -50,6 +50,8 @@ export const en = {
   pickOutput: 'Choose report folder',
   studioMode: 'Studio mode',
   timeout: 'Startup and load timeout (s)',
+  shutdownTimeout: 'Game shutdown timeout (s)',
+  shutdownTimeoutMs: 'Game shutdown timeout (ms)',
   speedHint: 'Shared by run, debug and play',
   speed: 'Playback speed',
   default: 'default',

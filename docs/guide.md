@@ -169,7 +169,20 @@ test('title screen', async ({ game }) => {
 });
 ```
 
-Menu operations return the active menu symbol `name`, selected script symbol `item` and localized `label`. The latter two can be null. `game.menuState` holds the last selection. `game.current` remains undefined. Use UP or DOWN to move, ENTER for a scripted submenu or Back item and ESC for the parent. ENTER rejects terminal actions such as starting a game, loading a save, playing a movie or quitting. Use `game.menu.advance(1)` through `game.menu.advance(300)` for extra menu frames. No world is needed for manual or automatic PNGs. End the test here or call `game.newGame()` or `game.load()` to continue into gameplay.
+Menu operations return the active menu symbol `name`, selected script symbol `item` and localized `label`. The latter two can be null. `game.menuState` holds the last selection. Use UP or DOWN to send one event through the menu's native handler, ENTER for a submenu, Back or a title screen's new game action and ESC for the parent. Loading a save, playing a movie and quitting via ENTER are unsupported. Use `game.menu.advance(1)` through `game.menu.advance(300)` for extra menu frames. You can capture PNGs throughout.
+
+For a mod that opens a character selection screen, follow its menu path. When the menu issues `NEW_GAME`, the result has an empty name and a `started` snapshot. The runner sets `game.current` and clears `game.menuState`. Calling `game.newGame()` directly bypasses the selection. On the stock menu the first ENTER can start the game immediately.
+
+```ts
+await game.menu.open();
+await game.menu.press('ENTER'); // Open this mod's selector.
+await game.menu.press('DOWN');
+const result = await game.menu.press('ENTER');
+assert.ok(result.started);
+assert.equal(result.started.hero.hitChance[1], 15);
+```
+
+In a menu scene, read `scene.melee` and `scene.slots` for the actor's equipped weapon and model slots. By default `scene.shield` and `scene.secondSword` read `ZS_SHIELD` and `ZS_SWORD_LEFT`. Supply your own mount names before opening the menu with `game.menu.mapSlots({ secondSword: 'ZS_OFFHAND', shield: 'ZS_BACK' })`. Empty or missing roles return null.
 
 After `game.load()` or `game.newGame()`, use `await game.menu.pause()` to inspect the in-game menu. Close dialogue and inventory first. Use the same navigation and screenshot commands. ESC returns from a submenu. At the pause root, `await game.menu.press('ESC')` returns an empty name and clears `game.menuState`. The current world stays loaded. When the menu has a world and an actor, the optional `scene` field reports the world, actor instance, armor and coordinates in centimeters. UP and DOWN hold the key during the rendered frames, so you can also check whether the actor moved. Resume before sending gameplay commands.
 
@@ -231,6 +244,36 @@ UP and DOWN move between tabs, move through a list or scroll the open text. ENTE
 Read `game.menuState?.journal` or the latest command result. The `tab` is `active`, `completed`, `failed` or `notes`. The `focus` is `tabs`, `list` or `content`. The selection includes the topic count, zero-based `index`, localized `title` and full `content`. The last three fields are null on an empty tab. Use `game.journal.topics().value()` before opening the menu to compare the displayed selection with the underlying quest log.
 
 ## Inspect game state
+
+For both the hero and NPCs, inspect `head`, `faceTex`, `bodyTex` and `animations[i].isFadingOut`. Older bridges return null for missing readings. Gothic II exposes `hitChance` in native order starting with unarmed, then one-handed, two-handed, bow and crossbow. Gothic I and older bridges return an empty array.
+
+### Wait for a rendered world and frame a shot
+
+`await game.waitForWorldReady()` checks three consecutive renders of the active game world without a load screen or pause. With GD3D11 it requires a DXGI presentation. When a frame is captured, the bridge waits for its GPU copy to complete. A renderer or plugin can still draw its own overlay or stream assets after presenting the world. You can adjust `stableFrames`, `timeout` in milliseconds and `maxFrames`. The initial check uses the last rendered frame. Each retry advances one tick.
+
+```ts
+await game.waitForWorldReady({ stableFrames: 5, timeout: 30000 });
+try {
+  await game.camera.set({
+    position: { x: 1200, y: 180, z: 350 },
+    target: { x: 1500, y: 160, z: 500 },
+    fov: 65,
+  });
+  await game.hud.hide();
+  await game.screenshot('Harbour');
+} finally {
+  await game.camera.reset();
+  await game.hud.show();
+}
+```
+
+Each camera or HUD command advances one tick. The camera overrides only the world render. Both settings reset on load. The horizontal field of view accepts 15–110 degrees and defaults to 65. Choose a target with a different X or Z. HUD control affects the native player status display. Plugins can draw independent overlays.
+
+### Configure custom fonts and shutdown
+
+Set `"textMap": { "154": "Р", "205": "у" }` in the local config to replace individual font bytes with Unicode characters in menu labels, choices, journal entries and HUD text. Supply decimal byte keys from 1 through 255. Unmapped spans use the game code page. Script and item identifiers stay unchanged.
+
+Set `"shutdownTimeout": 30000` or pass `--shutdown-timeout 30000` to allow 30 seconds for exit after the quit handshake. The default is 8000 ms. Studio shows seconds. A timeout sets `shutdown.timedOut` and reports the limit separately from the exit code. `forced` indicates whether the runner requested termination successfully.
 
 | Operation                              | Result                                                                                                                         |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -305,6 +348,21 @@ await expect(game.item(currency)).toBe(count);
 Saving returns a game snapshot and keeps the frame counter. Loading resets the counter and waits for the world to be ready. A save persists on disk across runs.
 
 ## Control the game
+
+Import `keyboardKeys` for all physical key names and aliases. Examples include `F`, `End`, `F1` through `F15`, `RightCtrl`, `Numpad0`, `NumpadEnter`, `Home`, `PageDown`, `Delete` and `Backslash`. The same names work for taps, chords and holds. These events stay inside Gothic.
+
+```ts
+await game.keyboard.press('B');
+await game.keyboard.type('marvin');
+await game.keyboard.press('B');
+const state = await game.keyboard.press('F2');
+assert.ok(state.consoleOpen);
+const typed = await game.keyboard.type('toggle time');
+assert.equal(typed.consoleInput, 'toggle time');
+await game.keyboard.press('Enter');
+```
+
+Outside F2, `type` sends physical keys for letters, digits, spaces and US punctuation. Letter case is ignored for gameplay codes. In the visible console, it appends text in the game's code page without submitting. Use one printable line, up to 255 UTF-8 bytes per call and 255 encoded bytes for the entire console line.
 
 Held keys, the X key, mouse movement and buttons, and inventory selection require runner 0.1.10 and GothicTest 0.1.7 or later.
 

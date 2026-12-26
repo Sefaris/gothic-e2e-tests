@@ -12,6 +12,7 @@ function validAnimation(value: CharacterAnimation) {
     typeof value.name === 'string' &&
     Number.isSafeInteger(value.layer) &&
     Number.isFinite(value.frame) &&
+    (value.isFadingOut === undefined || typeof value.isFadingOut === 'boolean') &&
     Number.isSafeInteger(value.frameCount) &&
     value.frameCount >= 0
   );
@@ -27,10 +28,7 @@ function item(value: string | null = null) {
   return value;
 }
 
-// Protocol 1 bridges predating these fields omit them entirely.
-export function character<T extends Character>(actor: T): T {
-  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) throw Error('Invalid character');
-  const { animations = [], slots = {} } = actor;
+export function itemSlots(slots: unknown = {}) {
   if (
     !slots ||
     typeof slots !== 'object' ||
@@ -38,12 +36,25 @@ export function character<T extends Character>(actor: T): T {
     Object.values(slots).some((value) => value !== null && typeof value !== 'string')
   )
     throw Error('Invalid character slots');
+  return slots as Readonly<Record<string, string | null>>;
+}
+
+// Protocol 1 bridges predating these fields omit them entirely.
+export function character<T extends Character>(actor: T): T {
+  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) throw Error('Invalid character');
+  const { animations = [], hitChance = [] } = actor;
+  if (!Array.isArray(hitChance) || !hitChance.every(Number.isSafeInteger))
+    throw Error('Invalid character hitChance');
   if (!Array.isArray(animations) || !animations.every(validAnimation))
     throw Error('Invalid character animations');
   return {
     ...actor,
-    animations,
-    slots,
+    animations: animations.map((value) => ({ ...value, isFadingOut: value.isFadingOut ?? null })),
+    hitChance,
+    head: item(actor.head),
+    faceTex: integer(actor.faceTex),
+    bodyTex: integer(actor.bodyTex),
+    slots: itemSlots(actor.slots),
     direction: direction(actor.direction),
     dexterity: integer(actor.dexterity),
     twoHanded: integer(actor.twoHanded),

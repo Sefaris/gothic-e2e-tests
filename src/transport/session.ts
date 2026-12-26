@@ -24,6 +24,8 @@ export interface LaunchOptions {
   profile: string;
   headed: boolean;
   timeout: number;
+  shutdownTimeout?: number;
+  textMap?: Record<string, string>;
   screenshots: Capture;
   timeMultiplier: number;
   debug?: { stopped: boolean };

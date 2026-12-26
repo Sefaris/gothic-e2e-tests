@@ -23,7 +23,7 @@ npx @sefaris/gothic-e2e-tests init
 With a local release archive, install the package first.
 
 ```powershell
-npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.13.tgz
+npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.14.tgz
 npx gothic-test init
 ```
 
@@ -127,7 +127,8 @@ Example configuration
 - Select the edition in Studio or use `--engine auto|g1|g2`. Auto prefers `Gothic2.exe` if both games are present. Classic uses `GothicMod.exe` when installed and otherwise tries `Gothic.exe`.
 - Headless mode silences the game and skips video playback. Windowed tests use the game's audio settings.
 - In Studio **Settings**, choose the [renderer](docs/guide.md#run-without-gd3d11) and whether to [run multiple games](docs/guide.md#run-multiple-games). Use `--no-dx11` to skip GD3D11, `--alt-renderer` for LegacyAltRenderer (DX9 by default), `--renderer vulkan` to choose another backend and `--multiprocess` for concurrent sessions on separate copies. Optional components download on first use.
-- Hold several keys together with `await game.press(['Ctrl', 'Up'], { frames: 6 })` or `game.keyboard.press()`. See the [keyboard example](docs/guide.md#control-the-game).
+- Hold several keys together with `await game.press(['Ctrl', 'Up'], { frames: 6 })` or `game.keyboard.press()`. With GothicTest 0.1.11, use all 144 physical keys or [type in the F2 console](docs/guide.md#control-the-game).
+- [Start a new game from the title menu](docs/guide.md#test-the-title-menu), inspect character and menu equipment, [wait for world renders and control the camera](docs/guide.md#wait-for-a-rendered-world-and-frame-a-shot).
 - Interface languages are English, German, Polish and Russian (`en`, `de`, `pl`, `ru`). Use `--game-language` to override text decoding independently.
 - Default game resolution is `640x480` in both modes. Choose a preset in Studio or use `--resolution 1280x720` to override it once. Custom dimensions range from 640×480 to 5120×2880. The runner temporarily applies the display overrides to GD3D11 during startup.
 - Playback in a visible window ranges from 1× to 8×. Headless runs omit frame pacing. The startup and load timeout is in milliseconds.

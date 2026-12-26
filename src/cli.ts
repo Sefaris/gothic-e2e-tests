@@ -43,6 +43,7 @@ gothic-test test [file|directory]
   --skip-dialogs | --full-dialogs
   --resolution <WxH>          ${t.resolution} (640x480)
   --time-multiplier <1-8>     ${t.cliSpeed} (--speed)
+  --shutdown-timeout <ms>     ${t.shutdownTimeoutMs}
   --reuse-game | --isolate    ${t.cliReuse}
   --grep <text>               ${t.cliGrep}
   --screenshots all|manual|failure|off
@@ -106,6 +107,7 @@ export async function runCli(
       'multi-process': { type: 'boolean' },
       'single-process': { type: 'boolean' },
       'time-multiplier': { type: 'string' },
+      'shutdown-timeout': { type: 'string' },
       speed: { type: 'string' },
       'reuse-game': { type: 'boolean' },
       isolate: { type: 'boolean' },
@@ -218,6 +220,7 @@ export async function runCli(
     profile: values.profile ?? saved.profile,
     slot: Number(values.slot ?? process.env.GOTHIC_TEST_SLOT ?? saved.slot),
     timeMultiplier: Number(values['time-multiplier'] ?? values.speed ?? saved.timeMultiplier),
+    shutdownTimeout: Number(values['shutdown-timeout'] ?? saved.shutdownTimeout),
     reuseGame: values.isolate ? false : (values['reuse-game'] ?? saved.reuseGame),
     out: values.out === undefined ? saved.out : resolve(values.out),
     mode: values.headed ? 'window' : values.headless || !ui ? 'headless' : saved.mode,

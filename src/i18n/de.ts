@@ -53,6 +53,8 @@ export const de = {
   pickOutput: 'Berichtsordner wählen',
   studioMode: 'Studio-Modus',
   timeout: 'Zeitlimit für Start und Laden (s)',
+  shutdownTimeout: 'Zeitlimit für das Beenden des Spiels (s)',
+  shutdownTimeoutMs: 'Zeitlimit für das Beenden des Spiels (ms)',
   speedHint: 'Gilt für Test, Debugging und Spielübernahme',
   speed: 'Testgeschwindigkeit',
   default: 'Standard',
