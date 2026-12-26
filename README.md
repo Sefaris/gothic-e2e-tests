@@ -23,7 +23,7 @@ npx @sefaris/gothic-e2e-tests init
 With a local release archive, install the package first.
 
 ```powershell
-npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.11.tgz
+npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.12.tgz
 npx gothic-test init
 ```
 

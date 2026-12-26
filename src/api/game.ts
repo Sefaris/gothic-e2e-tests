@@ -243,10 +243,14 @@ export class Game {
     down: (key) => this.action('keydown ' + keyboardKey(key)),
     up: (key) => this.action('keyup ' + keyboardKey(key)),
   };
-  /** Relative movement and mouse buttons within the game. */
+  /** Relative movement, wheel and mouse buttons within the game. */
   readonly mouse: Mouse = {
     move: (dx, dy) =>
       this.action('mousemove ' + bounded(dx, 32767, -32768) + ' ' + bounded(dy, 32767, -32768)),
+    wheel: (direction) => {
+      if (direction !== 'up' && direction !== 'down') throw Error('Expected up or down');
+      return this.action('mousewheel ' + direction.toUpperCase());
+    },
     down: (button) => this.action('keydown ' + buttonCode(button)),
     up: (button) => this.action('keyup ' + buttonCode(button)),
     click: (button, { frames = 1 } = {}) =>

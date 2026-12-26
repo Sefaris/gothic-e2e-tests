@@ -90,6 +90,7 @@ Each failed read advances the game one frame. The default limits are 3000 ms and
 | `keyboard.press(keys, { frames })`, `press(keys, { frames })`                   | Hold a key or a nonempty array of distinct keys together for 1–300 ticks (default 1), then release them for one tick.                  |
 | `keyboard.down(key)`, `keyboard.up(key)`                                        | Hold a key across commands or release it. Each call advances one tick.                                                                 |
 | `mouse.move(dx, dy)`                                                            | Supply signed integer deltas (−32768…32767) for one render to ZenGin. The desktop pointer stays in place.                              |
+| `mouse.wheel(direction)`                                                        | Scroll one notch `'up'` or `'down'` during gameplay and advance one tick. Requires runner 0.1.12 and GothicTest 0.1.9 or later.        |
 | `mouse.down(button?)`, `mouse.up(button?)`, `mouse.click(button?, { frames }?)` | Use `'left'` (default), `'middle'` or `'right'`. Timing matches keyboard down, up and press.                                           |
 | `inventory.selected()`                                                          | Read the highlighted item instance without advancing time. Returns `null` when closed, empty or in dialogue.                           |
 | `inventory.select(instance)`                                                    | Highlight an owned item in the open inventory and advance one tick. Returns game state. Using the item is a separate action.           |
@@ -128,7 +129,7 @@ console.log(before.frame, after.frame, after.choices);
 - `hero.leftHand` and `hero.rightHand` show actual items, including ammunition. `hero.ranged` also follows a drawn bow or crossbow. `hero.melee` keeps its previous equipment-slot meaning and can become `null` on draw. `hero.weaponMode` is the native number (0 sheathed, 5 bow, 6 crossbow).
 - `trade` is null until a merchant window opens. Narrow the inspected offer by `mode` before accessing barter trays.
 
-Native Esc, menu wheel events, held keys, mouse input, the X key, inventory selection, character readings and alpha statistics require runner 0.1.10 and [GothicTest 0.1.7](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.7) or later. With GothicTest 0.1.6 and earlier, missing scalar readings and vectors default to `null`, animations to `[]` and slots to `{}`. An unsupported command reports a bridge update error.
+Native Esc, menu wheel events, held keys, mouse movement and buttons, the X key, inventory selection, character readings and alpha statistics require runner 0.1.10 and [GothicTest 0.1.7](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.7) or later. Gameplay wheel input requires runner 0.1.12 and [GothicTest 0.1.9](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.9) or later. With GothicTest 0.1.6 and earlier, missing scalar readings and vectors default to `null`, animations to `[]` and slots to `{}`. An unsupported command reports a bridge update error.
 
 ## Trading
 

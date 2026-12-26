@@ -124,6 +124,28 @@ test('held keys and mouse buttons span gameplay commands and use distinct input 
   ]);
 });
 
+test('gameplay wheel sends one notch at the current pointer without opening a native menu', async () => {
+  const session = mock();
+  const game = new Game(session.request, (_, perform) => perform());
+  await game.newGame();
+  await game.mouse.move(90, -45);
+  await game.mouse.click();
+  const state = await game.mouse.wheel('down');
+  assert.equal(state, game.current);
+  await game.mouse.wheel('up');
+  await game.mouse.click('right');
+  for (const invalid of [undefined, 0, 'left', 'WHEELUP', 'up 2', 'down\nquit'])
+    assert.throws(() => game.mouse.wheel(invalid), /Expected up or down/);
+  assert.deepEqual(session.calls, [
+    'newgame',
+    'mousemove 90 -45',
+    'key MOUSE_LEFT 1',
+    'mousewheel DOWN',
+    'mousewheel UP',
+    'key MOUSE_RIGHT 1',
+  ]);
+});
+
 test('selecting an inventory instance uses the native cursor and querying it keeps the frame', async () => {
   const calls = [];
   let selected = null;
@@ -350,6 +372,7 @@ test('unsupported menu, save and VOB commands explain how to update the bridge',
     ['menu pause', (game) => game.menu.pause(), /menu support/],
     ['menu escape', (game) => game.menu.escape(), /native Esc menu support/],
     ['menu journal', (game) => game.menu.journal(), /journal navigation/],
+    ['mousewheel DOWN', (game) => game.mouse.wheel('down'), /Update GothicTest.dll to 0\.1\.9/],
     [
       'menu WHEELDOWN',
       async (game) => {

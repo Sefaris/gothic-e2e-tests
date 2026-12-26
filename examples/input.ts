@@ -20,6 +20,9 @@ test('Read the inventory cursor and hold a modifier across steps', async ({ game
   try {
     await game.press('W', { frames: 8 });
     await game.mouse.move(12, -3);
+    const before = await game.mouse.wheel('down');
+    const after = await game.mouse.wheel('up');
+    assert.equal(after.frame, before.frame + 1);
     const state = await game.advance(6);
     assert.ok(state.hero.direction && state.cameraDirection);
     assert.equal(await modelFrame.value(), state.hero.animations[0]?.frame);

@@ -230,6 +230,13 @@ export async function execute(
           throw Error('Update GothicTest.dll for native Esc menu support', { cause: error });
         if (unsupportedMenu && (command === 'menu WHEELUP' || command === 'menu WHEELDOWN'))
           throw Error('Update GothicTest.dll for mouse wheel support in menus', { cause: error });
+        if (unsupported && command.startsWith('mousewheel '))
+          throw Error(
+            'Update GothicTest.dll to 0.1.9 or later for mouse wheel input during gameplay',
+            {
+              cause: error,
+            },
+          );
         if (['menu journal', 'menu LEFT', 'menu RIGHT'].includes(command) && unsupportedMenu)
           throw Error('Update GothicTest.dll for journal navigation and LEFT/RIGHT menu support', {
             cause: error,

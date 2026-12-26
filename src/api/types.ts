@@ -377,6 +377,8 @@ export type MouseButton = 'left' | 'middle' | 'right';
 export interface Mouse {
   /** Send signed relative motion for one game render. Each delta is an integer from -32768 to 32767. */
   move(dx: number, dy: number): Promise<GameState>;
+  /** Scroll one notch at the current in-game pointer and advance one tick. For native menus use menu.press(). */
+  wheel(direction: 'up' | 'down'): Promise<GameState>;
   /** Hold the button (default left) and advance one tick. */
   down(button?: MouseButton): Promise<GameState>;
   /** Release the button (default left) and advance one tick. */

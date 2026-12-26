@@ -283,7 +283,7 @@ Saving returns a game snapshot and keeps the frame counter. Loading resets the c
 
 ## Control the game
 
-The following extended input and inventory commands require runner 0.1.10 and GothicTest 0.1.7 or later.
+Held keys, the X key, mouse movement and buttons, and inventory selection require runner 0.1.10 and GothicTest 0.1.7 or later.
 
 Use `await game.keyboard.press('X')` for the physical X key. Check the profile binding before asserting sneaking. To keep a key down across several actions, release it in `finally`. This example assumes a drawn bow, Gothic I controls and the stock aim and reload animation names.
 
@@ -305,6 +305,18 @@ try {
 ```
 
 Each down or up advances one tick. A duplicate down, a press of an already held key or an unmatched up fails. Release held inputs before entering menus. Starting or loading a world clears holds. Mouse buttons follow the same rules. Use `await game.mouse.click('right')` for a single right click. Relative mouse deltas go through the engine, so sensitivity and mods can affect the result. Check `cameraDirection` separately from `hero.direction`.
+
+To scroll a custom panel during gameplay, use runner 0.1.12 and GothicTest 0.1.9 or later. Each panel controls its pointer's starting position and the meaning of each button. If the pointer starts at the center of a 1280 × 720 frame and moves in pixels, the following move points at (730, 180).
+
+```ts
+await game.mouse.move(90, -180);
+await game.mouse.click('left');
+await game.mouse.wheel('down');
+await game.mouse.wheel('up');
+await game.mouse.click('right');
+```
+
+Each wheel call sends one event and exposes the same notch through ZenGin's mouse query for one render. The pointer stays put. Check the selected item or first visible row after each call. For a native menu or journal use `game.menu.press('WHEELDOWN')` or `game.menu.press('WHEELUP')`.
 
 On a profile with Tab bound to inventory, use `await game.press('Tab')`, then `await expect(game.locator('inventoryOpen')).toBe(true)`. Call `await game.inventory.select(instance)` and check `await game.inventory.selected()` before pressing the action key. Gothic I changes categories automatically. For equipment checks, read the [native slot names and hand items](api.md) before and after drawing a weapon.
 

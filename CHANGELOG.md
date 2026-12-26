@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.12 — 2026-12-26
+
+Gameplay wheel input requires [GothicTest 0.1.9](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.9) or later.
+
+- Use `game.mouse.wheel('up')` or `game.mouse.wheel('down')` to scroll one notch at the current pointer position in gameplay and custom panels. Each call advances one tick and returns the game state.
+- Keep using `game.menu.press('WHEELUP')` and `game.menu.press('WHEELDOWN')` in native menus and the journal.
+
 ## 0.1.11 — 2026-12-25
 
 - Report a failed shutdown as `shutdownFailed` when all scenario steps passed. Keep the original error if a step failed. Both outcomes fail the run.

@@ -1,6 +1,6 @@
 {
   "name": "@sefaris/gothic-e2e-tests",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Typed end-to-end tests, interactive debugging and offline reports for Gothic I and Gothic II.",
   "license": "MIT",
   "repository": {
