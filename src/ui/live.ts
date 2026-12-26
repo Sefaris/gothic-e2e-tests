@@ -71,14 +71,21 @@ function setupLive() {
       }
       const snapshot = (await send(active, 'get_state')) as LiveSnapshot;
       if (select.value !== active.id) return;
-      const { world, frame, hero, moving, following, controlError } = snapshot;
+      const { world, frame, hero, moving, action, following, controlError, progress } = snapshot;
+      const task = progress && progress.status !== 'idle' ? progress : undefined;
       state.textContent = [
         world,
         '#' + frame,
         'HP ' + hero.hp + '/' + hero.maxHp,
         'XYZ ' + [hero.x, hero.y, hero.z].map(Math.round).join(' '),
         moving,
+        action,
         following && '→ ' + following,
+        task?.waypoint && '→ ' + task.waypoint,
+        task?.remaining != null &&
+          task.status === 'running' &&
+          Math.round(task.remaining / 100) + ' m',
+        task && (task.status === 'running' ? task.command : task.status + ' · ' + task.reason),
         controlError,
       ]
         .filter(Boolean)

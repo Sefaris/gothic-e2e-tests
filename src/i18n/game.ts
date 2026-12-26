@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { locate } from '../project/locate.ts';
 import type { GameEncoding, GameLanguage, Language } from './index.ts';
 
@@ -63,6 +63,18 @@ export async function resolveGameLanguage(
   setting: GameLanguage = 'auto',
 ): Promise<GameLanguage> {
   if (setting !== 'auto' || !game) return setting;
+  // New Balance translations ship a separate script archive. The base mod
+  // often leaves Union in Russian even when all game text is Polish.
+  const files = await readdir(locate(game, 'Data'), { withFileTypes: true }).catch(() => []);
+  if (files.some((file) => file.isFile() && /^AB_Scripts\.vdf$/i.test(file.name))) {
+    const translations = files.filter(
+      (file) => file.isFile() && /^AB_Scripts_[a-z]{2}\.vdf$/i.test(file.name),
+    );
+    if (translations.length === 1) {
+      const locale = translations[0]!.name.slice('AB_Scripts_'.length, -4).toLowerCase();
+      if (Object.hasOwn(aliases, locale)) return aliases[locale]!;
+    }
+  }
   try {
     const bytes = await readFile(locate(game, 'System', 'SystemPack.ini'));
     if (bytes[0] === 0xff && bytes[1] === 0xfe) return systemLanguage(bytes.toString('utf16le'));

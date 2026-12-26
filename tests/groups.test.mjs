@@ -172,6 +172,22 @@ test('game encoding can override the Union locale, including BOM-prefixed INI fi
   assert.equal(bridgeLanguage('de', 'auto'), 'de');
 });
 
+test('a single translated New Balance script archive takes precedence over the base locale in auto mode', async (t) => {
+  const game = await mkdtemp(join(tmpdir(), 'nb-lang-'));
+  t.after(() => rm(game, { recursive: true, force: true }));
+  const data = join(game, 'Data');
+  await mkdir(join(game, 'System'));
+  await mkdir(data);
+  await writeFile(join(game, 'System', 'SystemPack.ini'), '[CORE]\nLanguage = RUS');
+  await writeFile(join(data, 'AB_Scripts_pl.vdf'), 'translation');
+  assert.equal(await resolveGameLanguage(game), 'ru');
+  await writeFile(join(data, 'AB_Scripts.vdf'), 'base');
+  assert.equal(await resolveGameLanguage(game), 'pl');
+  assert.equal(await resolveGameLanguage(game, 'de'), 'de');
+  await writeFile(join(data, 'AB_Scripts_en.vdf'), 'another');
+  assert.equal(await resolveGameLanguage(game), 'ru');
+});
+
 test('detects only the Core language, leaving unknown code pages automatic', () => {
   for (const [tag, lang] of Object.entries({
     ENG: 'en',

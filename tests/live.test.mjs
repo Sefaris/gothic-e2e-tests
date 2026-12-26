@@ -25,11 +25,12 @@ async function sandbox(t) {
   return root;
 }
 
-function instance(root, name, x = 0) {
+function instance(root, name, x = 0, gameActions = true) {
   const game = join(root, name);
   const commands = [];
   let frame = 0,
-    inflight = false;
+    inflight = false,
+    weaponMode = 0;
   const options = {
     game,
     profile: 'Test.ini',
@@ -44,7 +45,7 @@ function instance(root, name, x = 0) {
     assert.equal(opts.live, true);
     assert.equal(opts.timeMultiplier, 1);
     return {
-      live: { pid: x + 1, window: 1 },
+      live: { pid: x + 1, window: 1, gameActions, perception: gameActions },
       request: async (command) => {
         assert.equal(inflight, false);
         inflight = true;
@@ -52,9 +53,12 @@ function instance(root, name, x = 0) {
         await delay(1);
         inflight = false;
         if (command === 'global SYNC_TICK') return x;
+        if (command.startsWith('sense scan '))
+          return { tick: frame, hero: { hp: 30, x: frame }, nearby: [] };
         if (command === 'releasekeys' || command.startsWith('face ')) return true;
         if (command === 'shot') return Buffer.from('png');
-        return { world: 'WORLD', frame: ++frame, hero: { hp: 30, x, y: 5, z: 0 } };
+        if (command === 'key ACTION_WEAPON 1') weaponMode = weaponMode ? 0 : 3;
+        return { world: 'WORLD', frame: ++frame, hero: { hp: 30, x, y: 5, z: 0, weaponMode } };
       },
       close: async () => {
         commands.push('quit');
@@ -107,9 +111,9 @@ test('live owns one copy, ticks between inputs and releases keys on shutdown', a
         'press Ctrl+Up',
         'interact',
         'down F',
-        'stop',
       ].map((cmd) => send(cmd)),
     );
+    await send('stop');
     for (const cmd of [
       'mousemove -2 0',
       'key MOUSE_RIGHT 1',
@@ -152,6 +156,49 @@ test('live owns one copy, ticks between inputs and releases keys on shutdown', a
   assert.deepEqual(await listSessions(), []);
 });
 
+test('streaming observations share the bridge and disconnection stops only the attached owner', async (t) => {
+  const bot = instance(await sandbox(t), 'bot');
+  const { send, stop } = await bot.start();
+  const first = await connectLive('bot', true);
+  const second = await connectLive('bot', true);
+  const stream = new AbortController();
+  const samples = [];
+  try {
+    const reading = send.subscribe(
+      'observe subscribe rate=10 radius=800',
+      stream.signal,
+      (value) => {
+        samples.push(value);
+        if (samples.length === 2) stream.abort();
+      },
+    );
+    const move = await first('move forward 5000');
+    const turn = await second('turn left 5000');
+    first.close();
+    await reading;
+    assert.ok(bot.commands.includes('sense scan all 800 120 20 0'));
+    assert.equal(samples.length, 2);
+    assert.ok(samples[1].tick > samples[0].tick);
+    assert.equal((await send('action status ' + move.actionId)).status, 'cancelled');
+    assert.equal((await second('observe')).actionId, turn.actionId);
+    second.close();
+    await delay(120);
+    assert.equal((await send('action status ' + turn.actionId)).status, 'cancelled');
+    assert.equal((await send('get_state')).moving, null);
+    const keyboard = await connectLive('bot', true);
+    const key = await keyboard('down W');
+    keyboard.close();
+    await delay(120);
+    assert.equal((await send('action status ' + key.actionId)).status, 'cancelled');
+    assert.equal(bot.commands.filter((cmd) => cmd === 'releasekeys').length, 2);
+  } finally {
+    stream.abort();
+    first.close();
+    second.close();
+    await stop();
+  }
+});
+
 test('compare and follow use separate snapshots and stop on peer loss without switching to a replacement', async (t) => {
   const root = await sandbox(t);
   const bot = instance(root, 'bot');
@@ -180,6 +227,78 @@ test('compare and follow use separate snapshots and stop on peer loss without sw
   }
 });
 
+test('live game actions release chords, retrigger attacks and respect weapon mode', async (t) => {
+  const bot = instance(await sandbox(t), 'bot');
+  const { send, stop } = await bot.start();
+  try {
+    assert.equal((await send('draw')).hero.weaponMode, 3);
+    assert.equal((await send('draw')).hero.weaponMode, 3);
+    assert.equal((await send('turn right 5000')).moving, 'TURN_RIGHT');
+    const attack = await send('attack left 5000');
+    assert.equal(attack.action, 'ATTACK_LEFT');
+    assert.equal(attack.moving, null);
+    for (const bad of [
+      'attack left 0',
+      'attack 60001',
+      'attack back',
+      'attack left right',
+      'attack 100 200',
+      'block forward',
+      'turn back 30',
+      'draw 1',
+      'inventory now',
+    ])
+      await assert.rejects(send(bad));
+    assert.equal((await send('get_state')).action, 'ATTACK_LEFT');
+    assert.equal((await send('attack left')).action, 'ATTACK_LEFT');
+    assert.equal((await send('block 60')).action, 'BLOCK');
+    await delay(180);
+    assert.equal((await send('get_state')).action, null);
+    assert.equal((await send('sheath')).hero.weaponMode, 0);
+    assert.equal((await send('sheath')).hero.weaponMode, 0);
+    for (const cmd of ['jump', 'sneak', 'inventory']) await send(cmd);
+    assert.deepEqual(
+      bot.commands.filter((cmd) => cmd.startsWith('key')),
+      [
+        'key ACTION_WEAPON 1',
+        'keydown ACTION_TURN_RIGHT',
+        'keyup ACTION_TURN_RIGHT',
+        'keydown ACTION_ATTACK_LEFT',
+        'keyup ACTION_ATTACK_LEFT',
+        'keydown ACTION_ATTACK_LEFT',
+        'keyup ACTION_ATTACK_LEFT',
+        'keydown ACTION_BLOCK',
+        'keyup ACTION_BLOCK',
+        'key ACTION_WEAPON 1',
+        'key ACTION_JUMP 1',
+        'key ACTION_SNEAK 1',
+        'key ACTION_INVENTORY 1',
+      ],
+    );
+    assert.equal((await send('attack')).action, 'ATTACK');
+    assert.equal((await send('attack forward 60000')).action, 'ATTACK');
+    assert.equal((await send('attack right 5000')).action, 'ATTACK_RIGHT');
+    assert.equal((await send('stop')).action, null);
+    assert.ok(bot.commands.includes('releasekeys'));
+  } finally {
+    await stop();
+  }
+});
+
+test('older live bridges can still move and get a clear update message for combat', async (t) => {
+  const bot = instance(await sandbox(t), 'bot', 0, false);
+  const { send, stop } = await bot.start();
+  try {
+    await send('move forward 5000');
+    await assert.rejects(send('attack'), /Update GothicTest.dll/);
+    await assert.rejects(send('observe'), /Update GothicTest.dll/);
+    assert.equal((await send('get_state')).moving, 'FORWARD');
+    assert.ok(!bot.commands.includes('keydown ACTION_ATTACK'));
+  } finally {
+    await stop();
+  }
+});
+
 test('attach reads multiple JSON commands and detach leaves the game running', async (t) => {
   const root = await sandbox(t);
   const owner = await instance(root, 'test').start();
@@ -190,14 +309,16 @@ test('attach reads multiple JSON commands and detach leaves the game running', a
     child.stdout.on('data', (chunk) => {
       out += chunk;
     });
-    child.stdin.end('get_state\nmove left 500\nstop\ndetach\nquit\n');
+    child.stdin.end('get_state\nmove left 500\nattack left 500\nstop\ndetach\nquit\n');
     assert.equal((await once(child, 'close'))[0], 0);
     const replies = out
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line));
-    assert.equal(replies.length, 4);
+    assert.equal(replies.length, 5);
     assert.equal(replies[2].moving, 'LEFT');
+    assert.equal(replies[3].action, 'ATTACK_LEFT');
+    assert.equal(replies[4].action, null);
     assert.equal((await owner.send('get_state')).moving, null);
   } finally {
     await owner.stop();
@@ -239,11 +360,11 @@ test('Studio can control external clients without test discovery and rejects sta
   const panel = await serve(studio);
   const bot = await instance(root, 'bot').start();
   const endpoint = panel.url + 'live';
-  const post = (id, origin = new URL(panel.url).origin) =>
+  const post = (id, origin = new URL(panel.url).origin, command = 'attack right') =>
     fetch(endpoint, {
       method: 'POST',
       headers: { origin },
-      body: JSON.stringify({ action: 'send', name: 'bot', id, command: 'interact' }),
+      body: JSON.stringify({ action: 'send', name: 'bot', id, command }),
     });
   try {
     const {
@@ -252,7 +373,12 @@ test('Studio can control external clients without test discovery and rejects sta
     assert.equal(game.name, 'bot');
     assert.equal((await post(game.id, 'http://other.example')).status, 404);
     assert.equal((await post('stale')).status, 400);
-    assert.equal((await (await post(game.id)).json()).hero.hp, 30);
+    const result = await (await post(game.id)).json();
+    assert.equal(result.hero.hp, 30);
+    assert.equal(result.action, 'ATTACK_RIGHT');
+    const view = await (await post(game.id, undefined, 'observe')).json();
+    assert.equal(view.actionId, result.actionId);
+    assert.deepEqual(view.nearby, []);
     assert.deepEqual(studio.report.catalog, []);
   } finally {
     panel.close();

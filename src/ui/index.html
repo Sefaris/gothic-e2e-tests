@@ -98,7 +98,50 @@
           /></label>
           <datalist id="liveCommands">
             <option value="get_state"></option>
+            <option value="observe radius=1500 fov=120 limit=20"></option>
+            <option value="quest_state"></option>
+            <option value="flag get Kapitel"></option>
+            <option value="flags get Kapitel RavenAway CHOOSE_WAY"></option>
+            <option value="snapshot fields=hero,nearby,dialog,quests,flags"></option>
+            <option value="dialog inspect npc:1"></option>
+            <option value="journal list"></option>
+            <option value="journal inspect quest:1"></option>
+            <option value="actions"></option>
+            <option value="nearby npc 1500"></option>
+            <option value="nearby items 1000"></option>
+            <option value="nearby mobs 1500"></option>
+            <option value="inspect npc:1"></option>
+            <option value="raycast direction=forward distance=500"></option>
+            <option value="waypoints nearby 2000"></option>
+            <option value="waypoints find NAME"></option>
+            <option value="route to NAME"></option>
+            <option value="navigate waypoint NAME"></option>
+            <option value="navigate entity npc:1"></option>
+            <option value="navigation status"></option>
+            <option value="interact npc:1"></option>
+            <option value="dialog state"></option>
+            <option value="dialog choose choice:1:1"></option>
+            <option value="dialog skip"></option>
+            <option value="dialog skip all"></option>
+            <option value="inventory list"></option>
+            <option value="item pick item:2"></option>
+            <option value="item use INSTANCE"></option>
+            <option value="item equip INSTANCE"></option>
+            <option value="journal active"></option>
+            <option value="trade stock"></option>
             <option value="move forward 2000"></option>
+            <option value="turn left 250"></option>
+            <option value="turn right 250"></option>
+            <option value="draw"></option>
+            <option value="attack"></option>
+            <option value="attack left"></option>
+            <option value="attack right"></option>
+            <option value="block 500"></option>
+            <option value="sheath"></option>
+            <option value="weapon"></option>
+            <option value="jump"></option>
+            <option value="sneak"></option>
+            <option value="inventory"></option>
             <option value="interact"></option>
             <option value="follow player"></option>
             <option value="compare player"></option>
@@ -110,6 +153,15 @@
         </div>
         <div class="full path" id="liveShortcuts">
           <button type="button" data-command="get_state">get_state</button>
+          <button type="button" data-command="observe">observe</button>
+          <button type="button" data-command="quest_state">quest_state</button>
+          <button type="button" data-command="navigation status">navigation status</button>
+          <button type="button" data-command="dialog state">dialog state</button>
+          <button type="button" data-command="dialog skip">skip</button>
+          <button type="button" data-command="dialog skip all">skip all</button>
+          <button type="button" data-command="draw">draw</button>
+          <button type="button" data-command="attack">attack</button>
+          <button type="button" data-command="block">block</button>
           <button type="button" data-command="interact">interact</button
           ><button type="button" data-command="shot">shot</button>
           <button type="button" data-command="stop">{{stop}}</button><span class="spacer"></span

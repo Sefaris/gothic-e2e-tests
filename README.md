@@ -23,7 +23,7 @@ npx @sefaris/gothic-e2e-tests init
 With a local release archive, install the package first.
 
 ```powershell
-npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.16.tgz
+npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.17.tgz
 npx gothic-test init
 ```
 
@@ -137,7 +137,8 @@ Example configuration
 - Playback in a visible window ranges from 1× to 8×. Headless runs omit frame pacing. The startup and load timeout is in milliseconds.
 - [Inspect the title menu](docs/guide.md#test-the-title-menu) with `await game.menu.open()` before entering the world. In a loaded game use `await game.menu.pause()`. Send keyboard and mouse events with `game.menu.press()` and `game.menu.moveMouse(dx, dy)`. See the [right-click test](https://github.com/Sefaris/gothic-e2e-tests/blob/master/examples/menu-mouse.ts).
 - [Open the journal](docs/guide.md#navigate-the-journal) with `await game.menu.journal()`. Read the selected topic and capture its text with `game.screenshot()`. In Options, use `game.menu.press('LEFT')` or `game.menu.press('RIGHT')` to adjust the selected value.
-- Runner 0.1.16 and GothicTest 0.1.13 support [live control](docs/guide.md#control-a-live-session) from Studio or the CLI. Use `npx gothic-test studio --live` without a test suite. Run `npx gothic-test update-agent` after updating the package to refresh project instructions.
+- Runner 0.1.16 and GothicTest 0.1.13 support [live control](docs/guide.md#control-a-live-session) from Studio or the CLI. Runner 0.1.17 and GothicTest 0.1.14 add gameplay commands such as `draw`, `attack left`, `block 500` and `jump`, plus [world observations, navigation and dialogue controls](docs/guide.md#observe-and-navigate-in-live). Use `npx gothic-test studio --live` without a test suite. Run `npx gothic-test update-agent` after updating the package to refresh project instructions.
+- Use [read-only story queries](docs/guide.md#read-story-state-in-live) such as `quest_state`, `dialog inspect npc:1`, `flags get Kapitel RavenAway` or `snapshot fields=dialog,quests,flags` in Live.
 - Runner 0.1.15 and GothicTest 0.1.12 support custom journal actions, [integer arrays and incoming damage](docs/guide.md#prepare-and-interrupt-an-action), ranged equipment, Unicode editor input and [3D title camera controls](docs/guide.md#frame-a-3d-title-menu).
 - [Inspect a named world object](docs/api.md#named-world-objects) with `await game.vob(name).value()` to read its visual and morph animation.
 - [Save a checkpoint](docs/guide.md#save-and-reload-a-checkpoint) with `await game.saveSlot(10)` and restore it with `await game.load(10)`. Reserve an empty slot on a test copy.

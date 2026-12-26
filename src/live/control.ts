@@ -1,7 +1,10 @@
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { bounded } from '../api/arguments.ts';
+import { bounded, identifier } from '../api/arguments.ts';
+import { LiveTasks } from './tasks.ts';
+import { storyQuery } from './story.ts';
+import { entityId, query, type Dialog } from './perception.ts';
 import { keyboardKey, buttonCode, type MouseButton } from '../api/keys.ts';
 import { gameplay } from '../api/character.ts';
 import type { GameState, Request } from '../api/types.ts';
@@ -31,9 +34,25 @@ function number(value: string, max: number, min = 1) {
   return bounded(Number(value), max, min);
 }
 
+const taps = ['jump', 'sneak', 'inventory', 'weapon'];
+const gameActions = new Set([...taps, 'draw', 'sheath', 'turn', 'attack', 'block']);
+
+function combat(words: string[]) {
+  const [op, dir = ''] = words;
+  const directed = op === 'attack' && ['forward', 'left', 'right'].includes(dir);
+  const index = directed ? 2 : 1;
+  const ms = words[index];
+  if (words.length > index + 1 || (ms && !/^\d+$/.test(ms)))
+    throw Error('Expected attack [forward|left|right] [ms] or block [ms]');
+  if (op === 'block') return { key: 'BLOCK', duration: ms ? number(ms, 60000) : 500 };
+  const key = directed && dir !== 'forward' ? 'ATTACK_' + dir.toUpperCase() : 'ATTACK';
+  return { key, duration: ms ? number(ms, 60000) : 150 };
+}
+
 function input(words: string[]) {
   const [op, arg = '', value = '', dy = ''] = words;
   if (op === 'interact' && words.length === 1) return 'key ACTION_USE 1';
+  if (op && words.length === 1 && taps.includes(op)) return 'key ACTION_' + op.toUpperCase() + ' 1';
   if (op === 'press' && words.length === 2) {
     const keys = arg.split('+').map(keyboardKey);
     if (new Set(keys).size !== keys.length) throw Error('Duplicate key');
@@ -55,7 +74,7 @@ function input(words: string[]) {
     }
   }
   throw Error(
-    'Expected get_state, move, interact, follow, compare, press, down, up, mouse, shot, stop or quit',
+    'Expected get_state, move, turn, draw, sheath, weapon, attack, block, jump, sneak, inventory, interact, follow, compare, press, down, up, mouse, shot, stop or quit',
   );
 }
 
@@ -65,9 +84,11 @@ export class LiveControl {
   private readonly folder: string;
   private readonly symbols: string[];
   private snapshot!: Snapshot;
-  private movement: { key: string; until: number } | undefined;
+  private held: { key: string; until: number; combat: boolean } | undefined;
   private following: Follow | undefined;
   private lastError: string | null = null;
+  private readonly tasks = new LiveTasks();
+  private readonly manualKeys = new Set<string>();
 
   constructor(info: LiveInfo, request: Request, folder: string, symbols: string[]) {
     this.info = info;
@@ -79,14 +100,20 @@ export class LiveControl {
   get state() {
     return {
       ...this.snapshot,
-      moving: this.movement?.key ?? null,
+      moving: this.held && !this.held.combat ? this.held.key : null,
+      action: this.held?.combat ? this.held.key : null,
+      actionId: this.tasks.running,
+      progress: this.tasks.status(),
       following: this.following?.name ?? null,
       controlError: this.lastError,
     };
   }
 
   async frame(command: string) {
-    const raw = (await this.request(command)) as GameState;
+    await this.update((await this.request(command)) as GameState);
+  }
+
+  private async update(raw: GameState) {
     if (!raw?.hero || typeof raw.world !== 'string' || !Number.isSafeInteger(raw.frame))
       throw Error('Invalid live game state');
     const sampledAt = Date.now();
@@ -107,21 +134,31 @@ export class LiveControl {
   }
 
   async stop() {
+    this.tasks.end('cancelled', 'Stopped', this.snapshot);
     this.following = undefined;
-    this.movement = undefined;
+    this.held = undefined;
+    this.manualKeys.clear();
     this.lastError = null;
     await this.request('releasekeys');
   }
 
-  private async move(key?: string, until = Infinity) {
-    if (this.movement && this.movement.key !== key) {
-      await this.frame('keyup ACTION_' + this.movement.key);
-      this.movement = undefined;
+  // Classic attacks share keys with walking and turning. Release the previous
+  // chord first. Repeating an attack must create a new key edge.
+  private async hold(key?: string, duration = Infinity, combat = false) {
+    // Track acknowledged holds even if a subsequent sync sample fails.
+    if (this.held && (this.held.key !== key || combat)) {
+      const released = await this.request('keyup ACTION_' + this.held.key);
+      this.held = undefined;
+      await this.update(released as GameState);
     }
-    if (key) {
-      if (!this.movement) await this.frame('keydown ACTION_' + key);
-      this.movement = { key, until };
+    if (!key) return;
+    if (this.held) {
+      this.held.until = performance.now() + duration;
+      return;
     }
+    const pressed = await this.request('keydown ACTION_' + key);
+    this.held = { key, until: performance.now() + duration, combat };
+    await this.update(pressed as GameState);
   }
 
   private async steer(follow: Follow) {
@@ -131,29 +168,145 @@ export class LiveControl {
     const distance = separation(this.snapshot, peer);
     if (!Number.isFinite(distance) || peer.hero.hp <= 0 || this.snapshot.hero.hp <= 0)
       throw Error('Invalid or dead player');
-    if (distance <= follow.distance) await this.move();
-    else if (this.movement || distance > follow.distance + 25) {
+    if (distance <= follow.distance) await this.hold();
+    else if (this.held || distance > follow.distance + 25) {
       await this.request('face ' + Math.round(peer.hero.x) + ' ' + Math.round(peer.hero.z));
-      await this.move('FORWARD');
+      await this.hold('FORWARD');
     }
     follow.next = performance.now() + 125;
   }
 
   async tick() {
     try {
-      if (this.movement && performance.now() >= this.movement.until) await this.move();
+      if (this.held && performance.now() >= this.held.until) {
+        await this.hold();
+        this.tasks.end('completed', 'Input released', this.snapshot);
+      }
+      await this.tasks.tick(
+        {
+          state: () => this.snapshot,
+          request: this.request,
+          forward: (move) => this.hold(move ? 'FORWARD' : undefined),
+          press: () => this.frame('key ACTION_INTERACT 1'),
+        },
+        () => !!this.held && !this.held.combat,
+      );
       if (this.following && performance.now() >= this.following.next)
         await this.steer(this.following);
     } catch (error) {
       // Another client may already have released a direction by physical key.
+      this.tasks.end('failed', message(error), this.snapshot);
       await this.stop();
       this.lastError = message(error);
     }
   }
 
-  async execute(command: string) {
-    const words = command.trim().toLowerCase().split(/\s+/);
+  private async world(words: string[]) {
+    if (!this.info.perception)
+      throw Error('Update GothicTest.dll to 0.1.14 or later for live world commands');
     const [op, arg = '', value = ''] = words;
+    const name = words.join(' ');
+    if (op === 'navigate' || op === 'interact' || (op === 'item' && arg === 'pick')) {
+      const interact = op !== 'navigate';
+      const waypoint = op === 'navigate' && arg === 'waypoint';
+      if (
+        words.length !== (op === 'interact' ? 2 : 3) ||
+        (!interact && !waypoint && arg !== 'entity')
+      )
+        throw Error(
+          'Expected navigate waypoint NAME, navigate entity ID, interact ID or item pick ID',
+        );
+      const id = waypoint ? identifier(value) : entityId(op === 'interact' ? arg : value);
+      if (op === 'item' && !id.startsWith('item:')) throw Error('Expected an item ID');
+      if (this.snapshot.dialog || this.snapshot.inventoryOpen || this.snapshot.hero.hp <= 0)
+        throw Error('Navigation requires active gameplay');
+      await this.stop();
+      return this.tasks.start(name, this.snapshot, {
+        destination: { type: waypoint ? 'waypoint' : 'entity', id, interact },
+      });
+    }
+    if (op === 'dialog' && arg === 'choose' && words.length === 3) {
+      if (!/^choice:\d{1,10}:\d{1,6}$/.test(value)) throw Error('Use an ID from dialog state');
+      if (this.tasks.skipping) await this.stop();
+      await this.request('sense choose ' + value);
+      await this.frame('advance 1');
+      return this.request('sense dialog');
+    }
+    if (name === 'dialog skip' || name === 'dialog skip all') {
+      const d = (await this.request('sense dialog')) as Dialog | null;
+      if (!d?.npc || d.phase === 'choice' || d.phase === 'trade')
+        return { skipped: false, dialog: d };
+      if (name === 'dialog skip all') {
+        await this.stop();
+        return this.tasks.start(name, this.snapshot, { speaker: d.npc });
+      }
+      if (this.tasks.skipping) await this.stop();
+      return { skipped: await this.request('sense skip') };
+    }
+    if (op === 'item' && (arg === 'equip' || arg === 'use') && words.length === 3) {
+      const instance = identifier(value);
+      await this.request('sense ' + arg + ' ' + instance);
+      return { requested: arg, instance };
+    }
+    if (op === 'trade' && arg !== 'stock') {
+      if (!this.snapshot.trade) throw Error('No active trade');
+      if (['close', 'accept', 'reset'].includes(arg) && words.length === 2)
+        await this.frame(arg + 'trade');
+      else if (
+        ['buy', 'sell', 'offer', 'request'].includes(arg) &&
+        (words.length === 3 || words.length === 4)
+      )
+        await this.frame(arg + ' ' + identifier(value) + ' ' + number(words[3] ?? '1', 10000));
+      else throw Error('Expected trade stock|buy|sell|request|offer|accept|reset|close');
+      return this.snapshot.trade ? this.request('stock') : { closed: true };
+    }
+    const result = await query(words, this.request, this.snapshot);
+    if (op === 'observe') return { ...(result as object), actionId: this.tasks.running };
+    return result;
+  }
+
+  /** Execute one serialized command. Long operations return before the next game tick. */
+  async execute(command: string) {
+    const raw = command.trim().split(/\s+/);
+    const words = raw.map((word) => word.toLowerCase());
+    if (words[0] === 'skip') words.unshift('dialog');
+    const [op = '', arg = '', value = ''] = words;
+    if (
+      ['quest_state', 'flag', 'flags', 'snapshot'].includes(op) ||
+      (op === 'dialog' && arg === 'inspect') ||
+      (op === 'journal' && arg !== 'active')
+    ) {
+      if (!this.info.perception)
+        throw Error('Update GothicTest.dll to 0.1.14 or later for live story queries');
+      return storyQuery(raw, this.snapshot, this.request);
+    }
+    if (op === 'cancel' && words.length === 2) {
+      if (this.tasks.running === arg) await this.stop();
+      return this.tasks.status(arg);
+    }
+    if ((op === 'navigation' || op === 'action') && arg === 'status' && words.length <= 3)
+      return this.tasks.status(value || undefined);
+    if (
+      [
+        'observe',
+        'nearby',
+        'inspect',
+        'raycast',
+        'waypoints',
+        'route',
+        'navigate',
+        'dialog',
+        'item',
+        'actions',
+        'journal',
+        'trade',
+      ].includes(op) ||
+      (op === 'inventory' && words.length > 1) ||
+      (op === 'interact' && words.length > 1)
+    )
+      return this.world(words);
+    if (!this.info.gameActions && gameActions.has(op))
+      throw Error('Update GothicTest.dll to 0.1.14 or later for live game actions');
     if (op === 'stop' && words.length === 1) await this.stop();
     else if (op === 'shot' && words.length === 1) {
       const file = join(this.folder, randomUUID() + '.png');
@@ -161,25 +314,55 @@ export class LiveControl {
       if (!Buffer.isBuffer(bytes)) throw Error('Expected PNG');
       await writeFile(file, bytes, { flag: 'wx' });
       return { file, frame: this.snapshot.frame };
-    } else if (op === 'move' && words.length === 3) {
-      if (!['forward', 'back', 'left', 'right'].includes(arg))
-        throw Error('Expected forward, back, left or right');
+    } else if ((op === 'move' || op === 'turn') && words.length === 3) {
+      const dirs = op === 'turn' ? ['left', 'right'] : ['forward', 'back', 'left', 'right'];
+      if (!dirs.includes(arg)) throw Error('Expected ' + dirs.join(', '));
       const duration = number(value, 60000);
+      if (this.manualKeys.size) await this.stop();
       this.following = undefined;
       this.lastError = null;
-      await this.move(arg.toUpperCase(), performance.now() + duration);
+      await this.hold((op === 'turn' ? 'TURN_' : '') + arg.toUpperCase(), duration);
+      this.tasks.start(words.join(' '), this.snapshot);
+    } else if (op === 'attack' || op === 'block') {
+      const action = combat(words);
+      if (this.manualKeys.size) await this.stop();
+      this.following = undefined;
+      this.lastError = null;
+      await this.hold(action.key, action.duration, true);
+      this.tasks.start(words.join(' '), this.snapshot);
+    } else if ((op === 'draw' || op === 'sheath') && words.length === 1) {
+      const mode = this.snapshot.hero.weaponMode;
+      if (mode === null) throw Error('Weapon mode unavailable');
+      const drawn = mode !== 0;
+      if (drawn !== (op === 'draw')) await this.frame('key ACTION_WEAPON 1');
     } else if (op === 'follow' && (words.length === 2 || words.length === 3)) {
       const name = sessionName(arg);
       if (name === this.info.name) throw Error('Cannot follow self');
       const distance = value ? number(value, 10000, 50) : 200;
       const send = await connectLive(name);
-      await this.move();
-      this.following = undefined;
-      this.lastError = null;
+      await this.stop();
       const follow = { name, distance, send, next: 0 };
       await this.steer(follow);
       this.following = follow;
-    } else await this.frame(input(words));
+      this.tasks.start(words.join(' '), this.snapshot);
+    } else {
+      const key = input(words);
+      const [edge, code] = key.split(' ');
+      if (this.tasks.automating || (edge === 'keydown' && (this.held || this.following)))
+        await this.stop();
+      await this.frame(key);
+      if (edge === 'keydown' && code) {
+        this.manualKeys.add(code);
+        this.tasks.start(words.join(' '), this.snapshot);
+      } else if (
+        edge === 'keyup' &&
+        code &&
+        this.manualKeys.delete(code) &&
+        !this.manualKeys.size
+      ) {
+        this.tasks.end('completed', 'Input released', this.snapshot);
+      }
+    }
     return this.state;
   }
 

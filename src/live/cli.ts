@@ -14,18 +14,48 @@ export async function liveClient([op, name, ...args]: string[]) {
   const pid = /^pid:(\d+)$/i.exec(name);
   const matches = pid ? (await listSessions()).filter((s) => s.pid === Number(pid[1])) : [];
   if (pid && matches.length !== 1) throw Error('Expected one live session for ' + name);
-  const send = await connectLive(matches[0]?.name ?? name);
+  const send = await connectLive(matches[0]?.name ?? name, op === 'attach');
   if (pid && ((await send('info')) as LiveInfo).id !== matches[0]?.id)
     throw Error('Live session changed');
-  if (op === 'send') return print(await send(args.join(' ')));
+  if (op === 'send') {
+    const command = args.join(' ');
+    if (!/^observe\s+subscribe\b/i.test(command)) return print(await send(command));
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    process.once('SIGINT', abort);
+    try {
+      await send.subscribe(command, controller.signal, print);
+    } finally {
+      process.off('SIGINT', abort);
+    }
+    return;
+  }
   print(await send('info'));
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let stream: AbortController | undefined;
+  const close = () => input.close();
+  process.once('SIGINT', close);
+  process.once('SIGTERM', close);
   try {
     for await (const line of input) {
       const command = line.trim();
       if (!command) continue;
       if (command === 'detach') break;
       try {
+        if (/^observe\s+subscribe\b/i.test(command)) {
+          stream?.abort();
+          stream = new AbortController();
+          void send
+            .subscribe(command, stream.signal, (view) => print({ event: 'observe', ...view }))
+            .catch((error) => print({ error: message(error) }));
+          continue;
+        }
+        if (command === 'observe unsubscribe') {
+          stream?.abort();
+          stream = undefined;
+          print({ subscribed: false });
+          continue;
+        }
         print(await send(command));
       } catch (error) {
         print({ error: message(error) });
@@ -33,6 +63,10 @@ export async function liveClient([op, name, ...args]: string[]) {
       if (command === 'quit') break;
     }
   } finally {
+    process.off('SIGINT', close);
+    process.off('SIGTERM', close);
+    stream?.abort();
+    send.close();
     input.close();
   }
 }

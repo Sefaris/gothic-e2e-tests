@@ -1,0 +1,244 @@
+import type { GameState, Request } from '../api/types.ts';
+import type { Entity, Position } from './perception.ts';
+
+interface Point {
+  name: string;
+  pos: Position;
+}
+interface Route {
+  available: boolean;
+  points: Point[];
+  reason?: string;
+}
+interface Ray {
+  hit: boolean;
+  distance: number;
+  floor: number | null;
+}
+interface Stack {
+  instance: string;
+  amount: number;
+}
+export type Destination = { type: 'entity' | 'waypoint'; id: string; interact: boolean };
+export type Outcome = { status: 'completed' | 'blocked' | 'failed'; reason: string };
+export type Driver = {
+  state: () => GameState;
+  request: Request;
+  forward: (move: boolean) => Promise<void>;
+  press: () => Promise<void>;
+};
+
+function distance(a: Position, b: Position) {
+  return Math.hypot(a[0] - b[0], a[2] - b[2]);
+}
+
+export class Navigation {
+  readonly target: Destination;
+  private points: Point[] = [];
+  private index = 0;
+  private world = '';
+  private lastEntity?: Entity;
+  private next = 0;
+  private best = Infinity;
+  private progress = 0;
+  private attempts = 0;
+  private checked = 0;
+  private interactionAt = 0;
+  private settling = 0;
+  private count = 0;
+  private detour = 0;
+  private detourUntil = 0;
+  private started = performance.now();
+  private remaining: number | null = null;
+
+  constructor(target: Destination) {
+    this.target = target;
+  }
+
+  get details() {
+    return {
+      target: this.target.id,
+      waypoint: this.points[this.index]?.name ?? null,
+      index: this.index,
+      points: this.points.length,
+      remaining: this.remaining,
+    };
+  }
+
+  private async amount(request: Request) {
+    const inv = (await request('sense inventory')) as Stack[];
+    return inv
+      .filter((s) => s.instance === this.lastEntity?.instance)
+      .reduce((n, s) => n + s.amount, 0);
+  }
+
+  private async result(driver: Driver, now: number): Promise<Outcome | undefined> {
+    const state = driver.state(),
+      kind = this.target.id.split(':')[0];
+    if (kind === 'item') {
+      if ((await this.amount(driver.request)) > this.count)
+        return { status: 'completed', reason: 'Item collected' };
+    } else if (kind === 'npc') {
+      if (state.dialog) {
+        const d = (await driver.request('sense dialog')) as { npc: string } | null;
+        if (d?.npc === this.target.id)
+          return { status: 'completed', reason: 'Conversation started' };
+        return { status: 'failed', reason: 'Different conversation started' };
+      }
+    } else if (await driver.request('sense interacting ' + this.target.id)) {
+      return { status: 'completed', reason: 'Interaction started' };
+    } else {
+      const current = (await driver.request('sense inspect ' + this.target.id)) as Entity;
+      if (current.state !== this.lastEntity?.state)
+        return { status: 'completed', reason: 'Object changed state' };
+    }
+    if (now - this.interactionAt > 4000)
+      return { status: 'failed', reason: 'Game did not accept interaction' };
+  }
+
+  private async plan(driver: Driver, pos: Position): Promise<Outcome | undefined> {
+    const { type, id } = this.target;
+    const path = type === 'waypoint' ? 'sense route ' + id : 'sense approach ' + id;
+    if (type === 'entity') {
+      const object = (await driver.request('sense inspect ' + id)) as Entity;
+      this.lastEntity = object;
+      if (this.target.interact && !object.actions.length)
+        return {
+          status: 'blocked',
+          reason: object.locked
+            ? 'Object is locked'
+            : object.occupied
+              ? 'Object is occupied'
+              : 'Target unavailable',
+        };
+      if (object.distance < 900 && Math.abs(pos[1] - object.pos[1]) < 165) return;
+    }
+    const route = (await driver.request(path)) as Route;
+    if (!route.available || !route.points.length)
+      return { status: 'blocked', reason: route.reason ?? 'No route' };
+    this.points = route.points;
+    if (this.lastEntity) {
+      const last = this.points.at(-1)!;
+      if (distance(last.pos, this.lastEntity.pos) > 1000)
+        return { status: 'blocked', reason: 'Target is too far from the WayNet' };
+    }
+  }
+
+  async step(driver: Driver): Promise<Outcome | undefined> {
+    const now = performance.now();
+    if (now < this.next) return;
+    this.next = now + 50;
+    const state = driver.state(),
+      hero = state.hero;
+    const pos: Position = [hero.x, hero.y, hero.z];
+    if (hero.hp <= 0 || (this.world && state.world !== this.world))
+      return { status: 'failed', reason: 'Hero died or changed world' };
+    if (this.interactionAt) return this.result(driver, now);
+    if (state.dialog || state.inventoryOpen || state.consoleOpen)
+      return { status: 'blocked', reason: 'Dialogue, inventory or console open' };
+    if (now - this.started > 300000) return { status: 'blocked', reason: 'Navigation timeout' };
+    if (!this.world) {
+      this.world = state.world;
+      const error = await this.plan(driver, pos);
+      if (error) return error;
+      this.progress = now;
+    }
+    let point = this.points[this.index];
+    while (point && distance(pos, point.pos) <= 65 && Math.abs(pos[1] - point.pos[1]) < 155) {
+      ++this.index;
+      this.best = Infinity;
+      this.attempts = 0;
+      this.detourUntil = 0;
+      point = this.points[this.index];
+    }
+    let goal = point?.pos;
+    if (!goal) {
+      if (!this.lastEntity) {
+        this.remaining = 0;
+        return { status: 'completed', reason: 'Waypoint reached' };
+      }
+      if (now - this.checked > 150 || this.lastEntity.distance < 250) {
+        this.checked = now;
+        this.lastEntity = (await driver.request('sense inspect ' + this.target.id)) as Entity;
+      }
+      const object = this.lastEntity;
+      goal = object.pos;
+      const d = distance(pos, goal);
+      this.remaining = Math.max(0, d - 130);
+      const close = object.focused && d <= (object.type === 'npc' ? 220 : 142);
+      if ((close || d < 110) && Math.abs(pos[1] - goal[1]) < 160) {
+        await driver.forward(false);
+        if (d > 2 && !this.settling)
+          await driver.request('face ' + Math.round(goal[0]) + ' ' + Math.round(goal[2]));
+        if (!this.target.interact) {
+          this.remaining = 0;
+          return { status: 'completed', reason: 'Entity reached' };
+        }
+        if (!this.settling) this.settling = now;
+        if (now - this.settling < 650 || (!object.focused && now - this.settling < 1200)) return;
+        if (!object.focused) return { status: 'blocked', reason: 'Target is not in focus' };
+        if (object.type === 'item') this.count = await this.amount(driver.request);
+        await driver.request('sense ready ' + object.id);
+        this.remaining = 0;
+        await driver.press();
+        this.interactionAt = now;
+        this.next = now + 125;
+        return;
+      }
+      this.settling = 0;
+    } else {
+      this.remaining = distance(pos, goal);
+      for (let i = this.index + 1; i < this.points.length; i++)
+        this.remaining += distance(this.points[i - 1]!.pos, this.points[i]!.pos);
+      if (this.lastEntity) this.remaining += distance(this.points.at(-1)!.pos, this.lastEntity.pos);
+    }
+    const d = distance(pos, goal);
+    if (d < this.best - 8) {
+      this.best = d;
+      this.progress = now;
+    }
+    if (now - this.progress > 1400) {
+      if (++this.attempts >= 3)
+        return {
+          status: 'blocked',
+          reason: 'No progress toward ' + (point?.name ?? this.target.id),
+        };
+      await driver.forward(false);
+      this.detour = this.attempts === 1 ? 52 : -65;
+      this.detourUntil = now + 300;
+      this.progress = now;
+    }
+    if (d < 5 || (d < 100 && Math.abs(pos[1] - goal[1]) > 210))
+      return { status: 'blocked', reason: 'Target height unreachable' };
+    const heading = Math.atan2(goal[0] - pos[0], goal[2] - pos[2]);
+    const look = async (angle: number) => {
+      const a = heading + (angle * Math.PI) / 180;
+      await driver.request(
+        'face ' +
+          Math.round(pos[0] + Math.sin(a) * 500) +
+          ' ' +
+          Math.round(pos[2] + Math.cos(a) * 500),
+      );
+    };
+    const angle = now < this.detourUntil ? this.detour : 0;
+    await look(angle);
+    const ahead = Math.round(Math.min(95, d));
+    const clear = async (offset: number) => {
+      const ray = (await driver.request('sense ray ' + offset + ' ' + ahead)) as Ray;
+      return !ray.hit && ray.floor !== null && pos[1] - ray.floor < 225;
+    };
+    if (!(await clear(0))) {
+      let free = false;
+      for (const offset of [35, -35, 70, -70]) {
+        if (!(await clear(offset))) continue;
+        this.detour = angle + offset;
+        this.detourUntil = now + 160;
+        await look(this.detour);
+        free = true;
+        break;
+      }
+      if (!free) return { status: 'blocked', reason: 'Wall or unsafe drop ahead' };
+    }
+    await driver.forward(true);
+  }
+}

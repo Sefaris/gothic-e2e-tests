@@ -4,6 +4,10 @@ A spec registers tests synchronously. Each selected file owns a suite. Commands 
 
 ## Control a live session
 
+The gameplay commands `draw`, `sheath`, `weapon`, `attack`, `block`, `turn`, `jump`, `sneak` and `inventory` require runner 0.1.17 and GothicTest 0.1.14 or later. Look for `gameActions: true` in the session details. The bridge reads the current bindings and the Gothic II control scheme. Classic attacks and parries use an action plus a direction.
+
+Timed inputs accept 1–60000 ms and return immediately. Starting a move, turn, attack, block or follow replaces the previous timed command or follow. Use `stop` to release everything. Check `get_state.action` for a held attack or block, and `hero.animations`, `hero.weaponMode` and `inventoryOpen` for the actual result. Wait for the hero to finish drawing before attacking. The game still decides which actions are available with the current weapon, skill level and target.
+
 Use runner 0.1.16 with GothicTest 0.1.13 or later. A live session runs continuously at a target of 40 game ticks per second. It loads the configured slot unless you specify `--slot N` or `--new-game`. Regular tests still advance only on command. Live control applies only to games started in this mode. It cannot take over an arbitrary window, a regular test or a game handed off with Play.
 
 In Studio, open **Live** or run `npx gothic-test studio --live` to skip test discovery. Select a running session by name and PID, or start one with the current profile, save slot, display mode and settings. **New game** ignores the slot. The command field and shortcuts use the same commands as the CLI. Closing the panel keeps the session alive. Closing the Studio server stops its own game and leaves external sessions alone.
@@ -22,6 +26,10 @@ npx gothic-test sessions
 npx gothic-test send bot get_state
 npx gothic-test send bot move forward 2000
 npx gothic-test send bot interact
+npx gothic-test send bot draw
+# Wait for the draw animation to finish before sending the next command.
+npx gothic-test send bot attack left
+npx gothic-test send bot block 500
 npx gothic-test send bot compare player
 npx gothic-test send bot follow player 200
 npx gothic-test send bot stop
@@ -35,6 +43,11 @@ For low latency keep `attach` running. It prints the game identity, reads one co
 | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_state` or `state`                                                                        | Read the last completed frame, including `world`, `hero.x/y/z`, `hero.hp`, `hero.animations`, `sampledAt` in Unix milliseconds, `moving`, `following` and `controlError`.                                                         |
 | `move forward 2000`                                                                           | Start moving for 2000 ms. Returns immediately. Directions are `forward`, `back`, `left` and `right` (strafe). Durations are 1–60000 ms. A new move replaces a previous move or follow.                                            |
+| `turn left 250`, `turn right 250`                                                             | Rotate for the specified time in milliseconds. Use `move left` or `move right` with a duration to strafe.                                                                                                                         |
+| `draw`, `sheath`, `weapon`                                                                    | Draw if unarmed, put the weapon away if drawn, or toggle unconditionally. The first two inspect `hero.weaponMode`.                                                                                                                |
+| `attack [forward\|left\|right] [ms]`                                                          | Attack forward by default. Hold the input for 150 ms by default. Examples include `attack`, `attack right` and `attack 300`.                                                                                                      |
+| `block [ms]`                                                                                  | Hold the parry input for 500 ms by default.                                                                                                                                                                                       |
+| `jump`, `sneak`, `inventory`                                                                  | Press jump, sneak or inventory once. The hero needs the relevant skill to sneak.                                                                                                                                                  |
 | `interact`                                                                                    | Press the currently bound action key. Gothic I may also need a direction.                                                                                                                                                         |
 | `press Ctrl+Up`, `down Ctrl`, `up Ctrl`                                                       | Use gameplay keyboard keys and chords. Balance holds with releases.                                                                                                                                                               |
 | `mouse move -5 3`, `mouse click left`, `mouse down right`, `mouse up right`, `mouse wheel up` | Use relative input, left/middle/right buttons or up/down wheel events.                                                                                                                                                            |
@@ -48,6 +61,73 @@ For low latency keep `attach` running. It prints the game identity, reads one co
 MultiProcess allows simultaneous processes. The mod must establish the multiplayer connection. Add `--sync COOP_CONNECTED,COOP_SEQUENCE` on both launches only if your mod exposes those scalar Daedalus integers. Studio takes the same comma-separated names. The runner samples up to eight globals at roughly 250 ms intervals. Inspect `sync` and `syncAt` on each snapshot. With no counters, `sync` is null. A comparison reports `syncDifferences: null` if no symbols overlap. An empty list means the shared values matched at their sample times. Check timestamps, compare relevant game state and capture both views before concluding that replication works.
 
 Commands stay local to the current account. The runner uses a Windows named pipe or Unix socket and per-launch credentials in `~/.gothic-e2e/live`. Keep this directory private. A single owner serializes commands for each installation. A connection is pinned to one launch, even if a later game reuses the same name.
+
+### Observe and navigate in Live
+
+Use runner 0.1.17 with GothicTest 0.1.14 or later. Look for `perception: true` in the session details. After verifying the session and PID, use the Studio Live command field, `npx gothic-test send bot COMMAND` or a persistent `npx gothic-test attach bot` process. The following lines are individual commands inside `attach`. Replace names and IDs with values observed in that game.
+
+```text
+observe radius=1500 fov=120 limit=20
+actions
+nearby npc 1500
+inspect npc:1
+waypoints find XARDAS
+route to NW_XARDAS_TOWER_PATH_01
+navigate waypoint NW_XARDAS_TOWER_PATH_01
+navigation status
+stop
+```
+
+| Commands                                                                                                                                                    | Result                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `observe`, `nearby npc 1500`, `nearby items 1000`, `nearby mobs 1500`                                                                                       | Read a compact frame or a filtered array. The frame includes tick, world, hero, focus, nearby objects, blocked directions, dialogue and current action ID.                                                           |
+| `inspect npc:1`, `inspect mob:3`, `actions`                                                                                                                 | Inspect an observed target or list context-dependent inputs. Mob types include doors, containers, switches and ladders.                                                                                              |
+| `raycast direction=forward distance=500`                                                                                                                    | Read obstruction distance, point and floor height at the endpoint. Use forward, back, left, right or a signed angle from -180 to 180.                                                                                |
+| `waypoints nearby 2000`, `waypoints find XARDAS limit=10`, `route to NAME`                                                                                  | Read nearby or matching points with coordinates and connections. Plan a native WayNet route with availability, length and ordered points.                                                                            |
+| `navigate waypoint NAME`, `navigate entity npc:1`                                                                                                           | Start walking to a point or approaching a visible target.                                                                                                                                                            |
+| `interact npc:1`, `interact mob:3`, `item pick item:2`                                                                                                      | Approach, check focus, trigger the normal action and verify the resulting conversation, interaction, state change or inventory increase. The original `interact` without a target still taps the use binding.        |
+| `dialog state`, `dialog choose choice:1:2`                                                                                                                  | Read the participant, speaker, subtitle, voice activity, phase and options. A line can be null between utterances or without subtitles. Use a current option ID. Re-read the choices after a selection.              |
+| `dialog skip` or `skip`                                                                                                                                     | Stop one active speech unit and its voice. Returns `skipped: false` between lines, at a choice, in trade or outside dialogue.                                                                                        |
+| `dialog skip all` or `skip all`                                                                                                                             | Skip successive lines at normal game speed up to the next choice, trade, different interlocutor or end of dialogue. Never chooses a reply. A two-minute timeout bounds the operation.                                |
+| `inventory list`, `item use ID`, `item equip ID`                                                                                                            | List carried items, amounts, active equipment and requirements. Use the inventory instance ID, such as `ITPO_HEALTH_01`. A request queues a normal engine action. Check the resulting inventory after the animation. |
+| `journal active`, `trade stock`                                                                                                                             | Read active quests with latest entries or inspect a shop during trade.                                                                                                                                               |
+| `trade buy ITEM [count]`, `trade sell ITEM [count]`, `trade offer ITEM [count]`, `trade request ITEM [count]`, `trade reset`, `trade accept`, `trade close` | Use the game's trading system. Buy and sell in Gothic II. Offer and request items in Gothic I before accepting the barter.                                                                                           |
+
+Coordinates use [x, y, z] with y up. About 100 units equal one metre. Bearing is relative to the hero, negative to the left and positive to the right. The default scan uses radius 1500, a 120° field of view and 20 results. Bounds are 1–10000 units, 1–360° and 1–100 results. `fov=360` still checks line of sight. For diagnosis only, `mode=all` includes hidden targets in the scan or inspection with `visible: false`. IDs identify objects in the current world only. Refresh them after a load or world change.
+
+Visibility does not guarantee a walkable path. The local controller checks the route, probes obstacles and floor height, turns and presses forward at up to 20 Hz. It tries short detours and reports a reason if progress stops. It never teleports, unlocks a door or creates an item. Sheathe weapons and close other interfaces before interacting.
+
+Long actions return an `actionId`. Use `action status ID` for one action or `navigation status` for the latest. Check `status` for `running`, `completed`, `blocked`, `cancelled` or `failed`. Navigation reports the current waypoint, remaining horizontal distance and reason for stopping. The last 64 finished actions are retained. A replacement goal cancels the previous one. `stop` interrupts the controller and releases input. Losing the controlling `attach` connection cancels that client's ongoing action. Single commands sent via `send` or Studio continue after the reply.
+
+### Read story state in Live
+
+These queries work through `send`, `attach` and the Studio Live command field. They do not select a reply, open the journal, advance a frame or run a script function. The game continues playing between commands.
+
+```text
+quest_state
+flag get Kapitel
+flags get Kapitel RavenAway CHOOSE_WAY
+dialog inspect npc:1
+journal list
+journal inspect quest:1
+snapshot fields=hero,nearby,dialog,quests,flags flags=Kapitel,RavenAway,CHOOSE_WAY
+```
+
+- `quest_state` reports world, tick, chapter, true and displayed guild IDs, apprenticeship master, specialization, path, mode and difficulty indicators, active quests with latest entries, the dialogue, last recorded choice and active script identifiers. `chapter` and `master` read `Kapitel` and `Player_IsApprentice`. Optional groups expose raw script values, including New Balance's RX path flags and `RealMode[2]`. An unavailable group is null. Use the installed scripts or a local knowledge base to interpret values.
+- `flag get NAME` returns the scalar. `flags get NAME OTHER` returns a JSON object with your spelling of each name. Read 1–24 distinct names per request. Use `NAME[2]` for an indexed global integer. Finite floats, integers and strings up to 512 game bytes are supported. Missing symbols, unsupported types, functions and unavailable indices yield null. Zero is a real value. No assignments, expressions or script calls are accepted.
+- `dialog inspect npc:1` uses a current visible NPC or the conversation partner. It gives the current status, displayed lines and IDs inside `dialog`, the last answer selected through `dialog choose` for that partner when available, and up to 256 existing C_INFO records with `known`, condition and information identifiers. Check `records.truncated`. A known record means the engine's told flag is set. Only displayed options can be selected. A unique matching description or subchoice label may supply `info` and `script`. Ambiguous matches remain null. The bridge never calls Condition or Information to test availability.
+- `journal active` lists running missions. `journal list` also includes closed missions and notes. `journal inspect quest:1` reads status and entries in engine order. Use the returned world-local ID, or an exact title symbol such as `TOPIC_Lehrling`. The engine stores a title and section without a permanent script quest ID. Absent topics return null.
+- `snapshot fields=hero,nearby,dialog,quests,flags` returns selected data from one tick, with `sampledAt` in Unix milliseconds. Omit unneeded fields. If flags are selected the defaults are `Kapitel,Player_IsApprentice,CHOOSE_WAY,RavenAway`. Override them with `flags=NAME,OTHER`. Large flag groups use bounded protocol messages within one serialized Live job. No game tick runs between those reads.
+
+Request story data when entering a world, changing dialogue, starting a quest or checking a specific condition. Ordinary observation streams do not poll these flags. If a value or dependency is unknown, inspect it or consult the local knowledge base before deciding. Live exposes no flag setter, item creation, teleport command or arbitrary script invocation.
+
+On a New Balance test installation where slot 04 is assigned to GothicTest, the runner recognizes an existing `System/Autorun/NB_UNION_PLUGIN_ALLOWED_04.DLL` by its bridge markers. An update preserves that name. Keep only one copy of the bridge in Autorun. Leave slots assigned to other plugins untouched.
+
+### Stream changes to a local agent
+
+Keep one `attach` process open and send `observe subscribe rate=5`. It accepts the scan options and rates of 1–10 Hz. Read newline-delimited JSON and route objects with `event: "observe"` separately from command replies. The first sample starts the stream. Changes exclude the tick alone, with an unchanged sample repeated every two seconds. Use `observe unsubscribe` to stop streaming. For a read-only stream, run `npx gothic-test send bot observe subscribe rate=5` until Ctrl+C. Each owner supports up to four streams and uses one connection to the DLL.
+
+Keep long-term goals in the calling application. A local agent can select a target from the stream and `actions`, send one goal, then monitor its ID while the owner drives the character. No external model, voice service or automatic screenshot is required. Request `shot` only when needed.
 
 ## Refresh agent instructions
 
@@ -131,7 +211,7 @@ test('enters the starting world', async ({ game }) => {
 
 The INI profile supplies the initial world in `[SETTINGS]`. Scripts, waypoints, items and dialogue identifiers vary across editions and mods. In Gothic I the one-handed value is a talent rank. Gothic II reports a hit chance.
 
-By default, headless runs launch the game with `-zNoSound -zNoMusic` and skip video playback. These switches apply only to the test process. Windowed runs use the game's normal audio settings. If a custom `GOTHIC_TEST_DESKTOP` path points to an older helper, update that executable or unset the override to use the bundled helper.
+By default, headless runs launch the game with `-zNoSound -zNoMusic` and skip video playback. Some mods, including New Balance, query the music parser while rendering menus. For silent tests of these mods set both `musicEnabled=0` and `musicVolume=0` in the `[SOUND]` section of the test copy's `System/Gothic.ini`. The desktop helper then omits `-zNoMusic` so the parser remains available. These switches apply only to the test process. Windowed runs use the game's normal audio settings. If a custom `GOTHIC_TEST_DESKTOP` path points to an older helper, update that executable or unset the override to use the bundled helper.
 
 Enable **Game sound in headless mode** in Studio, set `"headlessAudio": true` or pass `--headless-audio` at launch. `--no-headless-audio` restores silence for one run. Sound can be audible for the whole session, including outside recordings. The game stays on the hidden desktop and Bink playback remains disabled.
 
@@ -583,7 +663,7 @@ Select the step marked **MP4** or **M4A** to play or download the clip in Studio
 
 ## Language and reports
 
-`language` selects Studio, the CLI and the report language. `gameLanguage` selects the locale for `text()` and the default code page. Automatic detection reads `[CORE] Language` from `System/SystemPack.ini`. With no known locale the bridge keeps the Windows ANSI default.
+`language` selects Studio, the CLI and the report language. `gameLanguage` selects the locale for `text()` and the default code page. For New Balance, automatic detection recognizes a single localized archive such as `Data/AB_Scripts_pl.vdf` alongside `AB_Scripts.vdf`. Otherwise it reads `[CORE] Language` from `System/SystemPack.ini`. With no known locale the bridge keeps the Windows ANSI default.
 
 If a Polish mod runs on an English installation, choose **Game text encoding → Windows-1250** in Studio, pass `--game-encoding windows-1250`, or set `"gameEncoding": "windows-1250"`. Other values are `auto`, `windows-1251` and `windows-1252`. Run the test again. The state preview and report show the effective encoding. This setting affects game strings and `GetChar()` input. `textMap` can still override individual display bytes. The game locale used below stays independent.
 

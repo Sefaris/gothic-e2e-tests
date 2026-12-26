@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { installBridge } from '../src/project/bridge.ts';
+import { inspectInstallation } from '../src/project/installation.ts';
 import { standard } from '../src/project/settings.ts';
 import { runCli } from '../src/cli.ts';
 import { Studio } from '../src/studio/controller.ts';
@@ -62,6 +63,28 @@ async function setup(t, engine = 'g2') {
   });
   return { options, game, system, target, dir, config, bytes, release, asset, fetch };
 }
+
+test('New Balance slot 04 is recognized only for an existing GothicTest DLL', async (t) => {
+  const { options, game, dir, target } = await setup(t);
+  const slot = join(dir, 'NB_UNION_PLUGIN_ALLOWED_04.DLL');
+  await mkdir(dir);
+  const check = async () =>
+    (await inspectInstallation(game, 'g2', 'GothicGame.ini')).checks.find(
+      (c) => c.key === 'bridge',
+    );
+  await writeFile(slot, header());
+  assert.equal((await check()).ok, false);
+  assert.equal((await installBridge(options, true)).target, target);
+  const plugin = Buffer.concat([
+    header(),
+    Buffer.from('GothicTest.dll\0GOTHIC_TEST_SESSION\0GOTHIC_TEST_CAPTURE'),
+  ]);
+  await writeFile(slot, plugin);
+  assert.equal((await check()).ok, true);
+  assert.equal((await installBridge(options, true)).target, slot);
+  assert.deepEqual(await readFile(slot), plugin);
+  assert.equal(existsSync(target), false);
+});
 
 test('install-bridge works before test discovery and resolves game relative to --config', async (t) => {
   const { config, target, bytes, fetch } = await setup(t, 'g1');

@@ -300,7 +300,14 @@ async function start({
       typeof hello.pid === 'number' &&
       'window' in hello &&
       typeof hello.window === 'number'
-        ? { live: { pid: hello.pid, window: hello.window } }
+        ? {
+            live: {
+              pid: hello.pid,
+              window: hello.window,
+              gameActions: 'gameActions' in hello && hello.gameActions === true,
+              perception: 'perception' in hello && hello.perception === true,
+            },
+          }
         : {}),
       request: (command) =>
         connection.request(

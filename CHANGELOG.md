@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.17 — 2026-12-26
+
+The new Live commands require [GothicTest 0.1.14](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.14) or later.
+
+- Inspect story state in Live with `quest_state`, `flag get`, `flags get`, `dialog inspect`, `journal inspect` and a field-selectable `snapshot`. Missing symbols stay null. Read existing dialogue records without evaluating script conditions.
+- Recognize an existing GothicTest bridge in New Balance slot 04 and detect a single localized New Balance scripts archive when Union's base language differs.
+- Read visible objects, obstacles, interaction targets, the WayNet and active quests with Live commands. Subscribe to compact observations from the CLI without taking screenshots.
+- Start navigation, interaction or pickup by ID. Track progress with `action status`, change the goal or stop the character. Disconnecting an attached controller cancels its own pending action.
+- Read the current speaker, line and numbered dialogue choices. Skip one line with `skip` or skip to the next decision with `skip all`. Use inventory and trade commands in Live.
+- Use `draw`, `attack`, `block`, `sheath`, `weapon`, `turn`, `jump`, `sneak` and `inventory` in Live. The CLI and Studio use the same commands and the game's own controls.
+- Inspect timed combat input in `get_state.action`. The client releases it on timeout, replacement, stop or shutdown. An older bridge still supports the original Live commands.
+- Keep the music parser available for mod menus in silent headless runs when the test copy already has music disabled and its volume set to zero.
+
 ## 0.1.16 — 2026-12-26
 
 Live control requires [GothicTest 0.1.13](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.13) or later.

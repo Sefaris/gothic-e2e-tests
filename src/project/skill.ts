@@ -35,6 +35,9 @@ const instructions = `## Gothic E2E tests
 const begin = '<!-- gothic-e2e:begin -->';
 const end = '<!-- gothic-e2e:end -->';
 const liveGuidance = `- To control a running test copy, use \`npx gothic-test sessions\` and \`npx gothic-test send NAME get_state\`. Start an opt-in session with \`npx gothic-test live NAME --headless --multiprocess --slot 1\` or Studio Live. Verify the name and PID before sending input. Use \`stop\` to release inputs, \`quit\` only for your own session.
+- For Live sessions with \`gameActions\`, use \`draw\`, wait for the weapon animation, then send \`attack\`, \`attack left\`, \`block 500\` or \`sheath\`. The client also accepts \`turn right 250\`, \`jump\`, \`sneak\` and \`inventory\`. Check the resulting state.
+- With \`perception\`, keep \`npx gothic-test attach NAME\` open. Read \`observe subscribe rate=5\` and \`actions\`. Use \`waypoints find TEXT\`, \`route to NAME\`, \`navigate waypoint NAME\`, \`interact ID\` or \`item pick ID\`, then check \`action status ID\`. Detaching cancels your ongoing action. Use \`dialog state\`, \`skip\`, \`skip all\` and \`dialog choose ID\` for conversations. Skipping stops before a choice. Request screenshots only as needed.
+- For read-only story checks use \`quest_state\`, \`flags get Kapitel RavenAway CHOOSE_WAY\`, \`dialog inspect NPC_ID\`, \`journal inspect QUEST_ID\` or \`snapshot fields=hero,nearby,dialog,quests,flags\`. Treat null as unknown. Use the local compendium for conditions. Never change story flags or invoke script functions to test availability in Live.
 - After upgrading the runner, check the bundled instructions with \`npx gothic-test update-agent --check\` and refresh them with \`npx gothic-test update-agent\`.`;
 
 function agentText(previous: string) {

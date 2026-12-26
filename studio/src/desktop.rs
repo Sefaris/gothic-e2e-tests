@@ -37,16 +37,51 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+// The helper runs in System. Gothic.ini may use a legacy code page, but
+// section names, keys and numeric values are ASCII. Fail closed on ambiguity.
+fn music_disabled(ini: &[u8]) -> bool {
+    let mut sound = false;
+    let mut enabled = None;
+    let mut volume = None;
+    for line in String::from_utf8_lossy(ini).lines().map(str::trim) {
+        if line.starts_with('[') {
+            sound = line.eq_ignore_ascii_case("[SOUND]");
+        } else if sound {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let setting = if key.trim().eq_ignore_ascii_case("musicEnabled") {
+                &mut enabled
+            } else if key.trim().eq_ignore_ascii_case("musicVolume") {
+                &mut volume
+            } else {
+                continue;
+            };
+            if setting
+                .replace(value.trim().parse::<f32>() == Ok(0.0))
+                .is_some()
+            {
+                return false;
+            }
+        }
+    }
+    enabled == Some(true) && volume == Some(true)
+}
+
 fn command_line(
     exe: &str,
     args: &[String],
     headed: bool,
     windowed: bool,
     headless_audio: bool,
+    music_off: bool,
 ) -> String {
     // Both engines read the z-prefixed switches before the bridge reaches the menu.
     let silence = if headed || headless_audio {
         ""
+    } else if music_off {
+        // -zNoMusic also removes the parser used by some mod menu callbacks.
+        " -zNoSound"
     } else {
         " -zNoSound -zNoMusic"
     };
@@ -150,7 +185,10 @@ fn run_game(id: &str, engine: &str, args: &[String], in_wine: bool) -> Result<u3
         }
         let windowed = !in_wine && env::var("GOTHIC_TEST_WINDOWED").as_deref() == Ok("1");
         let headless_audio = env::var("GOTHIC_TEST_HEADLESS_AUDIO").as_deref() == Ok("1");
-        let line = command_line(exe, args, headed, windowed, headless_audio);
+        let music_off = !headed
+            && !headless_audio
+            && std::fs::read("Gothic.ini").is_ok_and(|ini| music_disabled(&ini));
+        let line = command_line(exe, args, headed, windowed, headless_audio, music_off);
         let dump = if !in_wine && !headed {
             shutdown_dump::ShutdownDump::prepare(&name)?
         } else {
@@ -214,25 +252,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keeps_music_parser_only_for_explicitly_silenced_music() {
+        assert!(music_disabled(
+            b"[Sound]\r\nmusicEnabled=0\r\nmusicVolume = 0.000\r\n"
+        ));
+        assert!(!music_disabled(
+            b"[SOUND]\nmusicEnabled=0\n[GAME]\nmusicVolume=0"
+        ));
+        assert!(!music_disabled(b"[SOUND]\nmusicEnabled=1\nmusicVolume=0"));
+        assert!(!music_disabled(b"[SOUND]\nmusicEnabled=0\nmusicVolume=0.1"));
+        assert!(!music_disabled(
+            b"[SOUND]\nmusicEnabled=0\nmusicVolume=0\nmusicEnabled=1"
+        ));
+        let args = ["-game:GothicGame.ini".into()];
+        assert_eq!(
+            command_line("Gothic2.exe", &args, false, false, false, true),
+            "Gothic2.exe -game:GothicGame.ini -zNoSound"
+        );
+    }
+
+    #[test]
     fn disables_effects_and_music_at_engine_startup() {
         let args = ["-game:GothicGame.ini".into(), "-zRes:640,480,32".into()];
         for engine in ["g1", "g1mod", "g2"] {
             let exe = executable(engine).unwrap();
             let expected =
                 format!("{exe} -game:GothicGame.ini -zRes:640,480,32 -zNoSound -zNoMusic");
-            assert_eq!(command_line(exe, &args, false, false, false), expected);
             assert_eq!(
-                command_line(exe, &args, false, true, true),
+                command_line(exe, &args, false, false, false, false),
+                expected
+            );
+            assert_eq!(
+                command_line(exe, &args, false, true, true, true),
                 format!("{exe} -game:GothicGame.ini -zRes:640,480,32 -zwindow")
             );
             assert_eq!(
-                command_line(exe, &args, false, true, false),
+                command_line(exe, &args, false, true, false, false),
                 expected + " -zwindow"
             );
         }
         let args = ["-game:GothicGame.ini".into(), "-zwindow".into()];
         assert_eq!(
-            command_line("Gothic2.exe", &args, true, true, false),
+            command_line("Gothic2.exe", &args, true, true, false, true),
             "Gothic2.exe -game:GothicGame.ini -zwindow"
         );
     }

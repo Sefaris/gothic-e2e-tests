@@ -7,7 +7,7 @@ import { resolveGameLanguage } from '../i18n/game.ts';
 import { launch } from '../transport/launcher.ts';
 import type { Launch, LaunchOptions, Session } from '../transport/session.ts';
 import { LiveControl } from './control.ts';
-import { publish, sessionName, type LiveInfo } from './ipc.ts';
+import { publish, sessionName, startsAction, type LiveInfo } from './ipc.ts';
 
 interface Options extends LaunchOptions {
   out: string;
@@ -54,9 +54,30 @@ export async function runLive(
     if (command === 'get_state' || command === 'state') return control.state;
     const compare = /^compare\s+([\w-]+)$/.exec(command);
     if (compare) return control.compare(compare[1]!);
-    if (jobs.length >= 32) throw Error('Live input queue full');
+    const stop = command.toLowerCase() === 'stop';
+    const urgent = stop || /^cancel\s+/i.test(command);
+    if (stop) {
+      // Pending movement must not restart after an emergency stop. Preserve
+      // unrelated reads so other controllers can see the final state.
+      for (let i = jobs.length - 1; i >= 0; --i) {
+        if (startsAction(jobs[i]!.command)) {
+          jobs.splice(i, 1)[0]!.reject(Error('Cancelled by stop'));
+        }
+      }
+    }
+    if (jobs.length >= 32) {
+      if (!urgent) throw Error('Live input queue full');
+      jobs.pop()!.reject(Error('Interrupted by stop'));
+    }
     return new Promise((resolve, reject) => {
-      jobs.push({ command, resolve, reject, expires: performance.now() + 2000 });
+      const job = {
+        command,
+        resolve,
+        reject,
+        expires: urgent ? Infinity : performance.now() + 2000,
+      };
+      if (urgent) jobs.unshift(job);
+      else jobs.push(job);
     });
   });
   async function shutdown() {
@@ -99,7 +120,7 @@ export async function runLive(
     let deadline = performance.now();
     while (!stopped()) {
       const before = driver.state.frame;
-      await driver.tick();
+      if (!/^(?:stop$|cancel\s+)/i.test(jobs[0]?.command ?? '')) await driver.tick();
       const job = jobs.shift();
       if (job) {
         try {

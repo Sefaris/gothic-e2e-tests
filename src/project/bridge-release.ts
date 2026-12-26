@@ -69,7 +69,7 @@ export async function latestBridge(t: Messages): Promise<BridgeRelease> {
 }
 
 // Inspect the PE32 headers without loading the downloaded library.
-function isX86Dll(bytes: Buffer) {
+export function isX86Dll(bytes: Buffer) {
   if (bytes.length < 64 || bytes.readUInt16LE(0) !== 0x5a4d) return false;
   const pe = bytes.readUInt32LE(0x3c);
   return (

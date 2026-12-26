@@ -1,9 +1,12 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
-import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
+import { Agent, createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { message } from '../errors.ts';
+import { subscription, type Observation } from './perception.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createInterface } from 'node:readline';
 
 export interface LiveInfo {
   name: string;
@@ -11,6 +14,8 @@ export interface LiveInfo {
   headed: boolean;
   pid: number;
   window: number;
+  gameActions: boolean;
+  perception?: boolean;
   world: string;
   id: string;
 }
@@ -83,10 +88,45 @@ export async function publish(
   const server = createServer({ headersTimeout: 5000, requestTimeout: 5000 }, (req, res) => {
     void respond(req, res);
   });
-  async function respond(req: IncomingMessage, res: ServerResponse) {
-    res.setHeader('Connection', 'close');
+  const streams = new Set<ServerResponse>();
+  async function stream(command: string, res: ServerResponse) {
+    const { query, interval } = subscription(command);
+    if (streams.size >= 4) throw Error('Live subscription limit reached');
+    let previous = '',
+      last = 0;
+    streams.add(res);
+    res.setHeader('Content-Type', 'application/x-ndjson');
     try {
-      if (req.method !== 'POST' || req.url !== '/' || req.headers.authorization !== token)
+      while (!res.destroyed && !res.writableEnded) {
+        const start = performance.now();
+        if (!res.writableNeedDrain) {
+          const value = (await handle(query)) as Observation;
+          const key = JSON.stringify({ ...value, tick: undefined });
+          if (key !== previous || start - last >= 2000) {
+            res.write(JSON.stringify({ result: value }) + '\n');
+            previous = key;
+            last = start;
+          }
+        }
+        await delay(Math.max(0, interval - (performance.now() - start)));
+      }
+    } finally {
+      streams.delete(res);
+    }
+  }
+  // An attached controller owns only the actions it starts. A dropped
+  // connection must not cancel a newer action started from a different client.
+  const leases = new WeakMap<IncomingMessage['socket'], { id: string }>();
+  const cancel = (id: string) => void handle('cancel ' + id).catch(() => {});
+  async function respond(req: IncomingMessage, res: ServerResponse) {
+    const attached = req.headers['x-live-attach'] === '1';
+    if (!attached) res.setHeader('Connection', 'close');
+    try {
+      if (
+        req.method !== 'POST' ||
+        !['/', '/observe'].includes(req.url ?? '') ||
+        req.headers.authorization !== token
+      )
         throw Error('Invalid live request');
       let body = '';
       req.setEncoding('utf8');
@@ -94,13 +134,32 @@ export async function publish(
         body += chunk;
         if (body.length > 1024) throw Error('Command too long');
       }
+      if (req.url === '/observe') {
+        await stream(body, res);
+        return;
+      }
       const result = await handle(body);
+      if (attached && startsAction(body)) {
+        const id = (result as { actionId?: string })?.actionId;
+        if (id) {
+          const socket = req.socket;
+          const lease = leases.get(socket);
+          if (socket.destroyed) cancel(id);
+          else if (lease) lease.id = id;
+          else {
+            const owner = { id };
+            leases.set(socket, owner);
+            socket.once('close', () => cancel(owner.id));
+          }
+        }
+      }
       res.end(JSON.stringify({ result }));
     } catch (error) {
       res.end(JSON.stringify({ error: message(error) }));
     }
   }
   server.setTimeout(10000);
+  server.keepAliveTimeout = 600000;
   await reserve(lock, token);
   try {
     await new Promise<void>((resolve, reject) => {
@@ -114,26 +173,35 @@ export async function publish(
     throw error;
   }
   return async () => {
+    for (const res of streams) res.end();
     server.close();
     await Promise.all([release(path, token), release(lock, token)]);
   };
 }
 
-export async function connectLive(name: string) {
+export function startsAction(command: string) {
+  return /^(?:navigate|move|turn|attack|block|follow|down|mouse\s+down)\b|^(?:interact\s+\S|item\s+pick\b|(?:dialog\s+)?skip\s+all\b)/i.test(
+    command.trim(),
+  );
+}
+
+/** Pin commands to a launch. Attached clients release their action on disconnect. */
+export async function connectLive(name: string, attached = false) {
   const { token } = await read(record(name)).catch(() => {
     throw Error('Unknown live session: ' + name);
   });
   // Pin a connection to one launch. A replacement with the same name must
   // never receive a pending command, including a delayed quit or follow.
-  return (command: string, timeout = 5000) =>
+  const agent = attached ? new Agent({ keepAlive: true, maxSockets: 1 }) : undefined;
+  const send = (command: string, timeout = 5000) =>
     new Promise<unknown>((resolve, reject) => {
       const req = request(
         {
           socketPath: socket(token),
           method: 'POST',
           path: '/',
-          agent: false,
-          headers: { authorization: token },
+          agent: agent ?? false,
+          headers: { authorization: token, ...(attached && { 'x-live-attach': '1' }) },
         },
         (res) => {
           let body = '';
@@ -158,6 +226,42 @@ export async function connectLive(name: string) {
       req.setTimeout(timeout, () => req.destroy(Error('Live request timed out')));
       req.end(command);
     });
+  async function subscribe(
+    command: string,
+    signal: AbortSignal,
+    onSample: (sample: Observation) => void,
+  ) {
+    subscription(command);
+    const req = request({
+      socketPath: socket(token),
+      method: 'POST',
+      path: '/observe',
+      agent: false,
+      signal,
+      headers: { authorization: token },
+    });
+    const response = new Promise<IncomingMessage>((resolve, reject) => {
+      req.once('response', resolve);
+      req.on('error', reject);
+    });
+    req.setTimeout(8000, () => req.destroy(Error('Live subscription timed out')));
+    req.end(command);
+    try {
+      const res = await response;
+      const lines = createInterface({ input: res, crlfDelay: Infinity });
+      for await (const line of lines) {
+        if (line.length > 4194304) throw Error('Live response too large');
+        const reply = JSON.parse(line);
+        if (reply.error) throw Error(reply.error);
+        onSample(reply.result);
+      }
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    } finally {
+      req.destroy();
+    }
+  }
+  return Object.assign(send, { subscribe, close: () => agent?.destroy() });
 }
 
 export async function listSessions(): Promise<LiveInfo[]> {

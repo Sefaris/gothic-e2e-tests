@@ -27,7 +27,17 @@ gothic-test update-agent [--check]
 gothic-test live <name> [--slot N | --new-game] [--sync VAR1,VAR2] [--headless | --headed]
 gothic-test sessions
 gothic-test attach <name>
-gothic-test send <name> get_state|move forward 2000|interact|follow NAME|compare NAME|stop|quit
+gothic-test send <name> get_state|move forward 2000|turn left 250|interact|follow NAME|compare NAME|stop|quit
+gothic-test send <name> draw|sheath|weapon|jump|sneak|inventory|attack [forward|left|right] [ms]|block [ms]
+gothic-test send <name> observe [radius=1500 fov=120 limit=20] | observe subscribe [rate=5]
+gothic-test send <name> nearby npc|items|mobs [radius] | inspect ID | raycast direction=forward distance=500
+gothic-test send <name> waypoints nearby RADIUS | waypoints find TEXT | route to NAME
+gothic-test send <name> navigate waypoint NAME | navigate entity ID | navigation status | action status ID
+gothic-test send <name> actions | interact ID | dialog state | dialog choose ID | dialog skip [all]
+gothic-test send <name> inventory list | item pick ID | item use|equip INSTANCE | journal active | trade stock
+gothic-test send <name> quest_state | flag get SYMBOL | flags get SYMBOL1 SYMBOL2
+gothic-test send <name> dialog inspect NPC_ID | journal list | journal inspect QUEST_ID
+gothic-test send <name> snapshot fields=hero,nearby,dialog,quests,flags [flags=Kapitel,RavenAway]
 gothic-test install-bridge [--check] [--game <path>] [--config <file.json>]
   ${t.bridgeHelp}
 gothic-test list [file|directory] [--grep text]
