@@ -19,6 +19,8 @@ import type {
   Character,
   VobState,
   GameState,
+  LoadOptions,
+  LoadingScreenshot,
   JournalTopic,
   Path,
   Request,
@@ -34,6 +36,21 @@ function keyboardKey(name: string) {
   const key = identifier(name);
   if (!supportedKeys.has(key)) throw Error('Expected supported keyboard keys');
   return key;
+}
+
+function loadingTargets(value: LoadOptions['loadingScreenshots'] = false): number[] {
+  if (typeof value === 'boolean') return value ? [0, 50, 100] : [];
+  if (!Array.isArray(value) || !value.length || value.length > 8)
+    throw RangeError('Expected one to eight loading percentages');
+  const targets: number[] = [];
+  let previous = -1;
+  for (const point of value) {
+    if (!Number.isInteger(point) || point <= previous || point > 100)
+      throw RangeError('Expected increasing loading percentages from 0 to 100');
+    targets.push(point);
+    previous = point;
+  }
+  return targets;
 }
 
 function buttonCode(button = 'left') {
@@ -99,6 +116,8 @@ interface Playback {
   headed?: boolean;
   /** Default slot for load() and saveSlot(). Falls back to slot 1. */
   slot?: number;
+  /** Whether explicit screenshots can be written to the report. */
+  screenshots?: boolean;
   /** Evaluate before each dialogue tick so Studio can change the setting during speech. */
   skipDialogs?: () => boolean;
   /** Return true to interrupt long dialogue and assertion loops. */
@@ -120,6 +139,11 @@ interface Playback {
 export class Game {
   private readonly request: Request;
   private readonly playback: Playback;
+  private loadingImages: LoadingScreenshot[] = [];
+  /** Saved PNGs for the last load. Empty if capture was disabled or not requested. */
+  get loadingScreenshots(): readonly LoadingScreenshot[] {
+    return this.loadingImages;
+  }
   /** Record one low-level operation in the debugger and report. */
   readonly step: Step;
   /** Last command snapshot. Undefined until the first state-bearing command. */
@@ -330,13 +354,21 @@ export class Game {
     this.playback = playback;
   }
   private async update(command: string) {
-    const state = await this.request(command);
+    return this.acceptState(await this.request(command), command);
+  }
+  private acceptState(state: unknown, command: string) {
     if (!state || typeof state !== 'object' || Array.isArray(state))
       throw Error('Invalid game state after ' + command);
     // Older protocol 1 bridges omit these fields. Keep unavailable readings
     // distinct from a measured zero or a renderer reporting spare capacity.
     const count = 'numAlphaPolys' in state ? state.numAlphaPolys : null;
     const limit = 'alphaLimitReached' in state ? state.alphaLimitReached : null;
+    const mode = 'game_testmode' in state ? state.game_testmode : null;
+    const consoleOpen = 'consoleOpen' in state ? state.consoleOpen : null;
+    if (mode !== null && (typeof mode !== 'number' || !Number.isSafeInteger(mode)))
+      throw Error('Invalid game_testmode');
+    if (consoleOpen !== null && typeof consoleOpen !== 'boolean')
+      throw Error('Invalid console visibility');
     if (
       (count !== null &&
         (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)) ||
@@ -346,6 +378,9 @@ export class Game {
     delete this.menuState;
     this.current = gameplay({
       ...(state as GameState),
+      game_testmode: mode,
+      testMode: mode === null ? null : mode !== 0,
+      consoleOpen,
       numAlphaPolys: count,
       alphaLimitReached: limit,
     });
@@ -384,19 +419,75 @@ export class Game {
     });
   }
 
-  /** Start the profile's initial world without reading or writing a save slot. */
-  newGame(): Promise<GameState> {
-    return this.action('newgame');
+  private loadWorld(
+    slot: number,
+    { loadingScreenshots = false, recordLoading = false }: LoadOptions,
+  ) {
+    if (typeof recordLoading !== 'boolean')
+      throw TypeError('Expected recordLoading to be a boolean');
+    const points = loadingTargets(loadingScreenshots);
+    const command = slot ? 'load ' + slot : 'newgame';
+    const selected = this.playback.screenshots === false ? [] : points;
+    if (!selected.length && !recordLoading) {
+      return this.step(command, async () => {
+        this.loadingImages = [];
+        return this.update(command);
+      });
+    }
+    return this.captureLoad(command, slot, selected, recordLoading);
+  }
+  private async captureLoad(command: string, slot: number, targets: number[], video: boolean) {
+    const request =
+      'loadframes ' + slot + ' ' + (targets.join(',') || '-') + (video ? ' video' : '');
+    const percentages: number[] = [];
+    const state = await this.step(command, async () => {
+      this.loadingImages = [];
+      const reply = await this.request(request);
+      if (
+        !reply ||
+        typeof reply !== 'object' ||
+        !('state' in reply) ||
+        !('percentages' in reply) ||
+        !Array.isArray(reply.percentages) ||
+        reply.percentages.length !== targets.length
+      )
+        throw Error('Invalid loading capture response');
+      for (const percent of reply.percentages) percentages.push(bounded(percent, 100, 0));
+      return this.acceptState(reply.state, command);
+    });
+    for (const [index, target] of targets.entries()) {
+      const percent = percentages[index]!;
+      await this.step(command + ' loading ' + target + '% at ' + percent + '%', () => undefined, {
+        loadingShot: index,
+        screenshot: (image) => {
+          if (image) this.loadingImages.push({ target, percent, image });
+        },
+      });
+    }
+    return state;
+  }
+  /** Start the initial world. Pass { loadingScreenshots: true } to save three loading frames. */
+  newGame(options: LoadOptions = {}): Promise<GameState> {
+    return this.loadWorld(0, options);
   }
   /**
    * Load a save and return the first ready snapshot. This resets the frame counter.
-   * @param slot Slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. Defaults to the project slot.
+   * @param slot Slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II, or capture options for the project slot.
+   * @param options Loading screenshots and recording settings when the first argument is a slot.
    * @throws If the slot is empty or the world cannot be loaded.
    * @example
    * beforeEach(async ({ game }) => { await game.load(); });
    */
-  load(slot = this.playback.slot ?? 1): Promise<GameState> {
-    return this.action('load ' + bounded(slot, 20));
+  load(
+    slot: number | LoadOptions = this.playback.slot ?? 1,
+    options: LoadOptions = {},
+  ): Promise<GameState> {
+    if (typeof slot !== 'number') {
+      if (!slot || typeof slot !== 'object' || Array.isArray(slot))
+        throw RangeError('Expected a save slot or load options');
+      return this.loadWorld(bounded(this.playback.slot ?? 1, 20), slot);
+    }
+    return this.loadWorld(bounded(slot, 20), options);
   }
   /**
    * Save the current world to an empty slot or replace a previous GothicTest save.
@@ -491,8 +582,8 @@ export class Game {
     return image;
   }
   /**
-   * Record rendered frames until stopVideo() or test cleanup. Loading, debugger pauses
-   * and screenshots add no frames. Menu capture requires GothicTest 0.1.6 or later.
+   * Record rendered frames until stopVideo() or test cleanup. Loading adds frames only with
+   * recordLoading on newGame() or load(). Debugger pauses and screenshots add no frames.
    * In windowed runs, pass { audio: true } to capture Gothic's sound at normal speed.
    * @example
    * await game.startVideo('Harbor');

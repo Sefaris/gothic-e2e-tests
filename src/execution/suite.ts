@@ -135,11 +135,13 @@ export async function execute(
     return file;
   }
 
-  async function screenshot(step: StepResult) {
+  async function screenshot(step: StepResult, loadingShot?: number) {
     if (result.reused && !game.current && !game.menuState)
       throw Error('Call game.load(slot) first or start a new game with game.newGame()');
     const file = filename(index, step) + '.png';
-    const bytes = await session?.request('shot');
+    const bytes = await session?.request(
+      loadingShot === undefined ? 'shot' : 'loadshot ' + loadingShot,
+    );
     if (!Buffer.isBuffer(bytes)) throw Error('Expected screenshot bytes from GothicTest.dll');
     await writeFile(join(folder, file), bytes);
     step.image = file;
@@ -171,7 +173,7 @@ export async function execute(
         (capture === 'all' && (game.current || game.menuState)) ||
         (capture === 'manual' && flags.screenshot)
       ) {
-        await screenshot(entry);
+        await screenshot(entry, flags.loadingShot);
       } else if (flags.screenshot) entry.skippedCapture = true;
       entry.status = 'passed';
       flags.screenshot?.(entry.image);
@@ -181,7 +183,7 @@ export async function execute(
       entry.error = message(error);
       throw error;
     } finally {
-      entry.state = game.current;
+      if (flags.loadingShot === undefined) entry.state = game.current;
       if (game.menuState) entry.menu = game.menuState;
       entry.ms = time === undefined ? 0 : Math.round(performance.now() - time);
       busy = false;
@@ -220,11 +222,24 @@ export async function execute(
         session = activeSession = await freshSession();
         result.status = 'running';
       }
-      if (result.reused && !game.current && command !== 'newgame' && !command.startsWith('load '))
+      if (
+        result.reused &&
+        !game.current &&
+        command !== 'newgame' &&
+        !command.startsWith('load ') &&
+        !command.startsWith('loadframes ')
+      )
         throw Error('Call game.load(slot) first or start a new game with game.newGame()');
       if (command.startsWith('setglobal ')) result.forced = true;
       const reply = await activeSession.request(command).catch((error: unknown) => {
         const unsupported = ['Unknown command', 'Unexpected argument'].includes(message(error));
+        if (
+          command.startsWith('loadframes ') &&
+          (unsupported || message(error) === 'Too many arguments')
+        )
+          throw Error('Update GothicTest.dll to 0.1.10 or later for loading screen capture', {
+            cause: error,
+          });
         const unsupportedMenu = unsupported || message(error).startsWith('Expected menu ');
         if (unsupportedMenu && command === 'menu escape')
           throw Error('Update GothicTest.dll for native Esc menu support', { cause: error });
@@ -243,7 +258,7 @@ export async function execute(
           });
         if (
           (unsupported || message(error) === 'Unsupported key') &&
-          /^(keydown |keyup |mousemove |inventory(?: |$)|key (?:MOUSE_|(?:\w+\+)*X(?:\+| )))/.test(
+          /^(keydown |keyup |mousemove |inventory(?: |$)|key (?:MOUSE_|(?:\w+\+)*(?:X|B|C|V|N|4|F2|ESCAPE)(?:\+| )))/.test(
             command,
           )
         )
@@ -303,6 +318,7 @@ export async function execute(
         recording = { file: stem + '.mp4', fps, audio };
       },
       stopVideo,
+      screenshots: capture === 'manual' || capture === 'all',
       headed: options.headed,
       slot: options.slot ?? 1,
       skipDialogs: () => report.skipDialogs ?? options.skipDialogs ?? !options.headed,

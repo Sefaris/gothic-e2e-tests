@@ -32,6 +32,8 @@ export type {
   Character,
   VobState,
   GameState,
+  LoadOptions,
+  LoadingScreenshot,
   JournalTopic,
   JournalStatus,
   Key,

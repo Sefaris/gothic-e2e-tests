@@ -277,7 +277,10 @@ async function start({
       request: (command) =>
         connection.request(
           command,
-          command === 'newgame' || command.startsWith('load ') || command.startsWith('save ')
+          command === 'newgame' ||
+            command.startsWith('load ') ||
+            command.startsWith('loadframes ') ||
+            command.startsWith('save ')
             ? timeout
             : 30000,
         ),

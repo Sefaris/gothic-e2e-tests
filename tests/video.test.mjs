@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -30,6 +30,13 @@ async function setup(t, overrides = {}) {
         return { width: 1920, height: 1080, fps: rate, frames: rate * 2, ...(audio && { audio }) };
       }
       if (cmd === 'shot') return Buffer.from('screenshot');
+      if (cmd.startsWith('loadframes ')) {
+        const targets = cmd.split(' ')[2];
+        const percentages =
+          targets === '-' ? [] : targets.split(',').map((p) => Math.min(98, Number(p)));
+        return { state: { world: 'WORLD', frame: 3 }, percentages, draws: 19 };
+      }
+      if (cmd.startsWith('loadshot ')) return Buffer.from(cmd);
       return { world: 'WORLD', frame: 1 };
     },
     async close() {
@@ -45,6 +52,111 @@ async function setup(t, overrides = {}) {
     );
   return { folder, calls, report, session, run };
 }
+
+test('newGame and load report real loading percentages and keep the ready state', async (t) => {
+  const { run, calls, folder } = await setup(t, { screenshots: 'manual', slot: 7 });
+  const result = await run(async ({ game }) => {
+    const ready = await game.newGame({ loadingScreenshots: true });
+    assert.equal(ready, game.current);
+    assert.equal(ready.frame, 3);
+    const shots = game.loadingScreenshots;
+    assert.deepEqual(
+      shots.map(({ target, percent }) => [target, percent]),
+      [
+        [0, 0],
+        [50, 50],
+        [100, 98],
+      ],
+    );
+    for (const [i, shot] of shots.entries())
+      assert.equal(await readFile(join(folder, shot.image), 'utf8'), 'loadshot ' + i);
+    await game.load({ loadingScreenshots: [30, 70] });
+    assert.deepEqual(
+      game.loadingScreenshots.map((s) => s.target),
+      [30, 70],
+    );
+    assert.equal(shots.length, 3);
+    await game.load(1);
+    assert.deepEqual(game.loadingScreenshots, []);
+  });
+  assert.equal(result.status, 'passed', result.error);
+  assert.deepEqual(calls, [
+    'loadframes 0 0,50,100',
+    'loadshot 0',
+    'loadshot 1',
+    'loadshot 2',
+    'loadframes 7 30,70',
+    'loadshot 0',
+    'loadshot 1',
+    'load 1',
+    'close',
+  ]);
+  assert.match(result.steps[3].image, /100-at-98/);
+  assert.equal(result.steps[3].state, undefined);
+});
+
+test('loading video is opt-in and screenshot policy applies to the loading PNGs only', async (t) => {
+  for (const screenshots of ['manual', 'all', 'off', 'failure']) {
+    const { run, calls } = await setup(t, { screenshots });
+    const enabled = screenshots === 'manual' || screenshots === 'all';
+    const result = await run(async ({ game }) => {
+      await game.startVideo('Load');
+      await game.load(3, { loadingScreenshots: [50], recordLoading: true });
+      assert.equal(game.loadingScreenshots.length, enabled ? 1 : 0);
+      await game.stopVideo();
+      await game.newGame({ loadingScreenshots: true });
+    });
+    assert.equal(result.status, 'passed', result.error);
+    assert.ok(calls.includes('loadframes 3 ' + (enabled ? '50' : '-') + ' video'));
+    assert.ok(calls.includes(enabled ? 'loadframes 0 0,50,100' : 'newgame'));
+    assert.equal(calls.filter((s) => s.startsWith('loadshot ')).length, enabled ? 4 : 0);
+  }
+});
+
+test('invalid capture requests never load a world and an old bridge cannot substitute gameplay', async (t) => {
+  const game = new Game(
+    async () => {
+      throw Error('unexpected command');
+    },
+    (_, perform) => perform(),
+  );
+  for (const loadingScreenshots of [
+    [],
+    [101],
+    [-1],
+    [1.5],
+    [1, 1],
+    [10, 5],
+    Array(9).fill(1),
+    [0, undefined, 50],
+    Array(3),
+    null,
+    'true',
+  ])
+    assert.throws(() => game.newGame({ loadingScreenshots }), RangeError);
+  assert.throws(() => game.load(2, { recordLoading: 'true' }), TypeError);
+  const { run, session } = await setup(t, { screenshots: 'manual' });
+  session.request = async () => {
+    throw Error('Too many arguments');
+  };
+  const result = await run(async ({ game }) =>
+    game.newGame({ loadingScreenshots: true, recordLoading: true }),
+  );
+  assert.equal(result.status, 'failed');
+  assert.match(result.error, /Update GothicTest.dll.*loading screen/);
+  for (const response of [
+    { frame: 4 },
+    { state: {}, percentages: [0, 50] },
+    { state: {}, percentages: [0, 50, 120] },
+  ]) {
+    const broken = new Game(
+      async () => response,
+      (_, perform) => perform(),
+    );
+    await assert.rejects(broken.newGame({ loadingScreenshots: true }));
+    assert.equal(broken.current, undefined);
+  }
+});
 
 test('named clips work with PNG capture disabled, before load and across multiple commands', async (t) => {
   const { run, calls } = await setup(t);

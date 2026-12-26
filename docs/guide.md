@@ -262,6 +262,29 @@ if (state.alphaLimitReached === true) await game.screenshot('AlphaLimit');
 
 `await game.state()` returns the same sample until the game renders again. If a render hangs, the last successful step tells you what happened **before** the timeout. The unfinished frame has no snapshot.
 
+## Capture the loading screen
+
+Runner 0.1.13 and GothicTest 0.1.10 or later can save the frames that Gothic actually draws while the world loads. Use `--screenshots manual` or `--screenshots all`. Each captured PNG has a separate step in Studio and the offline report.
+
+```ts
+await game.newGame({ loadingScreenshots: true });
+const firstWorld = game.loadingScreenshots;
+
+// Use an existing save. Omit the slot to load the configured one.
+await game.startVideo('Load', { fps: 40 });
+await game.load(1, { loadingScreenshots: [0, 25, 50, 75, 100], recordLoading: true });
+await game.stopVideo();
+for (const { target, percent, image } of game.loadingScreenshots) {
+  console.log(target, percent, image);
+}
+```
+
+`true` requests 0, 50 and 100. A custom list accepts one to eight strictly increasing integers from 0 to 100. The endpoints capture the first and last progress draws. For intermediate targets the bridge keeps the nearest draw, preferring the earlier one on a tie. A bar may finish at 98% or skip an interval. Several targets can refer to the same draw. Use `percent` to check the actual value and `image` for the PNG name relative to the report directory. For text comparisons, use the same region of the PNGs from **one** load. Another load may choose a different tip.
+
+The next load replaces `game.loadingScreenshots`. With PNGs disabled or set to failure only, the list stays empty. Both commands still return the ready gameplay state. An explicit capture fails if the profile never draws the native progress bar.
+
+Use `recordLoading: true` on either load operation after `startVideo()` to add one frame per progress redraw, even with PNGs off. The MP4 plays these at the recording rate and skips the time spent waiting for disk I/O. By default, loading adds no video frames.
+
 ## Save and reload a checkpoint
 
 Use a separate game copy and a GothicTest.dll build with `saveSlot` support. Start a world first. Close the inventory and finish any conversation. The hero must be alive and conscious. Use an empty slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. The bridge can replace a save titled `GothicTest slot N` in the matching slot. It refuses to overwrite a regular save. With no argument, both methods use the project slot (default 1).
@@ -326,6 +349,30 @@ Use `gotoWaypoint`, `gotoPosition`, `walkTo`, `advance`, `waitUntil` and `keyboa
 
 Studio runs the selected tests in sequence. Debug pauses before the first step. Click a line number to toggle a breakpoint. Use F10 to step and F8 to resume. The gamepad runs one test in a visible window and hands it to the player after successful teardown. Taking control at a breakpoint stops the test without running its remaining steps or per-test teardown. The game is never saved automatically.
 
+### Test the character screen
+
+Use runner 0.1.13 with GothicTest 0.1.10 or later. Start with an idle hero and check the profile's character screen binding (usually B or C). Send each letter separately so Gothic can evaluate the code when you close the screen.
+
+```ts
+for (const key of ['B', 'M', 'A', 'R', 'V', 'I', 'V', 'B', 'F2'] as const) {
+  await game.keyboard.press(key);
+}
+await expect(game.locator('testMode')).toBe(false, { timeout: 0 });
+await expect(game.locator('consoleOpen')).toBe(false, { timeout: 0 });
+
+for (const key of ['B', 'M', 'A', 'R', 'V', 'I', 'N', 'B'] as const) {
+  await game.keyboard.press(key);
+}
+await expect(game.locator('game_testmode')).toBe(1, { timeout: 0 });
+await game.keyboard.press('F2');
+await expect(game.locator('consoleOpen')).toBe(true, { timeout: 0 });
+await game.keyboard.press('Escape');
+for (const key of ['B', '4', '2', 'B'] as const) await game.keyboard.press(key);
+await expect(game.locator('testMode')).toBe(false, { timeout: 0 });
+```
+
+Use `game.keyboard.press('Escape')` to dismiss the console and `game.menu.escape()` to open the pause menu. Use a fresh process for independent trials if the profile retains test mode between loads.
+
 ## Record gameplay
 
 Use a GothicTest.dll build with `startvideo` support. Windows Media Foundation encodes an H.264 MP4 at the game's actual resolution. Choose even dimensions, for example `--resolution 1920x1080`. The game view includes any HUD or renderer overlay you see in a screenshot.
@@ -350,7 +397,7 @@ By default the bridge renders **60 distinct engine steps per second** of normal 
 
 The MP4 includes stereo AAC at 48 kHz from the Gothic process and its children. The recorder never opens a microphone or records the whole desktop. Check the game's volume settings before recording. Audio paces gameplay at 1× for this clip, then the configured multiplier resumes. Skipping lines still cuts off speech. For smooth sound, avoid pausing mid-sentence and choose a resolution your computer can encode in real time. Long pauses and render stalls discard queued sound.
 
-The name is optional. You can start before loading, use the calls in hooks or record several clips in sequence. Include at least one action that renders a frame between start and stop. Loading, debugger pauses, screenshots and state queries add no frames. The screenshot policy, including `--screenshots off`, only controls PNGs.
+The name is optional. You can start before loading, use the calls in hooks or record several clips in sequence. Include at least one action that renders a frame between start and stop. Debugger pauses, screenshots and state queries add no frames. [Loading frames](#capture-the-loading-screen) require `recordLoading: true`. The screenshot policy, including `--screenshots off`, only controls PNGs.
 
 **Menu clips** require [GothicTest 0.1.6](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.6) or later. To capture exactly four seconds, open the title menu in a fresh session before recording.
 

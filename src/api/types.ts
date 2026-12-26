@@ -60,7 +60,7 @@ export interface Character {
   readonly strength: number;
   /** One-handed talent value in Gothic I, hit chance including equipment in Gothic II. */
   readonly oneHanded: number;
-  /** Current dexterity. Null with an older bridge. */
+  /** Current NPC_ATR_DEXTERITY including bonuses, independent of script AI variables. Null before GothicTest 0.1.7. */
   readonly dexterity: number | null;
   /** Two-handed talent value in Gothic I or hit chance in Gothic II. */
   readonly twoHanded: number | null;
@@ -143,6 +143,12 @@ export interface GameState {
   readonly focus: string | null;
   /** True while the hero’s inventory is open. */
   readonly inventoryOpen: boolean;
+  /** Raw oCGame::game_testmode value. Null on older bridges. */
+  readonly game_testmode: number | null;
+  /** Whether the engine's test mode is enabled. Null on older bridges. */
+  readonly testMode: boolean | null;
+  /** Whether the active ZenGin console is visible. Null on older bridges. */
+  readonly consoleOpen: boolean | null;
   /** Active merchant window. Returns null during ordinary dialogue. */
   readonly trade: 'barter' | 'gold' | null;
   /** Whether a conversation is in progress, including speech and merchant interactions. */
@@ -192,6 +198,10 @@ export const keyboardKeys = [
   'I',
   'L',
   'M',
+  'B',
+  'C',
+  'V',
+  'N',
   'U',
   'J',
   'Up',
@@ -202,14 +212,17 @@ export const keyboardKeys = [
   'Tab',
   'Space',
   'Backspace',
+  'Escape',
   'Insert',
   'Ctrl',
   'Shift',
   'Alt',
+  'F2',
   'F7',
   '1',
   '2',
   '3',
+  '4',
 ] as const;
 
 /** Keys accepted by the native input adapter. Bindings depend on the game profile. */
@@ -486,6 +499,24 @@ export interface Spec {
   /** Registration stack used to map the scenario to its source line in Studio. */
   location?: string;
 }
+/** Optional loading screen capture for newGame() and load(). */
+export interface LoadOptions {
+  /** Save the first, middle and last progress frames, or up to eight increasing percentages (0–100). */
+  loadingScreenshots?: boolean | readonly number[];
+  /** Include each progress redraw in the active MP4. Requires startVideo() first. Defaults to false. */
+  recordLoading?: boolean;
+}
+
+/** A PNG from the most recent load, available after the world is ready. */
+export interface LoadingScreenshot {
+  /** Requested position in the progress bar, from 0 to 100. */
+  readonly target: number;
+  /** Actual percentage shown on the captured frame. The engine can skip values. */
+  readonly percent: number;
+  /** PNG file name relative to the report directory. */
+  readonly image: string;
+}
+
 /** Settings for an MP4 recording of the game renderer. */
 export interface VideoOptions {
   /** Render 60 frames per second by default. Choose 40 to preserve the normal simulation step. */
@@ -500,6 +531,8 @@ export interface StepFlags {
   pause?: boolean;
   /** Receives the report image filename, or undefined when capture is skipped. */
   screenshot?: (path: string | undefined) => void;
+  /** Read a buffered loading screen instead of the current gameplay frame. */
+  loadingShot?: number;
 }
 
 /** Record one operation with its title and result. Await each operation before starting the next. */

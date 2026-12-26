@@ -183,6 +183,7 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
       [strings.xp]: h.xp,
       [strings.lp]: h.lp,
       [strings.strength]: h.strength,
+      ...(h.dexterity != null && { [strings.dexterity]: h.dexterity }),
       [strings.weaponSkill]: h.oneHanded + '%',
       [strings.time]:
         String(state.hour).padStart(2, '0') + ':' + String(state.minute).padStart(2, '0'),
@@ -191,6 +192,12 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
       Z: h.z.toFixed(1),
       [strings.dialog]: state.dialog ? strings.yes : strings.no,
       [strings.inventory]: state.inventoryOpen ? strings.open : strings.shut,
+      ...(state.testMode != null && {
+        [strings.testMode]: state.testMode ? strings.yes : strings.no,
+      }),
+      ...(state.consoleOpen != null && {
+        [strings.consoleOpen]: state.consoleOpen ? strings.yes : strings.no,
+      }),
       ...(state.numAlphaPolys != null && { [strings.alphaPolys]: state.numAlphaPolys }),
       ...(state.alphaLimitReached != null && {
         [strings.alphaLimitReached]: state.alphaLimitReached ? strings.yes : strings.no,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.13 — 2026-12-26
+
+Loading screen capture and the new keyboard and console features require [GothicTest 0.1.10](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.10) or later.
+
+- [Save loading screen PNGs](docs/guide.md#capture-the-loading-screen) during `newGame()` and `load()`. Read the requested and actual percentages in `game.loadingScreenshots`. Pass `recordLoading: true` to include loading screen redraws in an active MP4.
+- Press `B`, `C`, `V`, `N`, `F2`, `4` and `Escape` with the keyboard API. The [Marvin example](docs/guide.md#test-the-character-screen) checks rejected and accepted codes, F2 and deactivation with 42.
+- Read `game_testmode` (integer), `testMode` and `consoleOpen` (booleans) in gameplay snapshots and locators. Older bridges return `null`.
+- Show current dexterity, test mode and console visibility in Studio and offline reports. Hero and NPC dexterity have been available in the API since runner 0.1.10 with GothicTest 0.1.7.
+
 ## 0.1.12 — 2026-12-26
 
 Gameplay wheel input requires [GothicTest 0.1.9](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.9) or later.

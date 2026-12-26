@@ -87,6 +87,58 @@ test('keyboard combinations share one command, one hold and one release', async 
   ]);
 });
 
+test('status and console keys are individual events and mode is independent of visibility', async () => {
+  const calls = [];
+  let state = { game_testmode: 0, consoleOpen: false };
+  const game = new Game(
+    async (cmd) => {
+      calls.push(cmd);
+      return state;
+    },
+    (_, perform) => perform(),
+  );
+  const initial = await game.newGame();
+  for (const key of ['b', 'M', 'A', 'R', 'V', 'I', 'N']) await game.keyboard.press(key);
+  state = { game_testmode: 1, consoleOpen: false };
+  const enabled = await game.keyboard.press('B');
+  state = { game_testmode: 1, consoleOpen: true };
+  const visible = await game.keyboard.press('F2');
+  assert.equal(initial.testMode, false);
+  assert.equal(enabled.testMode, true);
+  assert.equal(enabled.consoleOpen, false);
+  assert.equal(visible.consoleOpen, true);
+  assert.equal(visible.game_testmode, 1);
+  assert.equal(await game.locator('game_testmode').value(), 1);
+  assert.equal(await game.locator('testMode').value(), true);
+  assert.equal(await game.locator('consoleOpen').value(), true);
+  state = { game_testmode: 0, consoleOpen: false };
+  for (const key of ['Escape', 'C', '4', '2', 'C']) await game.keyboard.press(key);
+  assert.deepEqual(calls, [
+    'newgame',
+    ...'BMARVINB'.split('').map((k) => 'key ' + k + ' 1'),
+    'key F2 1',
+    'state',
+    'state',
+    'state',
+    'key ESCAPE 1',
+    'key C 1',
+    'key 4 1',
+    'key 2 1',
+    'key C 1',
+  ]);
+  assert.equal(game.current.testMode, false);
+  assert.equal(game.current.consoleOpen, false);
+  state = {};
+  const legacy = await game.state();
+  assert.equal(legacy.game_testmode, null);
+  assert.equal(legacy.testMode, null);
+  assert.equal(legacy.consoleOpen, null);
+  state = { game_testmode: '0' };
+  await assert.rejects(game.state(), /Invalid game_testmode/);
+  state = { consoleOpen: 0 };
+  await assert.rejects(game.state(), /Invalid console visibility/);
+});
+
 test('held keys and mouse buttons span gameplay commands and use distinct input codes', async () => {
   const session = mock();
   const game = new Game(session.request, (_, perform) => perform());
@@ -199,6 +251,26 @@ test('hero and NPC snapshots expose native slots, model channels and facing inde
   assert.equal(await game.npc('Guard').field('0.animations.1.name').value(), 'T_DRAW');
 });
 
+test('live hero and NPC dexterity stay separate from a training value in aivar[82]', async () => {
+  const aivar = Array(83).fill(0);
+  aivar[82] = 29;
+  const game = new Game(
+    async (cmd) => {
+      if (cmd === 'npc GUARD') return [{ dexterity: 41, aivar }];
+      return { hero: { dexterity: cmd === 'newgame' ? 29 : 32, aivar } };
+    },
+    (_, perform) => perform(),
+  );
+  const before = await game.newGame();
+  const after = await game.useItem('ITPO_PERM_DEX');
+  assert.equal(before.hero.dexterity, 29);
+  assert.equal(after.hero.dexterity, 32);
+  assert.equal(await game.locator('hero.dexterity').value(), 32);
+  assert.equal(await game.locator('hero.aivar.82').value(), 29);
+  assert.equal(await game.npc('Guard').field('0.dexterity').value(), 41);
+  assert.equal(await game.npc('Guard').field('0.aivar.82').value(), 29);
+});
+
 test('older bridges leave character diagnostics unavailable and malformed channels are rejected', async () => {
   const game = new Game(mock().request, (_, perform) => perform());
   const state = await game.newGame();
@@ -216,6 +288,7 @@ test('older bridges leave character diagnostics unavailable and malformed channe
     { direction: { x: 1 } },
     { slots: { EXTRA: 2 } },
     { bow: NaN },
+    { dexterity: '32' },
   ]) {
     const broken = new Game(
       async (cmd) => (cmd.startsWith('npc ') ? [invalid] : { hero: invalid }),
