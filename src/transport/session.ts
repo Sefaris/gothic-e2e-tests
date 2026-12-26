@@ -6,7 +6,13 @@ import type { Shutdown } from './shutdown.ts';
 import type { Capture, Renderer } from '../project/settings.ts';
 
 export interface Session {
-  live?: { pid: number; window: number; gameActions: boolean; perception?: boolean };
+  live?: {
+    pid: number;
+    window: number;
+    gameActions: boolean;
+    perception?: boolean;
+    maneuvers?: boolean;
+  };
   request: Request;
   close(): Promise<Shutdown | void>;
   play(): Promise<void>;

@@ -2,6 +2,9 @@ import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { bounded, identifier } from '../api/arguments.ts';
+import { Decisions } from './decisions.ts';
+import { Sequence, parsePlan, retreat } from './sequence.ts';
+import { Combat, Escort, Shot } from './combat.ts';
 import { LiveTasks } from './tasks.ts';
 import { storyQuery } from './story.ts';
 import { entityId, query, type Dialog } from './perception.ts';
@@ -88,6 +91,9 @@ export class LiveControl {
   private following: Follow | undefined;
   private lastError: string | null = null;
   private readonly tasks = new LiveTasks();
+  private readonly combat = new Combat();
+  private watching = false;
+  private readonly decisions = new Decisions();
   private readonly manualKeys = new Set<string>();
 
   constructor(info: LiveInfo, request: Request, folder: string, symbols: string[]) {
@@ -145,6 +151,16 @@ export class LiveControl {
   // Classic attacks share keys with walking and turning. Release the previous
   // chord first. Repeating an attack must create a new key edge.
   private async hold(key?: string, duration = Infinity, combat = false) {
+    if (key === 'SHOOT' && this.held?.key === 'USE') {
+      const pressed = await this.request('keydown ACTION_FORWARD');
+      this.held.key = 'SHOOT';
+      await this.update(pressed as GameState);
+      return;
+    }
+    if (this.held?.key === 'SHOOT') {
+      await this.request('releasekeys');
+      this.held = undefined;
+    }
     // Track acknowledged holds even if a subsequent sync sample fails.
     if (this.held && (this.held.key !== key || combat)) {
       const released = await this.request('keyup ACTION_' + this.held.key);
@@ -187,10 +203,13 @@ export class LiveControl {
           state: () => this.snapshot,
           request: this.request,
           forward: (move) => this.hold(move ? 'FORWARD' : undefined),
+          hold: (key, combat = false) => this.hold(key, Infinity, combat),
           press: () => this.frame('key ACTION_INTERACT 1'),
         },
         () => !!this.held && !this.held.combat,
       );
+      if (this.watching && !this.snapshot.dialog && this.snapshot.hero.hp > 0)
+        await this.combat.sample(this.request);
       if (this.following && performance.now() >= this.following.next)
         await this.steer(this.following);
     } catch (error) {
@@ -224,6 +243,19 @@ export class LiveControl {
       return this.tasks.start(name, this.snapshot, {
         destination: { type: waypoint ? 'waypoint' : 'entity', id, interact },
       });
+    }
+    if (this.info.maneuvers && name === 'dialog verify')
+      return this.decisions.verify(this.snapshot, this.request);
+    if (
+      this.info.maneuvers &&
+      op === 'dialog' &&
+      arg === 'choose' &&
+      (words.length === 3 || words.length === 4)
+    ) {
+      if (this.tasks.skipping) await this.stop();
+      await this.decisions.choose(value, words[3], this.snapshot, this.request);
+      await this.frame('advance 1');
+      return this.request('sense dialog');
     }
     if (op === 'dialog' && arg === 'choose' && words.length === 3) {
       if (!/^choice:\d{1,10}:\d{1,6}$/.test(value)) throw Error('Use an ID from dialog state');
@@ -266,7 +298,7 @@ export class LiveControl {
   }
 
   /** Execute one serialized command. Long operations return before the next game tick. */
-  async execute(command: string) {
+  async execute(command: string, queuedAt = performance.now()) {
     const raw = command.trim().split(/\s+/);
     const words = raw.map((word) => word.toLowerCase());
     if (words[0] === 'skip') words.unshift('dialog');
@@ -279,6 +311,73 @@ export class LiveControl {
       if (!this.info.perception)
         throw Error('Update GothicTest.dll to 0.1.14 or later for live story queries');
       return storyQuery(raw, this.snapshot, this.request);
+    }
+    if (op === 'checkpoint' && words.length === 3 && ['save', 'load'].includes(arg)) {
+      if (!this.info.maneuvers) throw Error('Update GothicTest.dll for Live checkpoints');
+      const slot = number(value, 20);
+      await this.stop();
+      if (arg === 'load') this.combat.reset();
+      return this.decisions.checkpoint(
+        arg,
+        slot,
+        () => this.snapshot,
+        this.request,
+        (c) => this.frame(c),
+      );
+    }
+    if (op === 'sequence' || op === 'escape' || (op === 'combat' && arg === 'retreat')) {
+      if (!this.info.maneuvers) throw Error('Update GothicTest.dll for live maneuvers');
+      const plan =
+        op === 'sequence'
+          ? parsePlan(command.trim().slice(8).trim())
+          : retreat(words.slice(op === 'combat' ? 2 : 1));
+      const sequence = new Sequence(plan, this.combat, this.snapshot.world, queuedAt);
+      await this.stop();
+      return this.tasks.start(op === 'sequence' ? 'sequence' : words.join(' '), this.snapshot, {
+        operation: sequence,
+      });
+    }
+    if (
+      op === 'combat' ||
+      op === 'ranged' ||
+      op === 'access' ||
+      (op === 'follow' && arg.startsWith('npc:'))
+    ) {
+      if (!this.info.maneuvers) throw Error('Update GothicTest.dll for live maneuvers');
+      if (op === 'combat' && arg === 'state' && words.length === 2) {
+        this.watching = true;
+        return this.combat.sample(this.request, true);
+      }
+      if (op === 'combat' && arg === 'off' && words.length === 2) {
+        this.watching = false;
+        this.combat.reset();
+        return { watching: false };
+      }
+      if (op === 'access' && arg === 'state' && words.length === 2)
+        return this.request('sense access');
+      if (op === 'follow' && words.length <= 3) {
+        const follow = new Escort(
+          this.combat,
+          entityId(arg),
+          value ? number(value, 1500, 100) : 250,
+        );
+        await this.stop();
+        return this.tasks.start(words.join(' '), this.snapshot, { operation: follow });
+      }
+      if (
+        op === 'ranged' &&
+        ['shoot', 'state'].includes(arg) &&
+        words.length === 3 &&
+        value.startsWith('npc:')
+      ) {
+        const id = entityId(value);
+        if (arg === 'state') return this.request('sense ranged ' + id);
+        await this.stop();
+        return this.tasks.start(words.join(' '), this.snapshot, { operation: new Shot(id) });
+      }
+      throw Error(
+        'Expected combat state, access state, ranged shoot|state npc:ID or follow npc:ID [distance]',
+      );
     }
     if (op === 'cancel' && words.length === 2) {
       if (this.tasks.running === arg) await this.stop();

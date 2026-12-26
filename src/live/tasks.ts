@@ -13,12 +13,17 @@ type Progress = {
   tick: number;
   moving: boolean;
 };
+export interface Operation {
+  readonly details: object;
+  step(driver: Driver): Promise<Outcome | undefined>;
+  finish?(status: Exclude<Status, 'running'>, reason: string, state: GameState): void;
+}
 type RecordEntry = Progress & Partial<Navigation['details']>;
 
 export class LiveTasks {
   private readonly history = new Map<string, RecordEntry>();
   private active: Progress | undefined;
-  private navigation: Navigation | undefined;
+  private navigation: Operation | undefined;
   private nextSkip = 0;
   private speaker: string | null = null;
   private deadline = 0;
@@ -36,7 +41,7 @@ export class LiveTasks {
   start(
     command: string,
     state: GameState,
-    options: { destination?: Destination; speaker?: string } = {},
+    options: { operation?: Operation; destination?: Destination; speaker?: string } = {},
   ) {
     this.end('cancelled', 'Replaced', state);
     this.active = {
@@ -47,6 +52,7 @@ export class LiveTasks {
       tick: state.frame,
       moving: false,
     };
+    if (options.operation) this.navigation = options.operation;
     if (options.destination) this.navigation = new Navigation(options.destination);
     if (options.speaker) {
       this.speaker = options.speaker;
@@ -67,6 +73,7 @@ export class LiveTasks {
   }
   end(status: Exclude<Status, 'running'>, reason: string, state: GameState) {
     if (!this.active) return;
+    this.navigation?.finish?.(status, reason, state);
     this.latest = {
       ...this.active,
       ...this.navigation?.details,

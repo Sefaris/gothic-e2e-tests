@@ -16,6 +16,7 @@ export interface LiveInfo {
   window: number;
   gameActions: boolean;
   perception?: boolean;
+  maneuvers?: boolean;
   world: string;
   id: string;
 }
@@ -132,7 +133,8 @@ export async function publish(
       req.setEncoding('utf8');
       for await (const chunk of req) {
         body += chunk;
-        if (body.length > 1024) throw Error('Command too long');
+        if (body.length > 16384 || (body.length > 1024 && !/^sequence\s/i.test(body)))
+          throw Error('Command too long');
       }
       if (req.url === '/observe') {
         await stream(body, res);
@@ -180,7 +182,7 @@ export async function publish(
 }
 
 export function startsAction(command: string) {
-  return /^(?:navigate|move|turn|attack|block|follow|down|mouse\s+down)\b|^(?:interact\s+\S|item\s+pick\b|(?:dialog\s+)?skip\s+all\b)/i.test(
+  return /^(?:sequence|ranged\s+shoot|combat\s+retreat|escape|navigate|move|turn|attack|block|follow|down|mouse\s+down)\b|^(?:interact\s+\S|item\s+pick\b|(?:dialog\s+)?skip\s+all\b)/i.test(
     command.trim(),
   );
 }
@@ -193,7 +195,7 @@ export async function connectLive(name: string, attached = false) {
   // Pin a connection to one launch. A replacement with the same name must
   // never receive a pending command, including a delayed quit or follow.
   const agent = attached ? new Agent({ keepAlive: true, maxSockets: 1 }) : undefined;
-  const send = (command: string, timeout = 5000) =>
+  const send = (command: string, timeout = /^checkpoint\s/i.test(command) ? 120000 : 5000) =>
     new Promise<unknown>((resolve, reject) => {
       const req = request(
         {

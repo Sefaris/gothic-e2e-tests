@@ -149,7 +149,7 @@ export async function serve(studio: Studio) {
                   typeof name !== 'string' ||
                   typeof command !== 'string' ||
                   !command ||
-                  command.length > 1024
+                  command.length > 16384
                 )
                   throw Error(t.badOptions);
                 const client = await connectLive(name);

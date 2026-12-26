@@ -17,6 +17,7 @@ export interface Entity {
   occupied?: boolean;
 }
 export interface Dialog {
+  snapshot?: number | null;
   npc: string;
   name: string | null;
   instance: string | null;

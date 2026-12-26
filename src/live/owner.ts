@@ -21,6 +21,7 @@ interface Job {
   resolve(value: unknown): void;
   reject(error: unknown): void;
   expires: number;
+  queuedAt: number;
 }
 
 // The DLL accepts one request at a time. Only this loop talks to it.
@@ -74,6 +75,7 @@ export async function runLive(
         command,
         resolve,
         reject,
+        queuedAt: performance.now(),
         expires: urgent ? Infinity : performance.now() + 2000,
       };
       if (urgent) jobs.unshift(job);
@@ -125,7 +127,7 @@ export async function runLive(
       if (job) {
         try {
           if (stopped() || job.expires < performance.now()) throw Error('Live command expired');
-          job.resolve(await driver.execute(job.command));
+          job.resolve(await driver.execute(job.command, job.queuedAt));
         } catch (error) {
           job.reject(error);
         }

@@ -14,18 +14,26 @@ interface Ray {
   hit: boolean;
   distance: number;
   floor: number | null;
+  access?: { entering: boolean; sector: string } | null;
 }
 interface Stack {
   instance: string;
   amount: number;
 }
-export type Destination = { type: 'entity' | 'waypoint'; id: string; interact: boolean };
+export type Destination = {
+  type: 'entity' | 'waypoint';
+  id: string;
+  interact: boolean;
+  distance?: number;
+  allowPrivate?: boolean;
+};
 export type Outcome = { status: 'completed' | 'blocked' | 'failed'; reason: string };
 export type Driver = {
   state: () => GameState;
   request: Request;
   forward: (move: boolean) => Promise<void>;
   press: () => Promise<void>;
+  hold: (key?: string, combat?: boolean) => Promise<void>;
 };
 
 function distance(a: Position, b: Position) {
@@ -44,7 +52,12 @@ export class Navigation {
   private attempts = 0;
   private checked = 0;
   private interactionAt = 0;
+  private interactionTick = 0;
+  private retried = false;
   private settling = 0;
+  private steppingBack = 0;
+  private backedOff = false;
+  private nudges = 0;
   private count = 0;
   private detour = 0;
   private detourUntil = 0;
@@ -78,12 +91,44 @@ export class Navigation {
     if (kind === 'item') {
       if ((await this.amount(driver.request)) > this.count)
         return { status: 'completed', reason: 'Item collected' };
+      // A sprint can carry the hero past the object while entering idle.
+      // Retry only once, on a fresh focus check, with no pickup in progress.
+      if (
+        !this.retried &&
+        state.frame - this.interactionTick >= 12 &&
+        state.hero.animations.every((a) => a.isFadingOut || /^S_(RUN|WALK|STAND)$/.test(a.name))
+      ) {
+        this.retried = true;
+        const item = (await driver.request('sense inspect ' + this.target.id)) as Entity;
+        if (!item.focused) {
+          await driver.request('face ' + Math.round(item.pos[0]) + ' ' + Math.round(item.pos[2]));
+          this.interactionAt = 0;
+          this.settling = now;
+          return;
+        }
+        await driver.request('sense ready ' + item.id);
+        await driver.press();
+      }
     } else if (kind === 'npc') {
       if (state.dialog) {
         const d = (await driver.request('sense dialog')) as { npc: string } | null;
         if (d?.npc === this.target.id)
           return { status: 'completed', reason: 'Conversation started' };
         return { status: 'failed', reason: 'Different conversation started' };
+      }
+      if (
+        !this.retried &&
+        state.frame - this.interactionTick >= 100 &&
+        state.hero.animations.every((a) => a.isFadingOut || /^S_(RUN|WALK|STAND)$/.test(a.name))
+      ) {
+        this.retried = true;
+        this.interactionAt = 0;
+        this.settling = 0;
+        this.checked = 0;
+        this.progress = now;
+        this.best = Infinity;
+        // The retry has no active deadline until the next interaction.
+        return;
       }
     } else if (await driver.request('sense interacting ' + this.target.id)) {
       return { status: 'completed', reason: 'Interaction started' };
@@ -92,7 +137,8 @@ export class Navigation {
       if (current.state !== this.lastEntity?.state)
         return { status: 'completed', reason: 'Object changed state' };
     }
-    if (now - this.interactionAt > 4000)
+    // A preaching NPC can finish a long reaction before opening the choice view.
+    if (now - this.interactionAt > (kind === 'npc' ? 12000 : 4000))
       return { status: 'failed', reason: 'Game did not accept interaction' };
   }
 
@@ -133,7 +179,8 @@ export class Navigation {
     const pos: Position = [hero.x, hero.y, hero.z];
     if (hero.hp <= 0 || (this.world && state.world !== this.world))
       return { status: 'failed', reason: 'Hero died or changed world' };
-    if (this.interactionAt) return this.result(driver, now);
+    if (this.interactionAt || (state.dialog && this.retried && this.lastEntity?.type === 'npc'))
+      return this.result(driver, now);
     if (state.dialog || state.inventoryOpen || state.consoleOpen)
       return { status: 'blocked', reason: 'Dialogue, inventory or console open' };
     if (now - this.started > 300000) return { status: 'blocked', reason: 'Navigation timeout' };
@@ -144,7 +191,15 @@ export class Navigation {
       this.progress = now;
     }
     let point = this.points[this.index];
-    while (point && distance(pos, point.pos) <= 65 && Math.abs(pos[1] - point.pos[1]) < 155) {
+    const tolerance = () =>
+      this.target.type === 'waypoint' && this.index === this.points.length - 1
+        ? (this.target.distance ?? 65)
+        : 65;
+    while (
+      point &&
+      distance(pos, point.pos) <= tolerance() &&
+      Math.abs(pos[1] - point.pos[1]) < 155
+    ) {
       ++this.index;
       this.best = Infinity;
       this.attempts = 0;
@@ -162,26 +217,95 @@ export class Navigation {
         this.lastEntity = (await driver.request('sense inspect ' + this.target.id)) as Entity;
       }
       const object = this.lastEntity;
+      if (this.steppingBack) {
+        if (now < this.steppingBack) return;
+        await driver.hold();
+        this.steppingBack = 0;
+        this.next = now + 200;
+        return;
+      }
       goal = object.pos;
       const d = distance(pos, goal);
       this.remaining = Math.max(0, d - 130);
-      const close = object.focused && d <= (object.type === 'npc' ? 220 : 142);
+      if (this.target.distance && d <= this.target.distance && Math.abs(pos[1] - goal[1]) < 160)
+        return { status: 'completed', reason: 'Following distance reached' };
+      // Brake before the target. During the run-to-idle animation the hero
+      // still travels forward and can overshoot a small item entirely.
+      const close =
+        object.type === 'item'
+          ? d <= (this.settling ? 155 : 175)
+          : object.type === 'npc'
+            ? d <= (this.retried ? 165 : 205)
+            : object.focused && d <= 142;
       if ((close || d < 110) && Math.abs(pos[1] - goal[1]) < 160) {
         await driver.forward(false);
-        if (d > 2 && !this.settling)
+        if (d > 2 && (!this.settling || !object.focused))
           await driver.request('face ' + Math.round(goal[0]) + ' ' + Math.round(goal[2]));
         if (!this.target.interact) {
           this.remaining = 0;
           return { status: 'completed', reason: 'Entity reached' };
         }
         if (!this.settling) this.settling = now;
-        if (now - this.settling < 650 || (!object.focused && now - this.settling < 1200)) return;
+        if (
+          (object.type === 'npc' || object.type === 'item') &&
+          !object.focused &&
+          d < 80 &&
+          !this.backedOff &&
+          now - this.settling > 280
+        ) {
+          const behind = (await driver.request('sense ray 180 135')) as Ray;
+          if (
+            !behind.hit &&
+            behind.floor !== null &&
+            pos[1] - behind.floor < 225 &&
+            !behind.access?.entering
+          ) {
+            this.backedOff = true;
+            await driver.hold('BACK');
+            this.steppingBack = now + 340;
+            this.settling = 0;
+            return;
+          }
+        }
+        // In a crowd, pressing into another actor can keep turning the hero
+        // away. Stop, face the intended NPC and give focus a chance to settle.
+        if (
+          (object.type === 'item' || object.type === 'npc') &&
+          !object.focused &&
+          d > 120 &&
+          now - this.settling > 520 &&
+          this.nudges < 3
+        ) {
+          const ahead = (await driver.request('sense ray 0 95')) as Ray;
+          if (!this.target.allowPrivate && ahead.access?.entering)
+            return { status: 'blocked', reason: 'Private room ahead: ' + ahead.access.sector };
+          if (ahead.hit || ahead.floor === null || pos[1] - ahead.floor >= 225)
+            return { status: 'blocked', reason: 'Wall or unsafe drop ahead' };
+          this.nudges++;
+          this.settling = 0;
+          await driver.forward(true);
+          this.next = now + 120;
+          return;
+        }
+        if (
+          now - this.settling < (object.type === 'item' ? 300 : 650) ||
+          (!object.focused && now - this.settling < 1200)
+        )
+          return;
         if (!object.focused) return { status: 'blocked', reason: 'Target is not in focus' };
-        if (object.type === 'item') this.count = await this.amount(driver.request);
+        if (object.type === 'item') {
+          if (
+            now - this.settling < 900 &&
+            hero.animations.some((a) => !a.isFadingOut && /RUNL|SPRINT/.test(a.name))
+          )
+            return;
+          this.count = await this.amount(driver.request);
+        }
         await driver.request('sense ready ' + object.id);
         this.remaining = 0;
         await driver.press();
         this.interactionAt = now;
+        this.interactionTick = driver.state().frame;
         this.next = now + 125;
         return;
       }
@@ -223,8 +347,13 @@ export class Navigation {
     const angle = now < this.detourUntil ? this.detour : 0;
     await look(angle);
     const ahead = Math.round(Math.min(95, d));
+    let restricted = '';
     const clear = async (offset: number) => {
       const ray = (await driver.request('sense ray ' + offset + ' ' + ahead)) as Ray;
+      if (!this.target.allowPrivate && ray.access?.entering) {
+        restricted = ray.access.sector;
+        return false;
+      }
       return !ray.hit && ray.floor !== null && pos[1] - ray.floor < 225;
     };
     if (!(await clear(0))) {
@@ -237,7 +366,11 @@ export class Navigation {
         free = true;
         break;
       }
-      if (!free) return { status: 'blocked', reason: 'Wall or unsafe drop ahead' };
+      if (!free)
+        return {
+          status: 'blocked',
+          reason: restricted ? 'Private room ahead: ' + restricted : 'Wall or unsafe drop ahead',
+        };
     }
     await driver.forward(true);
   }

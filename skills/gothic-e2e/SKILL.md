@@ -7,6 +7,10 @@ description: Write, review and debug TypeScript end-to-end scenarios for Gothic 
 
 ## Control a running test client
 
+- Live maneuvers require runner 0.1.18 and GothicTest 0.1.15 or later. If the verified session reports `maneuvers: true`, use `send NAME sequence --wait @plan.json` for a local pickup and retreat without model pauses. Use `{"steps":[{"do":"item pick INSTANCE","timeoutMs":8000,"emergency":{"when":{"hpBelow":20},"retreat":["GATE"]},"onFailure":["GATE"]},{"do":"navigate waypoint GATE","until":{"safe":true}}]}` with real names. Check every step result. Use `stop` to release inputs.
+- Inspect `combat state`, `access state`, `follow npc:ID 250`, `combat retreat WAYPOINT` and `ranged shoot npc:ID`. Verify release, consumption and readiness. Treat lost contacts and unknown hits as unresolved. Check portal owners before entering. Follow monitors the partner and does not attack.
+- Select a current choice ID or `dialog choose SCRIPT snapshot=N` with the actual dialogue snapshot. After `skip all`, run `dialog verify` before another answer. On a disposable copy only, use `checkpoint save N` in an empty regular slot before opening dialogue and `checkpoint load N` in that session. Verify actual flags, inventory and effects.
+
 - Use read-only Live queries for story checks. Run `quest_state` on world, dialogue or mission changes. Read `flag get Kapitel`, `flags get Kapitel RavenAway CHOOSE_WAY` or `snapshot fields=hero,nearby,dialog,quests,flags flags=Kapitel,RavenAway` for one coherent sample. Request up to 24 flags. Preserve null as unknown, distinct from zero.
 - Use `dialog inspect npc:1` for displayed options and known C_INFO records, and `journal list` then `journal inspect quest:1` for the actual topic. IDs are local to the loaded world. Consult the local mod compendium for condition logic. Never execute a Condition or Information function as a probe, set story flags, create items or teleport in player mode.
 

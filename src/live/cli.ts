@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { message } from '../errors.ts';
 import { connectLive, listSessions, type LiveInfo } from './ipc.ts';
@@ -14,11 +16,41 @@ export async function liveClient([op, name, ...args]: string[]) {
   const pid = /^pid:(\d+)$/i.exec(name);
   const matches = pid ? (await listSessions()).filter((s) => s.pid === Number(pid[1])) : [];
   if (pid && matches.length !== 1) throw Error('Expected one live session for ' + name);
-  const send = await connectLive(matches[0]?.name ?? name, op === 'attach');
+  const wait = op === 'send' && args[0] === 'sequence' && args[1] === '--wait';
+  const send = await connectLive(matches[0]?.name ?? name, op === 'attach' || wait);
   if (pid && ((await send('info')) as LiveInfo).id !== matches[0]?.id)
     throw Error('Live session changed');
   if (op === 'send') {
+    if (wait) args.splice(1, 1);
+    // Expand a local file only in the invoking CLI, never in the game host.
+    if (args[0] === 'sequence' && args.length === 2 && args[1]?.startsWith('@')) {
+      const data = await readFile(args[1].slice(1), 'utf8');
+      if (data.length > 65536) throw Error('Sequence file too large');
+      args[1] = JSON.stringify(JSON.parse(data.replace(/^\uFEFF/, '')));
+    }
     const command = args.join(' ');
+    if (wait) {
+      let interrupted = false;
+      const abort = () => {
+        interrupted = true;
+      };
+      process.once('SIGINT', abort);
+      process.once('SIGTERM', abort);
+      try {
+        const { actionId } = (await send(command)) as { actionId: string };
+        for (;;) {
+          if (!interrupted) await delay(100);
+          const result = (await send((interrupted ? 'cancel ' : 'action status ') + actionId)) as {
+            status: string;
+          };
+          if (result.status !== 'running') return print(result);
+        }
+      } finally {
+        process.off('SIGINT', abort);
+        process.off('SIGTERM', abort);
+        send.close();
+      }
+    }
     if (!/^observe\s+subscribe\b/i.test(command)) return print(await send(command));
     const controller = new AbortController();
     const abort = () => controller.abort();

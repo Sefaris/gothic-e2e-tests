@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.18 — 2026-12-27
+
+The new Live commands require [GothicTest 0.1.15](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.15) or later.
+
+- Execute bounded Live sequences locally with per-step conditions, timeouts, emergency retreat, cancellation and timing reports. Use `send NAME sequence --wait @file.json` for one final result.
+- Add `combat state`, `combat retreat`, `escape`, `follow npc:ID`, `access state` and verified `ranged shoot npc:ID`. Navigation avoids detected private rooms by default.
+- Select an unambiguous dialogue script with its snapshot number, check observed effects with `dialog verify` and keep an empty-slot checkpoint separate from quicksave.
+- Stop held movement when dialogue interrupts a plan. Allow delayed conversations to open and check focus before interacting in a crowd.
+
 ## 0.1.17 — 2026-12-26
 
 The new Live commands require [GothicTest 0.1.14](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.14) or later.

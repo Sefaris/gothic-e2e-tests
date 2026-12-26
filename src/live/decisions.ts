@@ -1,0 +1,105 @@
+import type { GameState, Request } from '../api/types.ts';
+import { identifier } from '../api/arguments.ts';
+import type { Dialog } from './perception.ts';
+
+type Topic = { title: string; section: string; status: string; latest: string | null };
+async function capture(state: GameState, request: Request) {
+  const { guild, xp, armor, hp, level, x, y, z } = state.hero;
+  const topics = (await request('sense journal all')) as Topic[];
+  const journal = topics.map(({ title, section, status, latest }) => ({
+    title,
+    section,
+    status,
+    latest,
+  }));
+  return { world: state.world, guild, xp, armor, hp, level, x, y, z, journal };
+}
+type Baseline = Awaited<ReturnType<typeof capture>>;
+function effects(before: Baseline, after: Baseline) {
+  const journal = after.journal.filter(
+    (t) =>
+      !before.journal.some(
+        (b) =>
+          t.title === b.title &&
+          b.section === t.section &&
+          b.status === t.status &&
+          b.latest === t.latest,
+      ),
+  );
+  return {
+    guild: { before: before.guild, after: after.guild },
+    xpDelta: after.xp - before.xp,
+    armor: after.armor,
+    journal,
+  };
+}
+
+/** Observe consequences separately, including rewards applied after the last spoken line. */
+export class Decisions {
+  private baseline: { choice: Dialog['options'][number]; before: Baseline } | undefined;
+  private readonly slots = new Map<number, Baseline>();
+  async choose(value: string, snapshot: string | undefined, state: GameState, request: Request) {
+    const dialog = (await request('sense dialog')) as Dialog | null;
+    if (!dialog || dialog.phase !== 'choice') throw Error('No active dialogue choice');
+    if (
+      snapshot !== undefined &&
+      (!/^snapshot=\d+$/.test(snapshot) || snapshot !== 'snapshot=' + dialog.snapshot)
+    )
+      throw Error('Dialogue snapshot expired');
+    const byId = /^choice:\d{1,10}:\d{1,6}$/.test(value);
+    if (!byId && !snapshot)
+      throw Error('Select a choice ID or SCRIPT snapshot=N from dialog state');
+    const script = byId ? null : identifier(value);
+    const options = dialog.options.filter((o) =>
+      byId ? o.id === value : o.script?.toUpperCase() === script,
+    );
+    if (options.length !== 1) throw Error('Dialogue option expired, unknown or ambiguous');
+    const choice = options[0]!;
+    if (!/^choice:\d{1,10}:\d{1,6}$/.test(choice.id)) throw Error('Invalid choice ID');
+    const before = await capture(state, request);
+    // The engine rechecks the ID against its current view immediately before Enter.
+    await request('sense choose ' + choice.id);
+    this.baseline = { choice, before };
+  }
+  async verify(state: GameState, request: Request) {
+    if (!this.baseline) throw Error('No previous Live decision');
+    const { choice, before } = this.baseline;
+    if (before.world !== state.world) throw Error('World changed since decision');
+    return {
+      choice,
+      ...effects(before, await capture(state, request)),
+      dialog: await request('sense dialog'),
+    };
+  }
+  async checkpoint(
+    op: string,
+    slot: number,
+    state: () => GameState,
+    request: Request,
+    frame: (command: string) => Promise<void>,
+  ) {
+    if (op === 'save') {
+      await frame('sense checkpoint ' + slot);
+      const saved = await capture(state(), request);
+      this.slots.set(slot, saved);
+      return { slot, saved: true, guild: saved.guild, xp: saved.xp, world: saved.world };
+    }
+    const saved = this.slots.get(slot);
+    if (!saved) throw Error('Expected a checkpoint created by this Live session');
+    this.baseline = undefined;
+    await frame('load ' + slot);
+    const loaded = await capture(state(), request);
+    const delta = effects(saved, loaded);
+    const distance = Math.hypot(saved.x - loaded.x, saved.y - loaded.y, saved.z - loaded.z);
+    const restored =
+      distance <= 150 &&
+      loaded.world === saved.world &&
+      loaded.level === saved.level &&
+      loaded.guild === saved.guild &&
+      !delta.xpDelta &&
+      loaded.armor === saved.armor &&
+      !delta.journal.length &&
+      loaded.journal.length === saved.journal.length;
+    return { slot, restored, distance, hpDelta: loaded.hp - saved.hp, ...delta };
+  }
+}

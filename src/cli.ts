@@ -33,6 +33,10 @@ gothic-test send <name> observe [radius=1500 fov=120 limit=20] | observe subscri
 gothic-test send <name> nearby npc|items|mobs [radius] | inspect ID | raycast direction=forward distance=500
 gothic-test send <name> waypoints nearby RADIUS | waypoints find TEXT | route to NAME
 gothic-test send <name> navigate waypoint NAME | navigate entity ID | navigation status | action status ID
+gothic-test send <name> sequence [--wait] @plan.json | cancel ID
+gothic-test send <name> combat state|off | combat retreat WP... | escape WP... | follow npc:ID [distance]
+gothic-test send <name> access state | ranged shoot npc:ID | ranged state npc:ID
+gothic-test send <name> dialog choose SCRIPT snapshot=N | dialog verify | checkpoint save|load N
 gothic-test send <name> actions | interact ID | dialog state | dialog choose ID | dialog skip [all]
 gothic-test send <name> inventory list | item pick ID | item use|equip INSTANCE | journal active | trade stock
 gothic-test send <name> quest_state | flag get SYMBOL | flags get SYMBOL1 SYMBOL2

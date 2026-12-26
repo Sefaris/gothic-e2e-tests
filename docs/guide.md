@@ -4,6 +4,45 @@ A spec registers tests synchronously. Each selected file owns a suite. Commands 
 
 ## Control a live session
 
+### Local plans and combat
+
+Use runner 0.1.18 with [GothicTest 0.1.15](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.15) or later. Check the session name, PID and `maneuvers: true` first. In Studio Live or `attach`, send `sequence` followed by a single JSON object on one line. The owner validates the complete plan before starting. The CLI can also read a file on the **client** and wait for one final JSON report.
+
+```sh
+npx gothic-test send bot sequence --wait @plan.json
+npx gothic-test send bot stop
+```
+
+Save this example as `plan.json` and substitute visible instances and actual WayNet names from your world.
+
+```json
+{
+  "steps": [
+    { "do": "navigate waypoint APPROACH", "start": { "hpAtLeast": 40 }, "timeoutMs": 30000 },
+    {
+      "do": "item pick ITEM_INSTANCE",
+      "until": { "item": "ITEM_INSTANCE" },
+      "timeoutMs": 9000,
+      "emergency": { "when": { "hpBelow": 20 }, "retreat": ["EXIT", "GATE"] },
+      "onFailure": ["EXIT", "GATE"]
+    },
+    { "do": "navigate waypoint EXIT" },
+    { "do": "navigate waypoint GATE", "until": { "safe": true }, "onFailure": ["SQUARE"] }
+  ]
+}
+```
+
+Without `--wait` you get an action ID. Read `action status ID`, use `cancel ID` or send `stop` from another client. Stopping releases all held input and prevents later steps from starting. Disconnecting an attached or waiting client cancels its own unfinished plan. A normal one-shot send continues after disconnect. An emergency ends the original job as blocked even after a successful retreat. Check the step reports for partial success. Plan limits are 16,384 characters, 32 steps, 24 escape waypoints and 1–1,800,000 ms per step (default 30,000, including the start condition).
+
+- Use `navigate waypoint NAME`, `navigate entity ID`, `interact ID`, `item pick item:ID`, `item pick INSTANCE`, `ranged shoot npc:ID`, `move forward|back|left|right MS`, `attack MS`, `block MS` or `wait MS`. Durations are 1–60000 ms. A waypoint step can use `within` (65–600 horizontal units) to stop short of an NPC’s work station. Instance pickup resolves the nearest visible match within 2500 units when that step starts. Pickup requires focus and an inventory increase.
+- `start`, `until` and `emergency.when` combine all specified fields. Use integer `hpAtLeast`, `hpBelow` and `guild`, instance names `item` and `armor`, or boolean `dialog`, `danger` and `safe`. Timed steps can end early when the condition matches. Navigation and shots must also pass their own completion checks. A step emergency overrides the optional plan emergency. Provide a clear exit path on the correct side of the hazard. An unsafe destination triggers the supplied fallback immediately. A blocked route, dialogue or exhausted escape plan requires a new decision.
+- In `sequence`, optional input `kevMs` records the caller's measured decision time or stays null. `queueMs` starts when the owner receives the command. Each report has an offset from that time, start and end ticks, HP and duration. `inputMs` is the delay from step start to its first requested movement or interaction. `animationMs` runs from input to the first observed change of active animation names. `effectMs` runs from step start to confirmed completion. These intervals overlap. Missing evidence stays null. Timed input alone confirms only the elapsed duration.
+- `combat state` enables periodic visible NPC scans until `combat off`. Inspect the current target, hostility, pursuit, attack, distance trend and possible warning states. Lost contacts retain a timestamp and last observed position for up to 15 s. Sight loss never proves death. `safe` requires no detected current danger, no recently lost danger for 1.8 s and an unsaturated scan. Hidden enemies, scripts and future attacks are unknown. `combat retreat EXIT GATE` and `escape EXIT GATE` check this at the last waypoint.
+- `follow npc:ID 250` maintains a gap, rechecks moving targets, uses obstacle probes and reports partner HP, enemy, nearby attackers and witnessed outcome in `action status`. It closes the gap during combat. It stops on loss of sight or death and never autonomously attacks. Use `access state` and `raycast` to check room ownership. Automatic navigation avoids detected entry into owned rooms unless that step sets `allowPrivate: true`. The engine still enforces locked doors. Ownership does not establish a right to enter.
+- Draw a bow or crossbow first. Check `ranged state npc:ID` then `ranged shoot npc:ID`. Classic controls hold the bound action and add forward. Modern controls use action while aiming. The shot must produce a projectile or a new engine shot signal and reduce total ammunition including the round in hand. A target HP drop is observational. Unconfirmed hits or misses remain unknown. Check `shot.ready` before repeating, especially on the last round.
+- Read `dialog state` and choose the current ID or use `dialog choose SCRIPT snapshot=42` with the returned snapshot. Duplicate or missing script names require the exact choice ID. Use `skip all` then `dialog verify` before the next answer to compare XP, guild and journal changes with the previous selection. Verify relevant flags separately.
+- Outside dialogue use `checkpoint save 15` on a disposable copy with an empty regular slot outside the mod's rotating quicksave range. `checkpoint load 15` works only for checkpoints created in this Live session. It compares world, position, level, guild, XP, armor and journal, and reports HP drift. Re-scan all entities after loading. Check decision flags and inventory as well. F5 is forwarded only when explicitly requested with `press F5` and depends on the game's settings.
+
 The gameplay commands `draw`, `sheath`, `weapon`, `attack`, `block`, `turn`, `jump`, `sneak` and `inventory` require runner 0.1.17 and GothicTest 0.1.14 or later. Look for `gameActions: true` in the session details. The bridge reads the current bindings and the Gothic II control scheme. Classic attacks and parries use an action plus a direction.
 
 Timed inputs accept 1–60000 ms and return immediately. Starting a move, turn, attack, block or follow replaces the previous timed command or follow. Use `stop` to release everything. Check `get_state.action` for a held attack or block, and `hero.animations`, `hero.weaponMode` and `inventoryOpen` for the actual result. Wait for the hero to finish drawing before attacking. The game still decides which actions are available with the current weapon, skill level and target.

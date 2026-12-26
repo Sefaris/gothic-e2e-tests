@@ -306,6 +306,7 @@ async function start({
               window: hello.window,
               gameActions: 'gameActions' in hello && hello.gameActions === true,
               perception: 'perception' in hello && hello.perception === true,
+              ...('maneuvers' in hello && hello.maneuvers === true && { maneuvers: true }),
             },
           }
         : {}),
@@ -317,7 +318,8 @@ async function start({
             command.startsWith('menu advance ') ||
             command.startsWith('load ') ||
             command.startsWith('loadframes ') ||
-            command.startsWith('save ')
+            command.startsWith('save ') ||
+            command.startsWith('sense checkpoint ')
             ? timeout
             : 30000,
         ),
