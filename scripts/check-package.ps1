@@ -14,6 +14,9 @@ if ($env:GOTHIC_RELEASE_VERSION -and (!$env:GITHUB_SHA -or $manifest.releaseComm
     throw 'Release package does not match the source commit'
 }
 $files = tar.exe -tf $archive
+foreach ($file in 'live/owner.js','live/cli.js','live/ipc.js','live/control.js','ui/live.js','skills/gothic-e2e/agents/openai.yaml') {
+    if ($files -notcontains "package/$file") { throw "Missing $file" }
+}
 foreach ($file in 'GothicDesktop.exe','GothicTestStudio.exe','index.d.ts','api/game.d.ts','project/bridge.js','project/bridge-release.js','skills/gothic-e2e/SKILL.md','docs/guide.md') {
     if ($files -notcontains "package/$file") { throw "Missing $file" }
 }

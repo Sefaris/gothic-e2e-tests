@@ -11,6 +11,8 @@ type SettingsResponse = Awaited<
 type BridgeResult = Awaited<ReturnType<typeof import('../project/bridge.ts').installBridge>>;
 type GameOptions = Awaited<ReturnType<typeof import('../project/settings.ts').gameOptions>>;
 declare const offline: RunReport | null;
+type LiveSession = import('../live/ipc.ts').LiveInfo;
+type LiveSnapshot = import('../live/control.ts').LiveControl['state'];
 
 interface Window {
   gothicDesktop?: boolean;
@@ -18,6 +20,16 @@ interface Window {
 }
 
 interface PanelElements {
+  liveBox: HTMLDialogElement;
+  liveSession: HTMLSelectElement;
+  liveName: HTMLInputElement;
+  liveNew: HTMLInputElement;
+  liveSync: HTMLInputElement;
+  liveCommand: HTMLInputElement;
+  liveForm: HTMLFormElement;
+  liveLaunch: HTMLButtonElement;
+  liveQuit: HTMLButtonElement;
+  liveSend: HTMLButtonElement;
   mode: HTMLSelectElement;
   shots: HTMLSelectElement;
   search: HTMLInputElement;
@@ -33,4 +45,4 @@ interface PanelElements {
 }
 
 type ButtonId =
-  'settings' | 'start' | 'debug' | 'retry' | 'reload' | 'next' | 'close' | 'saveSettings';
+  'live' | 'settings' | 'start' | 'debug' | 'retry' | 'reload' | 'next' | 'close' | 'saveSettings';

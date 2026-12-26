@@ -1,6 +1,19 @@
 import type { Messages } from './en.ts';
 
 export const de = {
+  liveTitle: 'Live-Steuerung',
+  liveName: 'Sitzungsname',
+  liveSync: 'Sync-Variablen (optional)',
+  liveLaunch: 'Sitzung starten',
+  liveNew: 'Neues Spiel',
+  liveSession: 'Sitzung auswählen',
+  liveCommand: 'Befehl',
+  liveSend: 'Senden',
+  liveQuit: 'Spiel beenden',
+  liveRefresh: 'Aktualisieren',
+  liveHint:
+    'Für jede Sitzung eine eigene Spielkopie verwenden. Beim Schließen dieses Dialogs läuft die Sitzung weiter.',
+  liveEnding: 'Diese Spielsitzung beenden?',
   renderer: 'Renderer',
   installedRenderer: 'Installierten Renderer verwenden',
   altRenderer: 'LegacyAltRenderer (Download beim ersten Start)',

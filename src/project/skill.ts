@@ -1,6 +1,7 @@
-import { cp, mkdir, readFile, appendFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, lstat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export const packageRoot = resolve(
   import.meta.dirname,
@@ -31,9 +32,89 @@ const instructions = `## Gothic E2E tests
 - Keep \`gothic-test.config.json\`, local game data, saves and reports out of Git. Share the example configuration.
 `;
 
+const begin = '<!-- gothic-e2e:begin -->';
+const end = '<!-- gothic-e2e:end -->';
+const liveGuidance = `- To control a running test copy, use \`npx gothic-test sessions\` and \`npx gothic-test send NAME get_state\`. Start an opt-in session with \`npx gothic-test live NAME --headless --multiprocess --slot 1\` or Studio Live. Verify the name and PID before sending input. Use \`stop\` to release inputs, \`quit\` only for your own session.
+- After upgrading the runner, check the bundled instructions with \`npx gothic-test update-agent --check\` and refresh them with \`npx gothic-test update-agent\`.`;
+
+function agentText(previous: string) {
+  const newline = previous.includes('\r\n') ? '\r\n' : '\n';
+  const legacy = instructions.replaceAll('\n', newline);
+  const managed = [begin, instructions.trimEnd(), liveGuidance, end]
+    .join('\n')
+    .replaceAll('\n', newline);
+  const start = previous.indexOf(begin),
+    finish = previous.indexOf(end);
+  if (start >= 0 || finish >= 0) {
+    if (
+      start < 0 ||
+      finish < start ||
+      start !== previous.lastIndexOf(begin) ||
+      finish !== previous.lastIndexOf(end)
+    )
+      throw Error('Invalid gothic-e2e markers in AGENTS.md');
+    return previous.slice(0, start) + managed + previous.slice(finish + end.length);
+  }
+  if (previous.includes(legacy)) return previous.replace(legacy, managed + newline);
+  // A project may already have hand-written guidance pointing to this skill.
+  // Do not duplicate it or claim ownership of custom instructions.
+  if (previous.includes('.agents/skills/gothic-e2e/SKILL.md')) return previous;
+  return previous + (previous ? newline + newline : '') + managed + newline;
+}
+
 export async function setupAgent(root: string) {
   const file = join(root, 'AGENTS.md');
   const previous = existsSync(file) ? await readFile(file, 'utf8') : '';
   if (previous.includes('.agents/skills/gothic-e2e/SKILL.md')) return;
-  await appendFile(file, (previous ? '\n\n' : '') + instructions);
+  await writeFile(file, agentText(previous));
+}
+
+/** Update only the distributed skill files and the marked guidance in AGENTS.md. */
+export async function updateAgent(root: string, check = false) {
+  const relative = join('.agents', 'skills', name);
+  const targets = [
+    'AGENTS.md',
+    join(relative, 'SKILL.md'),
+    join(relative, 'agents', 'openai.yaml'),
+  ];
+  const changes = [];
+  for (const path of targets) {
+    const file = join(root, path);
+    for (let p = file; p !== root; p = dirname(p)) {
+      const stat = await lstat(p).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (stat?.isSymbolicLink()) throw Error('Cannot update a linked path: ' + p);
+      if (dirname(p) === p) break;
+    }
+    const previous = existsSync(file) ? await readFile(file, 'utf8') : undefined;
+    const next =
+      path === 'AGENTS.md'
+        ? agentText(previous ?? '')
+        : await readFile(
+            join(packageRoot, 'skills', name, path.slice(relative.length + 1)),
+            'utf8',
+          );
+    if (previous?.replaceAll('\r\n', '\n') !== next.replaceAll('\r\n', '\n'))
+      changes.push({ file, path, previous, next });
+  }
+  let backup: string | undefined;
+  if (!check && changes.length) {
+    for (const { path, previous } of changes) {
+      if (previous === undefined) continue;
+      if (!backup) {
+        backup = join(root, '.agents', 'gothic-e2e-backup-' + randomUUID());
+        await mkdir(backup, { recursive: true, mode: 0o700 });
+        await writeFile(join(backup, '.gitignore'), '*\n', { flag: 'wx' });
+      }
+      const copy = join(backup, path);
+      await mkdir(dirname(copy), { recursive: true });
+      await writeFile(copy, previous, { flag: 'wx' });
+    }
+    for (const { file, next } of changes) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, next);
+    }
+  }
+  return { current: !check || changes.length === 0, files: changes.map((c) => c.path), backup };
 }

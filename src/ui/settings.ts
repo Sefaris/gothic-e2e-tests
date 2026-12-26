@@ -32,6 +32,7 @@ async function postJson(
   body: { game: string; profile: string; engine: string },
 ): Promise<BridgeResult>;
 async function postJson(route: 'pick', body: { initial: string }): Promise<string | null>;
+async function postJson(route: 'live', body: unknown): Promise<unknown>;
 async function postJson(route: string, body: unknown): Promise<unknown> {
   const res = await fetch(route, {
     method: 'POST',

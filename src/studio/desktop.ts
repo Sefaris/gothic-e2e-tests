@@ -47,7 +47,8 @@ export function openStudio(studio: Studio, panel: Panel, browser: boolean) {
       console.warn(messages(studio.options.language).cliFallback);
       return openBrowser();
     }
-    if (studio.active) studio.debug.control('stop');
+    if (studio.live) studio.live.abort.abort();
+    else if (studio.active) studio.debug.control('stop');
     panel.close();
   });
 }

@@ -5,6 +5,15 @@ description: Write, review and debug TypeScript end-to-end scenarios for Gothic 
 
 # Gothic E2E scenarios
 
+## Control a running test client
+
+- Use runner 0.1.16 and GothicTest 0.1.13 or newer. Run `npx gothic-test sessions` first. Confirm the session name, game PID and profile. Only opt-in live games accept input. Use Studio **Live** or `npx gothic-test studio --live` without test discovery.
+- To start a client, keep `npx gothic-test live bot --game PATH --slot 1 --headless --multiprocess` running. Use `--new-game` instead of a slot for a fresh game. Use a separate initialized copy for each process. Wait for the ready JSON line. Never send OS keystrokes or switch focus.
+- From another terminal run `npx gothic-test send bot get_state` or `npx gothic-test attach bot` for one command and one JSON response per line. A selector such as `pid:1234` targets one listed game. Use `move forward 2000`, `interact`, `press Ctrl+Up`, `mouse move -3 2` or `shot`. Motion is asynchronous. Verify frame progress and actual position or animation changes.
+- For co-op use `compare player` and `follow player 200` with another named live client in the same world. Follow steers in a straight line. Check `controlError`. MultiProcess does not connect players. Use `--sync VAR1,VAR2` only with actual integer globals provided by the mod. Compare both clients and timestamps. Without counters report synchronization as unknown.
+- Use `stop` to cancel movement and release held inputs. Use `detach` to leave an attached session or `quit` to close your own test game. Check the owner exit status. Never quit someone else's session.
+- After upgrading the runner run `npx gothic-test update-agent --check` then `npx gothic-test update-agent` at the project root. Keep project guidance outside the managed block. Preserve local edits using the reported backup.
+
 ## Choose the starting state
 
 - For a loading screen test, use `await game.newGame({ loadingScreenshots: true })` or `await game.load(slot, { loadingScreenshots: [0, 50, 100] })` with manual or all screenshots. Check `game.loadingScreenshots` for actual percentages and PNG names. Compare the same text region within one load. For video, start a clip and pass `recordLoading: true` on the load. Requires runner 0.1.13 and GothicTest 0.1.10 or later.

@@ -2,6 +2,59 @@
 
 A spec registers tests synchronously. Each selected file owns a suite. Commands run in declaration order, and the runner waits for each one to finish. Use `await` for every game operation.
 
+## Control a live session
+
+Use runner 0.1.16 with GothicTest 0.1.13 or later. A live session runs continuously at a target of 40 game ticks per second. It loads the configured slot unless you specify `--slot N` or `--new-game`. Regular tests still advance only on command. Live control applies only to games started in this mode. It cannot take over an arbitrary window, a regular test or a game handed off with Play.
+
+In Studio, open **Live** or run `npx gothic-test studio --live` to skip test discovery. Select a running session by name and PID, or start one with the current profile, save slot, display mode and settings. **New game** ignores the slot. The command field and shortcuts use the same commands as the CLI. Closing the panel keeps the session alive. Closing the Studio server stops its own game and leaves external sessions alone.
+
+For two clients, initialize two separate game copies and run each of these commands in its own terminal. Keep both terminals open. The first launch prints the session identity as a JSON line when ready. Each game uses its own saves, configuration and Union installation. Replace the paths and slots with your own.
+
+```sh
+npx gothic-test live player --game C:/Tests/Player --multiprocess --slot 1 --headed
+npx gothic-test live bot --game C:/Tests/Bot --multiprocess --slot 1 --headless
+```
+
+From a third terminal, use `sessions` to verify the profile, game PID and window handle. You can substitute `pid:1234` for the session name in `send` and `attach`. The PID must identify exactly one live game. Headless mode sends input on a separate desktop without switching focus.
+
+```sh
+npx gothic-test sessions
+npx gothic-test send bot get_state
+npx gothic-test send bot move forward 2000
+npx gothic-test send bot interact
+npx gothic-test send bot compare player
+npx gothic-test send bot follow player 200
+npx gothic-test send bot stop
+npx gothic-test send bot shot
+npx gothic-test attach bot
+```
+
+For low latency keep `attach` running. It prints the game identity, reads one command per line and returns one JSON value per line. Type `detach` or close stdin to leave the game running. A one-shot `send` reports errors on stderr with a nonzero exit code. Stop held inputs before detaching. Use `send bot quit` to close the selected game or Ctrl+C in the owning terminal. Check the owner process exit status for shutdown errors.
+
+| Command                                                                                       | Effect                                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_state` or `state`                                                                        | Read the last completed frame, including `world`, `hero.x/y/z`, `hero.hp`, `hero.animations`, `sampledAt` in Unix milliseconds, `moving`, `following` and `controlError`.                                                         |
+| `move forward 2000`                                                                           | Start moving for 2000 ms. Returns immediately. Directions are `forward`, `back`, `left` and `right` (strafe). Durations are 1–60000 ms. A new move replaces a previous move or follow.                                            |
+| `interact`                                                                                    | Press the currently bound action key. Gothic I may also need a direction.                                                                                                                                                         |
+| `press Ctrl+Up`, `down Ctrl`, `up Ctrl`                                                       | Use gameplay keyboard keys and chords. Balance holds with releases.                                                                                                                                                               |
+| `mouse move -5 3`, `mouse click left`, `mouse down right`, `mouse up right`, `mouse wheel up` | Use relative input, left/middle/right buttons or up/down wheel events.                                                                                                                                                            |
+| `follow player 200`                                                                           | Steer directly toward the named live hero and stop within 200 horizontal world units (default 200, range 50–10000). No pathfinding. Loss of the target, stale data, death or a different world cancels follow and releases input. |
+| `compare player`                                                                              | Return both snapshots, world match, horizontal separation, sample skew in milliseconds and differing shared counters.                                                                                                             |
+| `shot`                                                                                        | Save a PNG under the configured output directory and return its path. Requires screenshots enabled.                                                                                                                               |
+| `stop` / `quit`                                                                               | Cancel movement and release all held keys and buttons / close the session.                                                                                                                                                        |
+
+### Co-op observations
+
+MultiProcess allows simultaneous processes. The mod must establish the multiplayer connection. Add `--sync COOP_CONNECTED,COOP_SEQUENCE` on both launches only if your mod exposes those scalar Daedalus integers. Studio takes the same comma-separated names. The runner samples up to eight globals at roughly 250 ms intervals. Inspect `sync` and `syncAt` on each snapshot. With no counters, `sync` is null. A comparison reports `syncDifferences: null` if no symbols overlap. An empty list means the shared values matched at their sample times. Check timestamps, compare relevant game state and capture both views before concluding that replication works.
+
+Commands stay local to the current account. The runner uses a Windows named pipe or Unix socket and per-launch credentials in `~/.gothic-e2e/live`. Keep this directory private. A single owner serializes commands for each installation. A connection is pinned to one launch, even if a later game reuses the same name.
+
+## Refresh agent instructions
+
+After upgrading the package, run `npx gothic-test update-agent --check` from the project root. It prints JSON with the affected paths and exits with status 1 when changes are pending. Run `npx gothic-test update-agent` to apply them. It updates the bundled skill and its metadata under `.agents/skills/gothic-e2e` and the marked block in `AGENTS.md`. Existing project instructions outside the block stay intact. The original generated block is recognized on first upgrade. Review the backup path printed in JSON for any local edits to the distributed files. `install-skill` and repeated `init` continue to preserve an existing skill.
+
+Hand-written guidance that already points to the skill and has no managed block is preserved as-is.
+
 ## Group tests by the state they share
 
 ```ts

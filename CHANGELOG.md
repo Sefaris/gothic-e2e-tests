@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.16 — 2026-12-26
+
+Live control requires [GothicTest 0.1.13](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.13) or later.
+
+- Start named games with `live` or `studio --live`. Use `sessions`, `attach` and `send` to control a game by name or PID without switching focus.
+- Read the current frame, actor state and optional script counters. Compare two clients, take a screenshot or follow another test hero in the same world.
+- Run `update-agent --check` to check the bundled skill and managed instructions. Run `update-agent` to back up and refresh them.
+
 ## 0.1.15 — 2026-12-26
 
 The new engine operations and recording modes require [GothicTest 0.1.12](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.12) or later. The encoding override works with existing language-aware bridges.

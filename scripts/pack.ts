@@ -54,7 +54,7 @@ await Promise.all([
     cp(join(root, name), join(folder, name), { recursive: true }),
   ),
   ...['index.html', 'style.css'].map((name) => cp(join(src, 'ui', name), join(ui, name))),
-  ...(['panel', 'settings', 'detail'] as const).map(async (name) =>
+  ...(['panel', 'settings', 'live', 'detail'] as const).map(async (name) =>
     writeFile(join(ui, name + '.js'), await browserScript(name)),
   ),
 ]);

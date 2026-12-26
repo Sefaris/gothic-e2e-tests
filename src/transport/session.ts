@@ -6,12 +6,14 @@ import type { Shutdown } from './shutdown.ts';
 import type { Capture, Renderer } from '../project/settings.ts';
 
 export interface Session {
+  live?: { pid: number; window: number };
   request: Request;
   close(): Promise<Shutdown | void>;
   play(): Promise<void>;
 }
 
 export interface LaunchOptions {
+  live?: boolean;
   game: string;
   folder?: string;
   engine?: EngineSetting;

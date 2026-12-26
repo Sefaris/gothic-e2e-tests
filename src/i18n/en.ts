@@ -1,4 +1,17 @@
 export const en = {
+  liveTitle: 'Live control',
+  liveName: 'Session name',
+  liveSync: 'Sync globals (optional)',
+  liveLaunch: 'Start session',
+  liveNew: 'New game',
+  liveSession: 'Select a session',
+  liveCommand: 'Command',
+  liveSend: 'Send',
+  liveQuit: 'Quit game',
+  liveRefresh: 'Refresh',
+  liveHint:
+    'Use a separate game copy for each session. Closing this panel keeps the session running.',
+  liveEnding: 'Close this game session?',
   renderer: 'Renderer',
   installedRenderer: 'Use installed renderer',
   altRenderer: 'LegacyAltRenderer (download on first use)',

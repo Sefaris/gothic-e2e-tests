@@ -24,6 +24,7 @@ import type { Launch, LaunchOptions, Session } from './session.ts';
 import { hasFlag } from '../errors.ts';
 
 async function start({
+  live = false,
   game,
   folder,
   profile = 'GothicGame.ini',
@@ -150,6 +151,7 @@ async function start({
           .map(([byte, char]) => byte + '=' + char.codePointAt(0))
           .join(' '),
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
+        GOTHIC_TEST_LIVE: live ? '1' : '0',
         GOTHIC_TEST_HEADLESS_AUDIO: headlessAudio ? '1' : '0',
         GOTHIC_TEST_ALT_RENDERER: alt ? '1' : '0',
         GOTHIC_TEST_WINDOWED: windows && !headed && (renderer === 'no-dx11' || alt) ? '1' : '0',
@@ -292,6 +294,14 @@ async function start({
     // that the game is closed instead of leaving a session running.
     dx11?.restore?.();
     return {
+      ...('live' in hello &&
+      hello.live === true &&
+      'pid' in hello &&
+      typeof hello.pid === 'number' &&
+      'window' in hello &&
+      typeof hello.window === 'number'
+        ? { live: { pid: hello.pid, window: hello.window } }
+        : {}),
       request: (command) =>
         connection.request(
           command,

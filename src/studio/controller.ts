@@ -1,11 +1,13 @@
 import { installBridge } from '../project/bridge.ts';
+import { runLive } from '../live/owner.ts';
+import { sessionName } from '../live/ipc.ts';
 import { resolveEngine } from '../project/engine.ts';
 import { locate } from '../project/locate.ts';
 import { messages } from '../i18n/index.ts';
 import { resolveGameEncoding, resolveGameLanguage } from '../i18n/game.ts';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { describe } from '../errors.ts';
+import { describe, message } from '../errors.ts';
 import { discover, type Suites } from '../execution/discovery.ts';
 import type { Mode, Report } from '../execution/report.ts';
 import { Debugger } from '../execution/debugger.ts';
@@ -47,8 +49,8 @@ function emptyReport(suites: Suites, options: Options): Report {
     })),
   );
   return {
-    file: files[0]!.file,
-    source: files[0]!.source,
+    file: files[0]?.file ?? '',
+    source: files[0]?.source ?? [],
     files,
     catalog,
     engine: resolveEngine(locate(options.game ?? '', 'System'), options.engine),
@@ -91,6 +93,8 @@ export class Studio {
   folder = '';
   sequence = 0;
   pending: Promise<void> = Promise.resolve();
+  live: { name: string; abort: AbortController; ready: boolean } | undefined;
+  liveError = '';
   private readonly suite: typeof runSuite;
 
   constructor(options: Options, suites: Suites, suite = runSuite) {
@@ -99,6 +103,35 @@ export class Studio {
     this.report = emptyReport(suites, options);
     this.debug = new Debugger(this.report);
     this.suite = suite;
+  }
+
+  startLive(input: Record<string, unknown>) {
+    const t = messages(this.options.language);
+    if (this.active) throw Error(t.wait);
+    const { newGame, headed, sync } = input;
+    if (typeof newGame !== 'boolean' || typeof headed !== 'boolean' || typeof sync !== 'string')
+      throw Error(t.badOptions);
+    const name = sessionName(input.name);
+    const owner = { name, abort: new AbortController(), ready: false };
+    this.live = owner;
+    this.active = true;
+    this.liveError = '';
+    this.pending = runLive(
+      name,
+      { ...this.options, headed, newGame, sync },
+      owner.abort.signal,
+      () => {
+        owner.ready = true;
+      },
+    )
+      .catch((error) => {
+        if (!owner.abort.signal.aborted || owner.ready) this.liveError = message(error);
+      })
+      .finally(() => {
+        this.live = undefined;
+        this.active = false;
+      });
+    return name;
   }
 
   async reload() {

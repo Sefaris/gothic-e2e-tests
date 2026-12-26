@@ -401,6 +401,10 @@ function profileLabel(
   );
 }
 function draw() {
+  if (!report.catalog.length) {
+    get('profile').textContent = projectProfile || profileLabel(report);
+    return;
+  }
   const live = report.tests.at(-1);
   const paused = live?.steps.at(-1)?.status === 'paused';
   if (follow) focusId = live?.id ?? report.selected[0] ?? focusId;
@@ -452,7 +456,7 @@ function receive(data: RunReport) {
   if (init || data.run !== report.run) {
     follow = true;
     pinnedStep = null;
-    focusId = data.selected[0] ?? data.catalog[0]!.id;
+    focusId = data.selected[0] ?? data.catalog[0]?.id ?? 0;
     if (!init && preparing)
       savedPlayback = {
         shots: get('shots').value,
@@ -479,6 +483,11 @@ function receive(data: RunReport) {
   }
   report = data;
   draw();
+  if (init && !offline && !data.catalog.length) {
+    document.querySelector('main')!.hidden = true;
+    get('liveOnly').hidden = false;
+    get('live').click();
+  }
 }
 /* exported displayProfile, poll */
 async function poll() {

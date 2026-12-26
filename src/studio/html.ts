@@ -8,7 +8,9 @@ function asset(name: string): Promise<string> {
 
 // Node runs the checkout directly. Published packages contain precompiled
 // scripts. Both variants produce a portable, self-contained offline report.
-export async function browserScript(name: 'panel' | 'settings' | 'detail'): Promise<string> {
+export async function browserScript(
+  name: 'panel' | 'settings' | 'live' | 'detail',
+): Promise<string> {
   if (import.meta.url.endsWith('.js')) return asset(name + '.js');
   const source = await asset(name + '.ts');
   const compiler = await import('typescript');
@@ -18,14 +20,15 @@ export async function browserScript(name: 'panel' | 'settings' | 'detail'): Prom
 }
 
 async function assets() {
-  const [template, style, panel, settings, detail] = await Promise.all([
+  const [template, style, panel, settings, live, detail] = await Promise.all([
     asset('index.html'),
     asset('style.css'),
     browserScript('panel'),
     browserScript('settings'),
+    browserScript('live'),
     browserScript('detail'),
   ]);
-  return { template, style, code: [panel, settings, detail].join('\n') };
+  return { template, style, code: [panel, settings, live, detail].join('\n') };
 }
 
 let cached: ReturnType<typeof assets> | undefined;

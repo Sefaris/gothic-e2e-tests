@@ -1,4 +1,5 @@
 import { messages } from '../i18n/index.ts';
+import { connectLive, listSessions, type LiveInfo } from '../live/ipc.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
@@ -47,6 +48,7 @@ export async function serve(studio: Studio) {
       else res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }).end(message(error));
     });
   });
+  server.once('close', () => studio.live?.abort.abort());
   async function respond(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -74,6 +76,16 @@ export async function serve(studio: Studio) {
           }
         }
         if (route === 'report') return send(JSON.stringify(studio.report));
+        if (route === 'live')
+          return send(
+            JSON.stringify({
+              sessions: await listSessions(),
+              owner: studio.live?.name,
+              starting: !!studio.live && !studio.live.ready,
+              error: studio.liveError,
+              busy: studio.active,
+            }),
+          );
         if (route === 'settings') return send(JSON.stringify(await studio.settings()));
         const match = route.match(/^runs\/(\d+)\/(report\.html|\d+-\d+-[\w-]+\.(?:png|mp4|m4a))$/);
         if (match) {
@@ -101,11 +113,11 @@ export async function serve(studio: Studio) {
         }
       } else if (req.method === 'POST' && req.headers.origin === origin) {
         const [action, line, fileIndex] = route.split('/');
-        if (route === 'close' && !studio.active) {
+        if (route === 'close' && (!studio.active || studio.live)) {
           server.close();
           return send('true');
         }
-        if (['start', 'reload', 'settings', 'pick', 'options', 'bridge'].includes(route)) {
+        if (['start', 'reload', 'settings', 'pick', 'options', 'bridge', 'live'].includes(route)) {
           try {
             if (route === 'reload') {
               if (await studio.reload()) return send('true');
@@ -120,6 +132,31 @@ export async function serve(studio: Studio) {
               if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error(t.badJson);
               if (route === 'settings') return send(JSON.stringify(await studio.configure(body)));
               const input = body as Record<string, unknown>;
+              if (route === 'live') {
+                if (input.action === 'start') return send(JSON.stringify(studio.startLive(input)));
+                if (
+                  input.action === 'cancel' &&
+                  studio.live &&
+                  !studio.live.ready &&
+                  input.name === studio.live.name
+                ) {
+                  studio.live.abort.abort();
+                  return send('true');
+                }
+                const { name, id, command } = input;
+                if (
+                  input.action !== 'send' ||
+                  typeof name !== 'string' ||
+                  typeof command !== 'string' ||
+                  !command ||
+                  command.length > 1024
+                )
+                  throw Error(t.badOptions);
+                const client = await connectLive(name);
+                const info = (await client('info')) as LiveInfo;
+                if (info.id !== id) throw Error(t.conflict);
+                return send(JSON.stringify(await client(command)));
+              }
               if (route === 'options' || route === 'bridge') {
                 const { game, profile, engine = 'auto' } = input;
                 if (

@@ -1,6 +1,18 @@
 import type { Messages } from './en.ts';
 
 export const pl = {
+  liveTitle: 'Sterowanie na żywo',
+  liveName: 'Nazwa sesji',
+  liveSync: 'Zmienne synchronizacji (opcjonalne)',
+  liveLaunch: 'Uruchom sesję',
+  liveNew: 'Nowa gra',
+  liveSession: 'Wybierz sesję',
+  liveCommand: 'Polecenie',
+  liveSend: 'Wyślij',
+  liveQuit: 'Zamknij grę',
+  liveRefresh: 'Odśwież',
+  liveHint: 'Użyj osobnej kopii gry dla każdej sesji. Po zamknięciu panelu sesja nadal działa.',
+  liveEnding: 'Zamknąć tę sesję gry?',
   renderer: 'Renderer',
   installedRenderer: 'Użyj zainstalowanego renderera',
   altRenderer: 'LegacyAltRenderer (pobieranie przy pierwszym użyciu)',

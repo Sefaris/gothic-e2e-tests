@@ -22,6 +22,9 @@
       </div>
       <span id="profile"></span>
       <div class="spacer"></div>
+      <button id="live" hidden title="{{liveTitle}}">
+        <svg viewBox="0 0 20 20"><path d="M1 10h4l3-7 4 14 3-7h4" /></svg>Live
+      </button>
       <button id="settings">
         <svg viewBox="0 0 20 20">
           <path d="M2 5h4m4 0h8M2 15h8m4 0h4" />
@@ -61,6 +64,61 @@
       </label>
       <label class="check" title="{{skipHint}}"><input id="skip" type="checkbox" />{{skip}}</label>
     </div>
+    <dialog id="liveBox" aria-labelledby="liveTitle">
+      <div class="bar">
+        <h2 id="liveTitle">{{liveTitle}}</h2>
+        <button id="liveClose">{{close}}</button>
+      </div>
+      <div class="fields">
+        <div class="full" id="liveProfile"></div>
+        <label
+          >{{liveName}}<input id="liveName" value="bot" maxlength="40" autocomplete="off"
+        /></label>
+        <label
+          >{{liveSync}}<input id="liveSync" placeholder="VAR1,VAR2" autocomplete="off"
+        /></label>
+        <label class="check"><input id="liveNew" type="checkbox" />{{liveNew}}</label>
+        <button id="liveLaunch">{{liveLaunch}}</button>
+        <span class="full" id="liveHint">{{liveHint}}</span>
+      </div>
+      <form class="fields" id="liveForm">
+        <div class="path full">
+          <label>{{liveSession}}<select id="liveSession"></select></label>
+          <button type="button" id="liveRefresh">{{liveRefresh}}</button>
+        </div>
+        <output id="liveState" class="full"></output>
+        <div class="path full">
+          <label
+            >{{liveCommand}}<input
+              id="liveCommand"
+              placeholder="move forward 2000"
+              autocomplete="off"
+              maxlength="1024"
+              list="liveCommands"
+          /></label>
+          <datalist id="liveCommands">
+            <option value="get_state"></option>
+            <option value="move forward 2000"></option>
+            <option value="interact"></option>
+            <option value="follow player"></option>
+            <option value="compare player"></option>
+            <option value="press Ctrl+Up"></option>
+            <option value="mouse click left"></option>
+            <option value="shot"></option>
+          </datalist>
+          <button id="liveSend">{{liveSend}}</button>
+        </div>
+        <div class="full path" id="liveShortcuts">
+          <button type="button" data-command="get_state">get_state</button>
+          <button type="button" data-command="interact">interact</button
+          ><button type="button" data-command="shot">shot</button>
+          <button type="button" data-command="stop">{{stop}}</button><span class="spacer"></span
+          ><button type="button" id="liveQuit">{{liveQuit}}</button>
+        </div>
+        <div class="full" id="liveError" role="alert"></div>
+        <pre class="full" id="liveResult" hidden></pre>
+      </form>
+    </dialog>
     <dialog id="settingsBox" aria-labelledby="settingsTitle">
       <form id="settingsForm">
         <div class="bar">
@@ -200,6 +258,9 @@
       </form>
     </dialog>
     <div id="alert" role="alert" hidden></div>
+    <div id="liveOnly" hidden>
+      <button id="openLive">{{liveTitle}}</button><span>{{liveHint}}</span>
+    </div>
     <main>
       <aside>
         <div class="bar">

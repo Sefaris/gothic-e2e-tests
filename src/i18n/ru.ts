@@ -1,6 +1,18 @@
 import type { Messages } from './en.ts';
 
 export const ru = {
+  liveTitle: 'Управление в реальном времени',
+  liveName: 'Имя сеанса',
+  liveSync: 'Переменные синхронизации (необязательно)',
+  liveLaunch: 'Запустить сеанс',
+  liveNew: 'Новая игра',
+  liveSession: 'Выберите сеанс',
+  liveCommand: 'Команда',
+  liveSend: 'Отправить',
+  liveQuit: 'Завершить игру',
+  liveRefresh: 'Обновить',
+  liveHint: 'Для каждого сеанса нужна отдельная копия игры. Закрытие панели не прерывает сеанс.',
+  liveEnding: 'Завершить этот сеанс игры?',
   renderer: 'Рендерер',
   installedRenderer: 'Использовать установленный рендерер',
   altRenderer: 'LegacyAltRenderer (загрузка при первом запуске)',

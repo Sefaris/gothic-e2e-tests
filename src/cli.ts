@@ -1,7 +1,7 @@
 import { installBridge } from './project/bridge.ts';
 import { message } from './errors.ts';
 import { installRunner } from './project/dependency.ts';
-import { installSkill } from './project/skill.ts';
+import { installSkill, updateAgent } from './project/skill.ts';
 import { messages } from './i18n/index.ts';
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
@@ -18,14 +18,20 @@ import {
   validate,
 } from './project/settings.ts';
 import { serve } from './studio/server.ts';
+import { liveClient, liveServer } from './live/cli.ts';
 
 function usage(t: ReturnType<typeof messages>) {
   return `gothic-test init [--no-install]
 gothic-test install-skill
+gothic-test update-agent [--check]
+gothic-test live <name> [--slot N | --new-game] [--sync VAR1,VAR2] [--headless | --headed]
+gothic-test sessions
+gothic-test attach <name>
+gothic-test send <name> get_state|move forward 2000|interact|follow NAME|compare NAME|stop|quit
 gothic-test install-bridge [--check] [--game <path>] [--config <file.json>]
   ${t.bridgeHelp}
 gothic-test list [file|directory] [--grep text]
-gothic-test studio [file|directory] [--browser | --no-open]
+gothic-test studio [file|directory | --live] [--browser | --no-open]
 gothic-test test [file|directory]
   --lang en|pl|de|ru          ${t.cliLanguage}
   --game-language auto|en|pl|de|ru   ${t.gameLanguage}
@@ -71,9 +77,27 @@ export async function runCli(
     config?: string;
   } = {},
 ): Promise<void> {
+  if (args[0] && ['send', 'attach', 'sessions'].includes(args[0])) {
+    try {
+      await liveClient(args);
+    } catch (error) {
+      console.error(JSON.stringify({ error: message(error) }));
+      process.exitCode = 1;
+    }
+    return;
+  }
   const command =
     args[0] &&
-    ['test', 'studio', 'list', 'init', 'install-skill', 'install-bridge'].includes(args[0])
+    [
+      'test',
+      'studio',
+      'list',
+      'live',
+      'init',
+      'install-skill',
+      'update-agent',
+      'install-bridge',
+    ].includes(args[0])
       ? args[0]
       : undefined;
   // A bare --alt-renderer keeps the configured backend (DX9 by default).
@@ -89,6 +113,9 @@ export async function runCli(
     allowPositionals: true,
     options: {
       check: { type: 'boolean' },
+      'new-game': { type: 'boolean' },
+      sync: { type: 'string' },
+      live: { type: 'boolean' },
       'no-install': { type: 'boolean' },
       lang: { type: 'string' },
       language: { type: 'string' },
@@ -130,6 +157,17 @@ export async function runCli(
     },
   });
   const [input = defaultSpec] = positionals;
+  if (command === 'update-agent' && !values.help) {
+    if (positionals.length) {
+      process.exitCode = 2;
+      console.error('gothic-test update-agent [--check]');
+      return;
+    }
+    const result = await updateAgent(process.cwd(), values.check);
+    console.log(JSON.stringify(result));
+    if (!result.current) process.exitCode = 1;
+    return;
+  }
   const config = resolve(values.config ?? defaults.config ?? configName);
   const saved = await readSettings(config, values.config !== undefined);
   const preferred = validate({
@@ -150,7 +188,11 @@ export async function runCli(
     positionals.length > 1 ||
     ((command === 'init' || command === 'install-skill' || command === 'install-bridge') &&
       positionals.length > 0) ||
-    (values.check && command !== 'install-bridge') ||
+    (values.check && command !== 'install-bridge' && command !== 'update-agent') ||
+    (command === 'live' &&
+      (!positionals.length || ui || (values['new-game'] && values.slot !== undefined))) ||
+    (command !== 'live' && (values['new-game'] || values.sync !== undefined)) ||
+    (values.live && (command !== 'studio' || positionals.length > 0)) ||
     (values['skip-dialogs'] && values['full-dialogs']) ||
     (values.dx11 && (values['no-dx11'] || values['alt-renderer'] || values.renderer)) ||
     (values.renderer &&
@@ -215,7 +257,7 @@ export async function runCli(
     }
     return;
   }
-  const suites = await discover(input, values.grep);
+  const suites = command === 'live' || values.live ? [] : await discover(input, values.grep);
   if (command === 'list') {
     for (const group of suites)
       for (const test of group.specs)
@@ -240,6 +282,20 @@ export async function runCli(
     screenshots: values.screenshots ?? (values.trace ? 'all' : saved.screenshots),
   });
   const options = runtime(config, settings);
+  if (command === 'live') {
+    try {
+      await liveServer(input, {
+        ...options,
+        newGame: !!values['new-game'],
+        sync: values.sync ?? '',
+        minidump: !!values.minidump,
+      });
+    } catch (error) {
+      console.error(JSON.stringify({ error: message(error) }));
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (!ui && settings.screenshots === 'auto') options.screenshots = 'manual';
   const studio = new Studio(
     { input, config, settings, ...options, minidump: !!values.minidump, grep: values.grep },

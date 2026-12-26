@@ -987,6 +987,59 @@ dialog .actions button {
 #controls button {
   padding: 5px 8px;
 }
+#liveOnly {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  margin: auto;
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+}
+#live {
+  color: var(--signal);
+}
+#liveBox {
+  width: min(670px, 94vw);
+}
+#liveBox .fields {
+  gap: 10px 16px;
+}
+#liveHint {
+  color: var(--muted);
+  font-size: 12px;
+}
+#liveForm {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+#liveState,
+#liveResult,
+#liveError {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#liveError {
+  color: #ff9785;
+}
+#liveState {
+  color: var(--signal);
+}
+#liveError:empty,
+#liveState:empty {
+  display: none;
+}
+#liveShortcuts {
+  flex-wrap: wrap;
+}
+#liveResult {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  max-height: 24vh;
+  overflow: auto;
+  padding: 10px;
+  font-size: 12px;
+}
 #settingsBox .actions {
   position: sticky;
   bottom: 0;

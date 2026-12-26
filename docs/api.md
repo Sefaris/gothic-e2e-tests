@@ -2,6 +2,8 @@
 
 Import the public API from `@sefaris/gothic-e2e-tests`. The package contains declarations and JSDoc for editor completion. See [the guide](guide.md) for a first suite.
 
+For real-time input from an agent or another terminal, use [live CLI and Studio sessions](guide.md#control-a-live-session). The test API below continues to use explicit frame advancement.
+
 ## Renderer statistics
 
 Read these fields from `GameState` or with `await game.locator('numAlphaPolys').value()` and `await game.locator('alphaLimitReached').value()`. Both readings work without PNG capture and independently of `dxFrame`.
