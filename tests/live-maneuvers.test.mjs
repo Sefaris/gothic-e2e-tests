@@ -73,6 +73,82 @@ async function setup() {
 }
 const plan = (steps, extra = {}) => 'sequence ' + JSON.stringify({ steps, ...extra });
 
+test('Combat Watch pauses on character screen, keeps input alive and resumes after closing', async (t) => {
+  let time = 0;
+  t.mock.method(performance, 'now', () => time);
+  const { state, send, tick, commands } = await setup();
+  const scans = () => commands.filter((c) => c.startsWith('sense scan')).length;
+  state.characterScreenOpen = false;
+  await send('combat state');
+  state.characterScreenOpen = true;
+  await send('press B');
+  time += 250;
+  await tick();
+  assert.equal((await send('get_state')).combatWatch, 'paused');
+  const paused = await send('combat state');
+  assert.equal(paused.reason, 'character-screen');
+  assert.equal(paused.safe, null);
+  assert.equal(scans(), 1);
+  assert.ok(!commands.includes('releasekeys'));
+  await send('stop');
+  for (const k of 'marvin') {
+    await send('press ' + k);
+    time += 120;
+    await tick();
+  }
+  assert.equal(scans(), 1);
+  state.characterScreenOpen = false;
+  await send('press B');
+  await tick();
+  assert.equal(scans(), 2);
+  assert.equal((await send('get_state')).combatWatch, 'active');
+  state.consoleOpen = true;
+  time += 250;
+  await tick();
+  assert.equal(scans(), 2);
+  await send('combat off');
+  state.consoleOpen = false;
+  await tick();
+  assert.equal(scans(), 2);
+  assert.equal((await send('get_state')).combatWatch, 'off');
+});
+
+test('legacy status loop rejects sense and releasekeys without ending the owner loop', async (t) => {
+  let time = 0,
+    screen = false;
+  t.mock.method(performance, 'now', () => time);
+  const commands = [];
+  const request = async (c) => {
+    commands.push(c);
+    if (c === 'key B 1') screen = !screen;
+    if (screen && (c.startsWith('sense ') || c === 'releasekeys'))
+      throw Error('Close the character screen first');
+    if (c.startsWith('sense ')) return { nearby: [], world: 'NW', tick: time };
+    return { frame: time, world: 'NW', hero: { hp: 30 } };
+  };
+  const control = new LiveControl({ maneuvers: true }, request, '.', []);
+  await control.frame('state');
+  await control.execute('combat state');
+  await control.execute('press B');
+  time = 300;
+  await control.tick();
+  assert.equal(control.state.controlError, null);
+  assert.equal(control.state.combatWatch, 'paused');
+  const before = commands.length;
+  await control.frame('advance 1');
+  await control.tick();
+  assert.equal(commands.length, before + 1);
+  await control.execute('down M');
+  await control.execute('stop');
+  assert.equal(commands.at(-1), 'keyup M');
+  await control.execute('press B');
+  time = 650;
+  await control.tick();
+  assert.equal(control.state.combatWatch, 'active');
+  assert.equal(control.state.controlError, null);
+  assert.ok(commands.at(-1).startsWith('sense scan'));
+});
+
 test('entire sequence is checked before accepting input and replaces no action on error', async () => {
   const { send, commands } = await setup();
   const current = await send('move forward 5000');
@@ -299,7 +375,7 @@ test('pickup hands control to retreat only after inventory increased', async () 
 });
 test('private rooms are avoided unless an explicit navigation step allows entry', async () => {
   const { send, tick, replies, commands } = await setup();
-  for (const a of [0, 35, -35, 70, -70])
+  for (const a of [0, 30, -30, 60, -60, 90, -90])
     replies.set('sense ray ' + a + ' 95', {
       hit: false,
       floor: 0,

@@ -165,6 +165,10 @@ export interface GameState {
   readonly focus: string | null;
   /** True while the hero’s inventory is open. */
   readonly inventoryOpen: boolean;
+  /** True while the native character screen owns input. Null on older bridges. */
+  readonly characterScreenOpen: boolean | null;
+  /** A native menu is currently handling game input, when reported by the bridge. */
+  readonly menuOpen?: boolean;
   /** Raw oCGame::game_testmode value. Null on older bridges. */
   readonly game_testmode: number | null;
   /** Whether the engine's test mode is enabled. Null on older bridges. */

@@ -165,6 +165,8 @@ export const pl = {
   alphaLimitReached: 'Osiągnięto limit alfa',
   dexterity: 'Zręczność',
   testMode: 'Tryb testowy',
+  menuOpen: 'Otwarte menu',
+  characterScreenOpen: 'Otwarty ekran statystyk',
   consoleOpen: 'Widoczna konsola',
   open: 'Otwarty',
   shut: 'Zamknięty',

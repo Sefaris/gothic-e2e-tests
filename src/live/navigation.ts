@@ -1,15 +1,7 @@
 import type { GameState, Request } from '../api/types.ts';
 import type { Entity, Position } from './perception.ts';
 
-interface Point {
-  name: string;
-  pos: Position;
-}
-interface Route {
-  available: boolean;
-  points: Point[];
-  reason?: string;
-}
+import { PassageController, type RouteMemory, type Point, type Route } from './passages.ts';
 interface Ray {
   hit: boolean;
   distance: number;
@@ -29,6 +21,7 @@ export type Destination = {
 };
 export type Outcome = { status: 'completed' | 'blocked' | 'failed'; reason: string };
 export type Driver = {
+  routes?: RouteMemory;
   state: () => GameState;
   request: Request;
   forward: (move: boolean) => Promise<void>;
@@ -43,13 +36,14 @@ function distance(a: Position, b: Position) {
 export class Navigation {
   readonly target: Destination;
   private points: Point[] = [];
+  private readonly passages = new PassageController();
   private index = 0;
   private world = '';
   private lastEntity?: Entity;
   private next = 0;
   private best = Infinity;
   private progress = 0;
-  private attempts = 0;
+  private readonly rayTurns = new Set<number>();
   private checked = 0;
   private interactionAt = 0;
   private interactionTick = 0;
@@ -70,6 +64,7 @@ export class Navigation {
 
   get details() {
     return {
+      ...this.passages.details,
       target: this.target.id,
       waypoint: this.points[this.index]?.name ?? null,
       index: this.index,
@@ -159,7 +154,11 @@ export class Navigation {
         };
       if (object.distance < 900 && Math.abs(pos[1] - object.pos[1]) < 165) return;
     }
-    const route = (await driver.request(path)) as Route;
+    const raw = (await driver.request(path)) as Route;
+    const route = driver.routes
+      ? await driver.routes.apply(driver.request, raw, this.target.allowPrivate)
+      : raw;
+    this.passages.remember(route);
     if (!route.available || !route.points.length)
       return { status: 'blocked', reason: route.reason ?? 'No route' };
     this.points = route.points;
@@ -201,8 +200,10 @@ export class Navigation {
       Math.abs(pos[1] - point.pos[1]) < 155
     ) {
       ++this.index;
+      this.passages.advance();
+      this.progress = now;
       this.best = Infinity;
-      this.attempts = 0;
+      this.rayTurns.clear();
       this.detourUntil = 0;
       point = this.points[this.index];
     }
@@ -253,13 +254,21 @@ export class Navigation {
           !this.backedOff &&
           now - this.settling > 280
         ) {
-          const behind = (await driver.request('sense ray 180 135')) as Ray;
-          if (
-            !behind.hit &&
-            behind.floor !== null &&
-            pos[1] - behind.floor < 225 &&
-            !behind.access?.entering
-          ) {
+          const behind = driver.routes
+            ? null
+            : ((await driver.request('sense ray 180 135')) as Ray);
+          const safe = behind
+            ? !behind.hit &&
+              behind.floor !== null &&
+              pos[1] - behind.floor < 225 &&
+              !behind.access?.entering
+            : await this.passages.clearStep(
+                driver,
+                Math.atan2(pos[0] - goal[0], pos[2] - goal[2]),
+                135,
+                false,
+              );
+          if (safe) {
             this.backedOff = true;
             await driver.hold('BACK');
             this.steppingBack = now + 340;
@@ -276,11 +285,23 @@ export class Navigation {
           now - this.settling > 520 &&
           this.nudges < 3
         ) {
-          const ahead = (await driver.request('sense ray 0 95')) as Ray;
-          if (!this.target.allowPrivate && ahead.access?.entering)
-            return { status: 'blocked', reason: 'Private room ahead: ' + ahead.access.sector };
-          if (ahead.hit || ahead.floor === null || pos[1] - ahead.floor >= 225)
-            return { status: 'blocked', reason: 'Wall or unsafe drop ahead' };
+          if (driver.routes) {
+            if (
+              !(await this.passages.clearStep(
+                driver,
+                Math.atan2(goal[0] - pos[0], goal[2] - pos[2]),
+                95,
+                !!this.target.allowPrivate,
+              ))
+            )
+              return { status: 'blocked', reason: 'No safe approach to target' };
+          } else {
+            const ahead = (await driver.request('sense ray 0 95')) as Ray;
+            if (!this.target.allowPrivate && ahead.access?.entering)
+              return { status: 'blocked', reason: 'Private room ahead: ' + ahead.access.sector };
+            if (ahead.hit || ahead.floor === null || pos[1] - ahead.floor >= 225)
+              return { status: 'blocked', reason: 'Wall or unsafe drop ahead' };
+          }
           this.nudges++;
           this.settling = 0;
           await driver.forward(true);
@@ -321,17 +342,45 @@ export class Navigation {
       this.best = d;
       this.progress = now;
     }
-    if (now - this.progress > 1400) {
-      if (++this.attempts >= 3)
-        return {
-          status: 'blocked',
-          reason: 'No progress toward ' + (point?.name ?? this.target.id),
-        };
-      await driver.forward(false);
-      this.detour = this.attempts === 1 ? 52 : -65;
-      this.detourUntil = now + 300;
-      this.progress = now;
+    if (driver.routes) {
+      const stop = point
+        ? tolerance()
+        : (this.target.distance ?? (this.lastEntity?.type === 'npc' ? 180 : 120));
+      const decision = await this.passages.steer(driver, {
+        pos,
+        heading: Math.atan2(goal[0] - pos[0], goal[2] - pos[2]),
+        distance: d,
+        remaining: this.remaining ?? d,
+        stop,
+        from: this.points[this.index - 1],
+        point,
+        end: this.points.at(-1),
+        target: this.target.id,
+        stalled: now - this.progress > 1400,
+        height: d < 5 || (d < 100 && Math.abs(pos[1] - goal[1]) > 210),
+        allowPrivate: !!this.target.allowPrivate,
+      });
+      if (decision.route) {
+        this.points = decision.route;
+        this.index = 0;
+        this.progress = now;
+        this.best = Infinity;
+        return;
+      }
+      if (decision.heading === undefined)
+        return { status: 'blocked', reason: decision.reason ?? 'No legal route' };
+      if (decision.detour) this.progress = now;
+      await driver.request(
+        'face ' +
+          Math.round(pos[0] + Math.sin(decision.heading) * 500) +
+          ' ' +
+          Math.round(pos[2] + Math.cos(decision.heading) * 500),
+      );
+      await driver.forward(true);
+      return;
     }
+    // Protocol 1 bridges without passage scans only support single rays.
+    const stalled = now - this.progress > 1400;
     if (d < 5 || (d < 100 && Math.abs(pos[1] - goal[1]) > 210))
       return { status: 'blocked', reason: 'Target height unreachable' };
     const heading = Math.atan2(goal[0] - pos[0], goal[2] - pos[2]);
@@ -344,8 +393,6 @@ export class Navigation {
           Math.round(pos[2] + Math.cos(a) * 500),
       );
     };
-    const angle = now < this.detourUntil ? this.detour : 0;
-    await look(angle);
     const ahead = Math.round(Math.min(95, d));
     let restricted = '';
     const clear = async (offset: number) => {
@@ -356,21 +403,37 @@ export class Navigation {
       }
       return !ray.hit && ray.floor !== null && pos[1] - ray.floor < 225;
     };
-    if (!(await clear(0))) {
-      let free = false;
-      for (const offset of [35, -35, 70, -70]) {
-        if (!(await clear(offset))) continue;
-        this.detour = angle + offset;
-        this.detourUntil = now + 160;
-        await look(this.detour);
-        free = true;
-        break;
+    if (now < this.detourUntil) {
+      await look(this.detour);
+      if (await clear(0)) {
+        await driver.forward(true);
+        return;
       }
-      if (!free)
+      this.detourUntil = 0;
+    }
+    await look(0);
+    if (stalled || !(await clear(0))) {
+      await driver.forward(false);
+      const privateAhead = !!restricted;
+      const free: number[] = [];
+      for (const offset of [30, -30, 60, -60, 90, -90]) {
+        if (await clear(offset)) free.push(offset);
+      }
+      const turn = free.find((a) => !this.rayTurns.has(a));
+      if (turn === undefined || this.rayTurns.size >= 3 || privateAhead)
         return {
           status: 'blocked',
-          reason: restricted ? 'Private room ahead: ' + restricted : 'Wall or unsafe drop ahead',
+          reason: restricted
+            ? 'Private room ahead: ' + restricted
+            : stalled
+              ? 'No progress toward ' + (point?.name ?? this.target.id)
+              : 'Wall or unsafe drop ahead',
         };
+      this.rayTurns.add(turn);
+      this.detour = turn;
+      this.detourUntil = now + 300;
+      this.progress = now;
+      await look(turn);
     }
     await driver.forward(true);
   }

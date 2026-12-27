@@ -23,7 +23,7 @@ npx @sefaris/gothic-e2e-tests init
 With a local release archive, install the package first.
 
 ```powershell
-npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.18.tgz
+npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.19.tgz
 npx gothic-test init
 ```
 
@@ -137,6 +137,7 @@ Example configuration
 - Playback in a visible window ranges from 1× to 8×. Headless runs omit frame pacing. The startup and load timeout is in milliseconds.
 - [Inspect the title menu](docs/guide.md#test-the-title-menu) with `await game.menu.open()` before entering the world. In a loaded game use `await game.menu.pause()`. Send keyboard and mouse events with `game.menu.press()` and `game.menu.moveMouse(dx, dy)`. See the [right-click test](https://github.com/Sefaris/gothic-e2e-tests/blob/master/examples/menu-mouse.ts).
 - [Open the journal](docs/guide.md#navigate-the-journal) with `await game.menu.journal()`. Read the selected topic and capture its text with `game.screenshot()`. In Options, use `game.menu.press('LEFT')` or `game.menu.press('RIGHT')` to adjust the selected value.
+- Runner 0.1.19 and GothicTest 0.1.16 add [in-game command cards](docs/guide.md#show-commands-in-gameplay-footage), [combat reactions](docs/guide.md#react-to-an-attack), [dialogue plans](docs/guide.md#handle-an-automatic-conversation) and obstacle checks. Run `npx gothic-test live bot --slot 1 --headed --show-commands` for footage.
 - Runner 0.1.18 and GothicTest 0.1.15 add [local action sequences, combat monitoring, NPC following, verified shots and checkpoints](docs/guide.md#local-plans-and-combat). Look for `maneuvers: true` in the session details.
 - Runner 0.1.16 and GothicTest 0.1.13 support [live control](docs/guide.md#control-a-live-session) from Studio or the CLI. Runner 0.1.17 and GothicTest 0.1.14 add gameplay commands such as `draw`, `attack left`, `block 500` and `jump`, plus [world observations, navigation and dialogue controls](docs/guide.md#observe-and-navigate-in-live). Use `npx gothic-test studio --live` without a test suite. Run `npx gothic-test update-agent` after updating the package to refresh project instructions.
 - Use [read-only story queries](docs/guide.md#read-story-state-in-live) such as `quest_state`, `dialog inspect npc:1`, `flags get Kapitel RavenAway` or `snapshot fields=dialog,quests,flags` in Live.

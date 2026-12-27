@@ -1,3 +1,4 @@
+import { CombatEvents } from './combat-events.ts';
 import type { Driver, Outcome } from './navigation.ts';
 import { Navigation } from './navigation.ts';
 import type { Entity, Observation } from './perception.ts';
@@ -24,15 +25,22 @@ type Sighting = Fighter & {
 
 /** Keep only witnessed positions. A missing NPC is never recorded as a kill. */
 export class Combat {
+  private readonly events = new CombatEvents();
   private memory = new Map<string, Sighting>();
   private world = '';
   private cached: ReturnType<Combat['record']> | undefined;
   reset() {
     this.memory.clear();
+    this.events.reset();
     this.cached = undefined;
   }
   async sample(request: Request, fresh = false) {
-    if (!fresh && this.cached && performance.now() - this.cached.time < 100) return this.cached;
+    if (
+      !fresh &&
+      this.cached &&
+      performance.now() - this.cached.time < (this.cached.danger.length ? 20 : 100)
+    )
+      return this.cached;
     const view = (await request('sense scan npc 3000 360 100 0')) as Observation;
     this.cached = this.record(view);
     return this.cached;
@@ -95,7 +103,17 @@ export class Combat {
     const warnings = visible
       .filter((n) => /WARN|INTRUD|GETOUT|TRESPASS/i.test(n.aiState))
       .map((n) => ({ id: n.id, aiState: n.aiState }));
-    return { tick: view.tick, time: performance.now(), visible, lost, danger, safe, warnings };
+    return {
+      tick: view.tick,
+      time: performance.now(),
+      hero: view.hero,
+      events: this.events.record(view),
+      visible,
+      lost,
+      danger,
+      safe,
+      warnings,
+    };
   }
 }
 

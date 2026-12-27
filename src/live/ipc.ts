@@ -17,6 +17,10 @@ export interface LiveInfo {
   gameActions: boolean;
   perception?: boolean;
   maneuvers?: boolean;
+  passages?: boolean;
+  combatEvents?: boolean;
+  commandCards?: boolean;
+  showCommands?: boolean;
   world: string;
   id: string;
 }
@@ -140,6 +144,9 @@ export async function publish(
         await stream(body, res);
         return;
       }
+      // A load may legitimately spend more than ten seconds inside ZenGin.
+      // Keep the accepted request alive for the client's full checkpoint budget.
+      if (/^checkpoint\s/i.test(body.trim())) res.setTimeout(125000);
       const result = await handle(body);
       if (attached && startsAction(body)) {
         const id = (result as { actionId?: string })?.actionId;

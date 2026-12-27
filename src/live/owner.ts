@@ -14,6 +14,7 @@ interface Options extends LaunchOptions {
   slot: number;
   sync: string;
   newGame: boolean;
+  showCommands?: boolean;
 }
 
 interface Job {
@@ -52,6 +53,10 @@ export async function runLive(
     }
     if (!control) throw Error('Session starting');
     if (command === 'info') return control.info;
+    if (command === 'checkpoint status') return control.checkpointStatus;
+    // Polling a plan is read-only, even while its save or load owns the bridge.
+    if (/^(?:navigation|action) status(?: [a-f0-9-]+)?$/i.test(command))
+      return control.actionStatus(command.split(' ')[2]);
     if (command === 'get_state' || command === 'state') return control.state;
     const compare = /^compare\s+([\w-]+)$/.exec(command);
     if (compare) return control.compare(compare[1]!);
@@ -105,8 +110,11 @@ export async function runLive(
       },
     });
     if (!session.live) throw Error('Update GothicTest.dll for live sessions');
+    if (options.showCommands && !session.live.commandCards)
+      throw Error('Update GothicTest.dll for --show-commands');
     if (stopped()) return;
     const info = {
+      ...(options.showCommands && { showCommands: true }),
       name,
       id: randomUUID(),
       profile: options.profile,

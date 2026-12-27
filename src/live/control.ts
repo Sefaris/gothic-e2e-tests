@@ -5,6 +5,7 @@ import { bounded, identifier } from '../api/arguments.ts';
 import { Decisions } from './decisions.ts';
 import { Sequence, parsePlan, retreat } from './sequence.ts';
 import { Combat, Escort, Shot } from './combat.ts';
+import { RouteMemory, type Route } from './passages.ts';
 import { LiveTasks } from './tasks.ts';
 import { storyQuery } from './story.ts';
 import { entityId, query, type Dialog } from './perception.ts';
@@ -92,9 +93,59 @@ export class LiveControl {
   private lastError: string | null = null;
   private readonly tasks = new LiveTasks();
   private readonly combat = new Combat();
+  private readonly routes = new RouteMemory();
   private watching = false;
+  private legacyScreen = false;
   private readonly decisions = new Decisions();
   private readonly manualKeys = new Set<string>();
+  private checkpointResult: object = { status: 'idle' };
+
+  get checkpointStatus() {
+    return this.checkpointResult;
+  }
+  actionStatus(id?: string) {
+    return this.tasks.status(id);
+  }
+
+  private async checkpoint(op: 'save' | 'load', slot: number) {
+    const started = Date.now();
+    const meta = { slot, op, started };
+    this.checkpointResult = { ...meta, status: 'pending' };
+    try {
+      if (op === 'load') {
+        this.combat.reset();
+        this.routes.clear();
+      }
+      const result = await this.decisions.checkpoint(
+        op,
+        slot,
+        () => this.snapshot,
+        this.request,
+        (c) => this.frame(c),
+      );
+      this.checkpointResult = {
+        ...meta,
+        status: 'restored' in result && !result.restored ? 'mismatch' : 'completed',
+        elapsedMs: Date.now() - started,
+        ...result,
+      };
+      return result;
+    } catch (error) {
+      this.checkpointResult = {
+        ...meta,
+        status: 'failed',
+        elapsedMs: Date.now() - started,
+        reason: message(error),
+        restored: false,
+        lastObserved: {
+          world: this.snapshot.world,
+          frame: this.snapshot.frame,
+          hp: this.snapshot.hero.hp,
+        },
+      };
+      throw error;
+    }
+  }
 
   constructor(info: LiveInfo, request: Request, folder: string, symbols: string[]) {
     this.info = info;
@@ -112,16 +163,24 @@ export class LiveControl {
       progress: this.tasks.status(),
       following: this.following?.name ?? null,
       controlError: this.lastError,
+      combatWatch: !this.watching ? 'off' : this.watchPause ? 'paused' : 'active',
     };
   }
 
   async frame(command: string) {
     await this.update((await this.request(command)) as GameState);
+    // Older bridges do not expose the modal state. Only input or a load can
+    // close the character screen, so do not poll a rejected scan each tick.
+    if (/^(key|keydown|load|newgame)\b/.test(command)) this.legacyScreen = false;
   }
 
   private async update(raw: GameState) {
     if (!raw?.hero || typeof raw.world !== 'string' || !Number.isSafeInteger(raw.frame))
       throw Error('Invalid live game state');
+    if (this.snapshot?.world !== raw.world) {
+      this.routes.clear();
+      this.legacyScreen = false;
+    }
     const sampledAt = Date.now();
     let sync = this.snapshot?.sync ?? null;
     let syncAt = this.snapshot?.syncAt ?? null;
@@ -139,13 +198,55 @@ export class LiveControl {
     this.snapshot = { ...gameplay(raw), session: { ...this.info }, sampledAt, sync, syncAt };
   }
 
+  private get watchPause() {
+    if (this.snapshot.characterScreenOpen || this.legacyScreen) return 'character-screen';
+    if (this.snapshot.dialog || this.snapshot.trade) return 'dialog';
+    if (this.snapshot.inventoryOpen) return 'inventory';
+    if (this.snapshot.menuOpen) return 'menu';
+    if (this.snapshot.consoleOpen) return 'console';
+    if (this.snapshot.hero.hp <= 0) return 'dead';
+    return null;
+  }
+
+  private legacyScreenError(error: unknown) {
+    return (
+      this.snapshot.characterScreenOpen == null &&
+      message(error) === 'Close the character screen first'
+    );
+  }
+
+  private async watch(fresh = false) {
+    const reason = this.watchPause;
+    if (reason) return { watching: true, paused: true, reason, safe: null };
+    try {
+      return await this.combat.sample(this.request, fresh);
+    } catch (error) {
+      if (!this.legacyScreenError(error)) throw error;
+      this.legacyScreen = true;
+      return { watching: true, paused: true, reason: 'character-screen', safe: null };
+    }
+  }
+
   async stop() {
     this.tasks.end('cancelled', 'Stopped', this.snapshot);
     this.following = undefined;
+    const held = this.held?.key;
     this.held = undefined;
-    this.manualKeys.clear();
     this.lastError = null;
-    await this.request('releasekeys');
+    try {
+      await this.request('releasekeys');
+    } catch (error) {
+      // The old status loop accepts individual key releases only.
+      if (!this.legacyScreenError(error)) throw error;
+      this.legacyScreen = true;
+      const keys = new Set(this.manualKeys);
+      if (held === 'SHOOT') {
+        keys.add('ACTION_FORWARD');
+        keys.add('ACTION_USE');
+      } else if (held) keys.add('ACTION_' + held);
+      for (const key of keys) await this.request('keyup ' + key);
+    }
+    this.manualKeys.clear();
   }
 
   // Classic attacks share keys with walking and turning. Release the previous
@@ -200,6 +301,7 @@ export class LiveControl {
       }
       await this.tasks.tick(
         {
+          ...(this.info.passages && { routes: this.routes }),
           state: () => this.snapshot,
           request: this.request,
           forward: (move) => this.hold(move ? 'FORWARD' : undefined),
@@ -208,8 +310,7 @@ export class LiveControl {
         },
         () => !!this.held && !this.held.combat,
       );
-      if (this.watching && !this.snapshot.dialog && this.snapshot.hero.hp > 0)
-        await this.combat.sample(this.request);
+      if (this.watching && !this.watchPause) await this.watch();
       if (this.following && performance.now() >= this.following.next)
         await this.steer(this.following);
     } catch (error) {
@@ -292,13 +393,41 @@ export class LiveControl {
       else throw Error('Expected trade stock|buy|sell|request|offer|accept|reset|close');
       return this.snapshot.trade ? this.request('stock') : { closed: true };
     }
+    if (op === 'route' && this.info.passages && words.length === 4) {
+      const base = (await query(words.slice(0, 3), this.request, this.snapshot)) as Route;
+      const current = await this.routes.apply(this.request, base);
+      return this.routes.preview(this.request, current, words[3]!);
+    }
     const result = await query(words, this.request, this.snapshot);
+    if (op === 'route' && this.info.passages)
+      return this.routes.apply(this.request, result as Route);
     if (op === 'observe') return { ...(result as object), actionId: this.tasks.running };
     return result;
   }
 
-  /** Execute one serialized command. Long operations return before the next game tick. */
+  private async show(command: string) {
+    if (!this.info.showCommands) return;
+    // Do not display polls, JSON plans, console strings, file names or IPC data.
+    const short = command.trim().replace(/\s+/g, ' ');
+    if (
+      !/^(?:press|down|up|mouse|jump|sneak|draw|sheath|weapon|attack|block|move|turn|interact|navigate|follow|stop|cancel|backstep|wait|inventory$|item (?:pick|equip|use)|trade (?:buy|sell|accept|reset|close|offer|request)|checkpoint (?:save|load)|ranged shoot|dialog (?:choose|skip|verify)|skip|await dialog)\b/i.test(
+        short,
+      )
+    )
+      return;
+    if (this.snapshot.consoleOpen) return;
+    const label = short.replace(/ snapshot=\d+$/i, '').replace(/[^a-zA-Z0-9 _:+.=-]/g, '?');
+    await this.request('commandcard ' + (label.length > 98 ? label.slice(0, 95) + '...' : label));
+  }
+
   async execute(command: string, queuedAt = performance.now()) {
+    const result = await this.dispatch(command, queuedAt);
+    await this.show(command);
+    return result;
+  }
+
+  /** Execute one serialized command. Long operations return before the next game tick. */
+  private async dispatch(command: string, queuedAt: number) {
     const raw = command.trim().split(/\s+/);
     const words = raw.map((word) => word.toLowerCase());
     if (words[0] === 'skip') words.unshift('dialog');
@@ -312,18 +441,16 @@ export class LiveControl {
         throw Error('Update GothicTest.dll to 0.1.14 or later for live story queries');
       return storyQuery(raw, this.snapshot, this.request);
     }
+    if (op === 'passage' && words.length <= 2) {
+      if (!this.info.passages) throw Error('Update GothicTest.dll for passage scans');
+      return this.request('sense passage 0 0 ' + (arg ? number(arg, 1500) : 150) + ' 1 0');
+    }
+    if (op === 'checkpoint' && arg === 'status' && words.length === 2) return this.checkpointStatus;
     if (op === 'checkpoint' && words.length === 3 && ['save', 'load'].includes(arg)) {
       if (!this.info.maneuvers) throw Error('Update GothicTest.dll for Live checkpoints');
       const slot = number(value, 20);
       await this.stop();
-      if (arg === 'load') this.combat.reset();
-      return this.decisions.checkpoint(
-        arg,
-        slot,
-        () => this.snapshot,
-        this.request,
-        (c) => this.frame(c),
-      );
+      return this.checkpoint(arg === 'save' ? 'save' : 'load', slot);
     }
     if (op === 'sequence' || op === 'escape' || (op === 'combat' && arg === 'retreat')) {
       if (!this.info.maneuvers) throw Error('Update GothicTest.dll for live maneuvers');
@@ -331,7 +458,22 @@ export class LiveControl {
         op === 'sequence'
           ? parsePlan(command.trim().slice(8).trim())
           : retreat(words.slice(op === 'combat' ? 2 : 1));
-      const sequence = new Sequence(plan, this.combat, this.snapshot.world, queuedAt);
+      if (
+        !this.info.combatEvents &&
+        plan.steps.some((s) =>
+          [s.start, s.until, s.emergency?.when, plan.emergency?.when].some(
+            (c) => c?.event || c?.phase,
+          ),
+        )
+      )
+        throw Error('Update GothicTest.dll for attack windows and combat events');
+      const sequence = new Sequence(plan, this.combat, this.snapshot.world, queuedAt, {
+        decisions: this.decisions,
+        checkpoint: (op, slot) => this.checkpoint(op, slot),
+        frame: (c) => this.frame(c),
+        combatEvents: !!this.info.combatEvents,
+        show: (c) => this.show(c),
+      });
       await this.stop();
       return this.tasks.start(op === 'sequence' ? 'sequence' : words.join(' '), this.snapshot, {
         operation: sequence,
@@ -346,7 +488,7 @@ export class LiveControl {
       if (!this.info.maneuvers) throw Error('Update GothicTest.dll for live maneuvers');
       if (op === 'combat' && arg === 'state' && words.length === 2) {
         this.watching = true;
-        return this.combat.sample(this.request, true);
+        return this.watch(true);
       }
       if (op === 'combat' && arg === 'off' && words.length === 2) {
         this.watching = false;
@@ -420,15 +562,17 @@ export class LiveControl {
       if (this.manualKeys.size) await this.stop();
       this.following = undefined;
       this.lastError = null;
+      const before = this.snapshot;
       await this.hold((op === 'turn' ? 'TURN_' : '') + arg.toUpperCase(), duration);
-      this.tasks.start(words.join(' '), this.snapshot);
+      this.tasks.start(words.join(' '), this.snapshot, { before });
     } else if (op === 'attack' || op === 'block') {
       const action = combat(words);
       if (this.manualKeys.size) await this.stop();
       this.following = undefined;
       this.lastError = null;
+      const before = this.snapshot;
       await this.hold(action.key, action.duration, true);
-      this.tasks.start(words.join(' '), this.snapshot);
+      this.tasks.start(words.join(' '), this.snapshot, { before });
     } else if ((op === 'draw' || op === 'sheath') && words.length === 1) {
       const mode = this.snapshot.hero.weaponMode;
       if (mode === null) throw Error('Weapon mode unavailable');

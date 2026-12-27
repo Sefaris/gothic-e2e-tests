@@ -65,8 +65,12 @@ export function character<T extends Character>(actor: T): T {
 
 export function gameplay(state: GameState): GameState {
   const { hero } = state;
+  const characterScreenOpen = state.characterScreenOpen ?? null;
+  if (characterScreenOpen !== null && typeof characterScreenOpen !== 'boolean')
+    throw Error('Invalid character screen state');
   return {
     ...state,
+    characterScreenOpen,
     cameraDirection: direction(state.cameraDirection),
     hero: hero && {
       ...character(hero),

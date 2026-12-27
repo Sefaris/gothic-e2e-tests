@@ -5,6 +5,15 @@ import { type Combat, Shot } from './combat.ts';
 import { Navigation, type Outcome, type Driver } from './navigation.ts';
 import { entityId, type Entity, type Observation } from './perception.ts';
 import type { Operation } from './tasks.ts';
+import {
+  Conversation,
+  DialogStep,
+  matchesSpeaker,
+  parseDialogAction,
+  type Services,
+} from './plan-dialog.ts';
+import { ActionMotion, type CombatEvent, type Phase } from './combat-events.ts';
+import type { Dialog } from './perception.ts';
 
 type Condition = {
   hpBelow?: number;
@@ -15,6 +24,8 @@ type Condition = {
   dialog?: boolean;
   guild?: number;
   armor?: string;
+  phase?: { npc: string; is: Phase; animation?: string };
+  event?: { type: CombatEvent['type']; source?: string; target: string };
 };
 type Emergency = { when: Condition; retreat: string[] };
 type Step = {
@@ -26,6 +37,7 @@ type Step = {
   onFailure?: string[];
   allowPrivate?: boolean;
   within?: number;
+  requireAnimation?: boolean;
 };
 type Plan = { steps: Step[]; kevMs?: number; emergency?: Emergency };
 type Status = Outcome['status'] | 'cancelled' | 'running';
@@ -39,10 +51,13 @@ type Report = {
   endHp?: number;
   offsetMs: number;
   inputMs: number | null;
+  inputTick?: number;
   animationMs: number | null;
   effectMs: number | null;
   durationMs?: number;
   result?: object;
+  event?: CombatEvent;
+  phase?: object;
 };
 
 function fields(v: unknown, keys: string[]): asserts v is Record<string, unknown> {
@@ -56,9 +71,40 @@ function fields(v: unknown, keys: string[]): asserts v is Record<string, unknown
     throw Error('Invalid sequence fields. Allowed: ' + keys.join(', '));
 }
 function condition(c: unknown) {
-  fields(c, ['hpBelow', 'hpAtLeast', 'item', 'safe', 'danger', 'dialog', 'guild', 'armor']);
+  fields(c, [
+    'hpBelow',
+    'hpAtLeast',
+    'item',
+    'safe',
+    'danger',
+    'dialog',
+    'guild',
+    'armor',
+    'phase',
+    'event',
+  ]);
   for (const [k, v] of Object.entries(c)) {
-    if (k === 'item' || k === 'armor') identifier(v as string);
+    if (k === 'phase') {
+      fields(v, ['npc', 'is', 'animation']);
+      if (
+        typeof v.npc !== 'string' ||
+        !/^npc:[1-9]\d{0,9}$/.test(v.npc) ||
+        !['wind-up', 'active', 'recovery'].includes(String(v.is)) ||
+        typeof v.is !== 'string'
+      )
+        throw Error('Expected NPC and attack phase');
+      if (v.animation !== undefined) identifier(v.animation as string);
+    } else if (k === 'event') {
+      fields(v, ['type', 'source', 'target']);
+      if (
+        !['hit', 'miss', 'parry', 'dodge', 'stagger', 'contact'].includes(String(v.type)) ||
+        typeof v.type !== 'string'
+      )
+        throw Error('Expected combat event');
+      for (const actor of v.source === undefined ? [v.target] : [v.source, v.target])
+        if (typeof actor !== 'string' || !/^(hero|npc:[1-9]\d{0,9})$/.test(actor))
+          throw Error('Expected hero or NPC ID');
+    } else if (k === 'item' || k === 'armor') identifier(v as string);
     else if (['safe', 'danger', 'dialog'].includes(k)) {
       if (typeof v !== 'boolean') throw Error('Expected boolean for ' + k);
     } else bounded(v as number, 2147483647, 0);
@@ -76,7 +122,13 @@ function emergency(v: unknown) {
 }
 
 class Timed implements Operation {
-  readonly details = {};
+  private motion: ActionMotion | undefined;
+  get details() {
+    return this.motion?.details ?? {};
+  }
+  observe(state: GameState) {
+    this.motion?.observe(state);
+  }
   private start = 0;
   private readonly key: string;
   private readonly duration: number;
@@ -85,13 +137,17 @@ class Timed implements Operation {
     this.duration = ms;
   }
   async step(driver: Driver): Promise<Outcome | undefined> {
-    const { dialog, inventoryOpen, consoleOpen } = driver.state();
-    if (this.key && (dialog || inventoryOpen || consoleOpen))
+    const { dialog, inventoryOpen, consoleOpen, characterScreenOpen, menuOpen } = driver.state();
+    if (this.key && (dialog || inventoryOpen || consoleOpen || characterScreenOpen || menuOpen))
       return { status: 'blocked', reason: 'Gameplay interrupted' };
     if (!this.start) {
-      if (this.key) await driver.hold(this.key, /ATTACK|BLOCK/.test(this.key));
+      if (this.key) {
+        this.motion = new ActionMotion(this.key === 'BACK' ? 'backstep' : this.key, driver.state());
+        await driver.hold(this.key, /ATTACK|BLOCK/.test(this.key));
+      }
       this.start = performance.now();
     }
+    this.motion?.observe(driver.state());
     if (performance.now() - this.start >= this.duration)
       return { status: 'completed', reason: 'Duration elapsed' };
   }
@@ -124,7 +180,7 @@ class Pickup implements Operation {
   }
 }
 
-function operation(step: Step): Operation {
+function operation(step: Step, context?: Conversation, services?: Services): Operation {
   const { do: cmd, allowPrivate = false } = step;
   if (typeof cmd !== 'string' || cmd.length > 140 || typeof allowPrivate !== 'boolean')
     throw Error('Invalid sequence action');
@@ -134,6 +190,10 @@ function operation(step: Step): Operation {
     if (verb !== 'navigate' || arg !== 'waypoint') throw Error('within requires a waypoint');
     bounded(step.within, 600, 65);
   }
+  const dialog = parseDialogAction(words);
+  if (dialog) return new DialogStep(dialog, context, services);
+  if (verb === 'backstep' && words.length === 2)
+    return new Timed('BACK', bounded(Number(arg), 60000));
   if (verb === 'wait' && words.length === 2) return new Timed('', bounded(Number(arg), 60000));
   if (verb === 'move' && words.length === 3 && ['forward', 'back', 'left', 'right'].includes(arg))
     return new Timed(arg.toUpperCase(), bounded(Number(value), 60000));
@@ -178,6 +238,8 @@ export function parsePlan(source: string): Plan {
   if (plan.emergency !== undefined) emergency(plan.emergency);
   if (!Array.isArray(plan.steps) || plan.steps.length < 1 || plan.steps.length > 32)
     throw Error('Expected 1–32 steps');
+  let bound = false,
+    chosen = false;
   for (const s of plan.steps) {
     fields(s, [
       'do',
@@ -188,7 +250,15 @@ export function parsePlan(source: string): Plan {
       'onFailure',
       'allowPrivate',
       'within',
+      'requireAnimation',
     ]);
+    if (
+      s.requireAnimation !== undefined &&
+      (typeof s.requireAnimation !== 'boolean' ||
+        typeof s.do !== 'string' ||
+        !/^(attack|move|block|backstep) /i.test(s.do))
+    )
+      throw Error('requireAnimation needs a movement or combat input');
     if (s.start !== undefined) condition(s.start);
     if (s.until !== undefined) condition(s.until);
     if (s.onFailure !== undefined) waypoints(s.onFailure);
@@ -196,6 +266,17 @@ export function parsePlan(source: string): Plan {
     if (s.timeoutMs === undefined) s.timeoutMs = 30000;
     bounded(s.timeoutMs as number, 1_800_000);
     operation(s as Step);
+    const action = parseDialogAction((s.do as string).trim().toLowerCase().split(/\s+/));
+    if (action?.op === 'await') bound = true;
+    if (action?.op === 'load') {
+      bound = false;
+      chosen = false;
+    }
+    if (action?.op === 'choose') {
+      if (!bound) throw Error('Use await dialog before selecting a reply');
+      chosen = true;
+    }
+    if (action?.op === 'verify' && !chosen) throw Error('Use dialog choose before dialog verify');
   }
   return plan as Plan;
 }
@@ -212,6 +293,8 @@ const animations = (s: GameState) =>
 export class Sequence implements Operation {
   private readonly combat: Combat;
   private readonly world: string;
+  private readonly context = new Conversation();
+  private readonly services: Services | undefined;
   private readonly queuedAt: number;
   private readonly queueMs: number;
   private readonly plan: Plan;
@@ -225,7 +308,8 @@ export class Sequence implements Operation {
   private triggered: string | null = null;
   private done: Outcome | undefined;
   private duration: number | undefined;
-  constructor(plan: Plan, combat: Combat, world: string, queuedAt: number) {
+  constructor(plan: Plan, combat: Combat, world: string, queuedAt: number, services?: Services) {
+    this.services = services;
     this.plan = plan;
     this.steps = plan.steps;
     this.queuedAt = queuedAt;
@@ -266,7 +350,62 @@ export class Sequence implements Operation {
       }[];
       if (!inventory.some((s) => s.instance === identifier(c.item!) && s.amount > 0)) return false;
     }
+    if (c.phase || c.event) {
+      if (!this.services?.combatEvents)
+        throw Error('Update GothicTest.dll for attack windows and combat events');
+      if (
+        dialog ||
+        driver.state().inventoryOpen ||
+        driver.state().consoleOpen ||
+        driver.state().characterScreenOpen ||
+        driver.state().menuOpen
+      )
+        return false;
+      const view = await this.combat.sample(driver.request, true);
+      if (c.phase) {
+        const n = view.visible.find((n) => n.id === c.phase!.npc);
+        if (
+          !n ||
+          n.dead ||
+          n.phase !== c.phase.is ||
+          (c.phase.animation && n.animation?.toUpperCase() !== identifier(c.phase.animation))
+        )
+          return false;
+        if (this.current)
+          this.current.phase = {
+            npc: n.id,
+            tick: view.tick,
+            phase: n.phase,
+            source: n.phaseSource,
+            animation: n.animation,
+            frame: n.frame,
+          };
+      }
+      if (c.event) {
+        const after =
+          c === this.steps[this.index]?.start ? this.reports.at(-1)?.startTick : undefined;
+        const min = after ?? this.current?.inputTick ?? this.current?.startTick ?? view.tick;
+        const e = view.events.find(
+          (e) =>
+            e.tick > min &&
+            e.type === c.event!.type &&
+            e.target === c.event!.target &&
+            (!c.event!.source || e.source === c.event!.source),
+        );
+        if (!e) return false;
+        if (this.current) this.current.event = e;
+      }
+    }
     if (c.safe !== undefined || c.danger !== undefined) {
+      const current = driver.state();
+      if (
+        current.characterScreenOpen ||
+        current.menuOpen ||
+        current.consoleOpen ||
+        current.inventoryOpen ||
+        current.dialog
+      )
+        return false;
       const sample = await this.combat.sample(driver.request, true);
       if (
         (c.safe !== undefined && sample.safe !== c.safe) ||
@@ -335,22 +474,48 @@ export class Sequence implements Operation {
       else {
         if (!this.op) {
           if (s.start && !(await this.matches(s.start, driver))) return;
-          this.op = operation(s);
+          this.op = operation(s, this.context, this.services);
+          await this.services?.show(s.do);
         }
         const input = () => {
           if (report.inputMs === null) {
             report.inputMs = elapsed(this.since);
+            report.inputTick = driver.state().frame;
             this.firstAnimation = animations(driver.state());
           }
         };
         try {
+          if (this.op instanceof Timed) this.op.observe(driver.state());
           if (
             !this.done &&
+            (!s.until?.event || report.inputMs !== null || /^wait /i.test(s.do)) &&
             this.op instanceof Timed &&
             s.until &&
             (await this.matches(s.until, driver))
           )
             this.done = { status: 'completed', reason: 'Condition met' };
+          if (
+            !this.done &&
+            this.op instanceof Navigation &&
+            !this.op.target.interact &&
+            driver.state().dialog
+          ) {
+            const next = this.steps[this.index + 1];
+            const expected = next && parseDialogAction(next.do.trim().toLowerCase().split(/\s+/));
+            if (expected?.op === 'await') {
+              const d = (await driver.request('sense dialog')) as Dialog | null;
+              if (!d || !matchesSpeaker(expected.speaker, d))
+                return {
+                  status: 'blocked',
+                  reason: 'Unexpected dialogue partner during navigation',
+                };
+              this.context.bind(d);
+              this.done = {
+                status: 'completed',
+                reason: 'Expected dialogue interrupted navigation',
+              };
+            }
+          }
           if (!this.done)
             this.done = await this.op.step({
               ...driver,
@@ -370,7 +535,9 @@ export class Sequence implements Operation {
           if (
             report.inputMs !== null &&
             report.animationMs === null &&
-            animations(driver.state()) !== this.firstAnimation
+            (this.op instanceof Timed
+              ? 'animationTriggered' in this.op.details && this.op.details.animationTriggered
+              : animations(driver.state()) !== this.firstAnimation)
           )
             report.animationMs = elapsed(this.since) - report.inputMs;
           result = this.done;
@@ -385,6 +552,12 @@ export class Sequence implements Operation {
           result = { status: 'failed', reason: message(error) };
         }
       }
+      if (
+        result.status === 'completed' &&
+        s.requireAnimation &&
+        !(this.op?.details as { animationTriggered?: boolean })?.animationTriggered
+      )
+        result = { status: 'blocked', reason: 'Requested animation not observed' };
       if (result.status !== 'completed') {
         if (!this.triggered && s.onFailure) {
           await this.escape(s.onFailure, result.reason, driver);

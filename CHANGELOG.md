@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.19 — 2026-12-27
+
+Use [GothicTest 0.1.16](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.16) or later for command cards, combat events and passage scans.
+
+- Added `live --show-commands` for fading in-game action cards, including individual steps in local plans.
+- Added attack windows, combat events and animation confirmation. Plans can wait for an enemy phase or a hit on a particular target.
+- Added speaker-checked dialogue and checkpoint steps. Expected greetings can interrupt navigation. Fixed the ten-second server disconnect during long checkpoint requests and added `checkpoint status` with observed load results.
+- Fixed a Live session exit when opening the character screen during Combat Watch. NPC scans pause on the character screen and in the console, then resume automatically. The runner also handles the status screen rejection from GothicTest 0.1.15.
+- Live navigation now checks walking clearance and ground support, tries up to three measured detours and asks GothicTest to replan around blocked WayNet edges. A change in the observed door or gate state can reopen a route before the block expires.
+- Added `passage [distance]`, `route to NAME avoid=FROM:TO` and collision diagnostics in `action status`. These features require a bridge advertising `passages: true`. Older bridges use single rays with bounded turns.
+
 ## 0.1.18 — 2026-12-27
 
 The new Live commands require [GothicTest 0.1.15](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.15) or later.

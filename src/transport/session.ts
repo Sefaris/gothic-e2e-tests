@@ -12,6 +12,9 @@ export interface Session {
     gameActions: boolean;
     perception?: boolean;
     maneuvers?: boolean;
+    passages?: boolean;
+    combatEvents?: boolean;
+    commandCards?: boolean;
   };
   request: Request;
   close(): Promise<Shutdown | void>;

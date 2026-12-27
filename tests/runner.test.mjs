@@ -260,14 +260,17 @@ test('status and console keys are individual events and mode is independent of v
     (_, perform) => perform(),
   );
   const initial = await game.newGame();
+  state = { ...state, characterScreenOpen: true };
   for (const key of ['b', 'M', 'A', 'R', 'V', 'I', 'N']) await game.keyboard.press(key);
-  state = { game_testmode: 1, consoleOpen: false };
+  assert.equal(game.current.characterScreenOpen, true);
+  state = { game_testmode: 1, consoleOpen: false, characterScreenOpen: false };
   const enabled = await game.keyboard.press('B');
   state = { game_testmode: 1, consoleOpen: true };
   const visible = await game.keyboard.press('F2');
   assert.equal(initial.testMode, false);
   assert.equal(enabled.testMode, true);
   assert.equal(enabled.consoleOpen, false);
+  assert.equal(enabled.characterScreenOpen, false);
   assert.equal(visible.consoleOpen, true);
   assert.equal(visible.game_testmode, 1);
   assert.equal(await game.locator('game_testmode').value(), 1);
@@ -293,6 +296,9 @@ test('status and console keys are individual events and mode is independent of v
   state = {};
   const legacy = await game.state();
   assert.equal(legacy.game_testmode, null);
+  assert.equal(legacy.characterScreenOpen, null);
+  state = { characterScreenOpen: 1 };
+  await assert.rejects(game.state(), /Invalid character screen state/);
   assert.equal(legacy.testMode, null);
   assert.equal(legacy.consoleOpen, null);
   state = { game_testmode: '0' };

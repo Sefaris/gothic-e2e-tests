@@ -163,7 +163,7 @@ test('navigation drives input without teleporting and releases on arrival, stop 
   await control.tick();
   await send('stop');
   assert.equal((await send('navigation status ' + toNpc.actionId)).status, 'cancelled');
-  for (const angle of [0, 35, -35, 70, -70])
+  for (const angle of [0, 30, -30, 60, -60, 90, -90])
     replies.set('sense ray ' + angle + ' 95', { hit: false, floor: null });
   await send('navigate waypoint gate');
   await control.tick();

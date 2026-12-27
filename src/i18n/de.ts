@@ -167,6 +167,8 @@ export const de = {
   alphaLimitReached: 'Alpha-Limit erreicht',
   dexterity: 'Geschicklichkeit',
   testMode: 'Testmodus',
+  menuOpen: 'Menü geöffnet',
+  characterScreenOpen: 'Charakterbildschirm geöffnet',
   consoleOpen: 'Konsole sichtbar',
   open: 'Offen',
   shut: 'Geschlossen',

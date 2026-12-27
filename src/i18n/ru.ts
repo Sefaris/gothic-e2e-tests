@@ -166,6 +166,8 @@ export const ru = {
   alphaLimitReached: 'Лимит альфа-полигонов достигнут',
   dexterity: 'Ловкость',
   testMode: 'Тестовый режим',
+  menuOpen: 'Меню открыто',
+  characterScreenOpen: 'Открыто окно персонажа',
   consoleOpen: 'Консоль открыта',
   open: 'Открыт',
   shut: 'Закрыт',

@@ -1,8 +1,9 @@
+import type { Motion, CombatEvent } from './combat-events.ts';
 import type { GameState, Request } from '../api/types.ts';
 import { bounded, identifier } from '../api/arguments.ts';
 
 export type Position = [number, number, number];
-export interface Entity {
+export interface Entity extends Partial<Motion> {
   id: string;
   type: string;
   name: string;
@@ -34,7 +35,8 @@ export interface Observation {
   tick: number;
   actionId: string | null;
   world: string;
-  hero: { pos: Position; hp: number; heading: number; weaponMode: number };
+  hero: Partial<Motion> & { pos: Position; hp: number; heading: number; weaponMode: number };
+  events?: CombatEvent[];
   focus: string | null;
   nearby: Entity[];
   blocked: { forward: boolean; left: boolean; right: boolean };

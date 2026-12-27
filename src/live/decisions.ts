@@ -38,9 +38,16 @@ function effects(before: Baseline, after: Baseline) {
 export class Decisions {
   private baseline: { choice: Dialog['options'][number]; before: Baseline } | undefined;
   private readonly slots = new Map<number, Baseline>();
-  async choose(value: string, snapshot: string | undefined, state: GameState, request: Request) {
+  async choose(
+    value: string,
+    snapshot: string | undefined,
+    state: GameState,
+    request: Request,
+    speaker?: string,
+  ) {
     const dialog = (await request('sense dialog')) as Dialog | null;
     if (!dialog || dialog.phase !== 'choice') throw Error('No active dialogue choice');
+    if (speaker && dialog.npc !== speaker) throw Error('Dialogue partner changed');
     if (
       snapshot !== undefined &&
       (!/^snapshot=\d+$/.test(snapshot) || snapshot !== 'snapshot=' + dialog.snapshot)
@@ -60,6 +67,7 @@ export class Decisions {
     // The engine rechecks the ID against its current view immediately before Enter.
     await request('sense choose ' + choice.id);
     this.baseline = { choice, before };
+    return choice;
   }
   async verify(state: GameState, request: Request) {
     if (!this.baseline) throw Error('No previous Live decision');
@@ -79,10 +87,28 @@ export class Decisions {
     frame: (command: string) => Promise<void>,
   ) {
     if (op === 'save') {
+      const current = state();
+      if (
+        current.characterScreenOpen ||
+        current.menuOpen ||
+        current.dialog ||
+        current.inventoryOpen ||
+        current.consoleOpen ||
+        current.hero.hp <= 0
+      )
+        throw Error('Checkpoint save requires a living hero outside menus and dialogue');
       await frame('sense checkpoint ' + slot);
       const saved = await capture(state(), request);
       this.slots.set(slot, saved);
-      return { slot, saved: true, guild: saved.guild, xp: saved.xp, world: saved.world };
+      return {
+        slot,
+        saved: true,
+        guild: saved.guild,
+        xp: saved.xp,
+        hp: saved.hp,
+        world: saved.world,
+        frame: state().frame,
+      };
     }
     const saved = this.slots.get(slot);
     if (!saved) throw Error('Expected a checkpoint created by this Live session');
@@ -95,11 +121,27 @@ export class Decisions {
       distance <= 150 &&
       loaded.world === saved.world &&
       loaded.level === saved.level &&
+      loaded.hp === saved.hp &&
       loaded.guild === saved.guild &&
       !delta.xpDelta &&
       loaded.armor === saved.armor &&
       !delta.journal.length &&
       loaded.journal.length === saved.journal.length;
-    return { slot, restored, distance, hpDelta: loaded.hp - saved.hp, ...delta };
+    const { journal: topics, ...actual } = loaded;
+    return {
+      slot,
+      restored,
+      distance,
+      hpDelta: loaded.hp - saved.hp,
+      ...delta,
+      actual: {
+        ...actual,
+        topics: topics.length,
+        frame: state().frame,
+        bodyState: state().hero.bodyState,
+        animations: state().hero.animations.map((a) => a.name),
+        weaponMode: state().hero.weaponMode,
+      },
+    };
   }
 }

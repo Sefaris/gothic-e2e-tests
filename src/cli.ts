@@ -24,19 +24,20 @@ function usage(t: ReturnType<typeof messages>) {
   return `gothic-test init [--no-install]
 gothic-test install-skill
 gothic-test update-agent [--check]
-gothic-test live <name> [--slot N | --new-game] [--sync VAR1,VAR2] [--headless | --headed]
+gothic-test live <name> [--slot N | --new-game] [--sync VAR1,VAR2] [--show-commands] [--headless | --headed]
 gothic-test sessions
 gothic-test attach <name>
 gothic-test send <name> get_state|move forward 2000|turn left 250|interact|follow NAME|compare NAME|stop|quit
 gothic-test send <name> draw|sheath|weapon|jump|sneak|inventory|attack [forward|left|right] [ms]|block [ms]
 gothic-test send <name> observe [radius=1500 fov=120 limit=20] | observe subscribe [rate=5]
 gothic-test send <name> nearby npc|items|mobs [radius] | inspect ID | raycast direction=forward distance=500
-gothic-test send <name> waypoints nearby RADIUS | waypoints find TEXT | route to NAME
+gothic-test send <name> waypoints nearby RADIUS | waypoints find TEXT | route to NAME [avoid=FROM:TO]
 gothic-test send <name> navigate waypoint NAME | navigate entity ID | navigation status | action status ID
 gothic-test send <name> sequence [--wait] @plan.json | cancel ID
+gothic-test send <name> passage [distance]
 gothic-test send <name> combat state|off | combat retreat WP... | escape WP... | follow npc:ID [distance]
 gothic-test send <name> access state | ranged shoot npc:ID | ranged state npc:ID
-gothic-test send <name> dialog choose SCRIPT snapshot=N | dialog verify | checkpoint save|load N
+gothic-test send <name> dialog choose SCRIPT snapshot=N | dialog verify | checkpoint save|load N | checkpoint status
 gothic-test send <name> actions | interact ID | dialog state | dialog choose ID | dialog skip [all]
 gothic-test send <name> inventory list | item pick ID | item use|equip INSTANCE | journal active | trade stock
 gothic-test send <name> quest_state | flag get SYMBOL | flags get SYMBOL1 SYMBOL2
@@ -128,6 +129,7 @@ export async function runCli(
     options: {
       check: { type: 'boolean' },
       'new-game': { type: 'boolean' },
+      'show-commands': { type: 'boolean' },
       sync: { type: 'string' },
       live: { type: 'boolean' },
       'no-install': { type: 'boolean' },
@@ -205,7 +207,8 @@ export async function runCli(
     (values.check && command !== 'install-bridge' && command !== 'update-agent') ||
     (command === 'live' &&
       (!positionals.length || ui || (values['new-game'] && values.slot !== undefined))) ||
-    (command !== 'live' && (values['new-game'] || values.sync !== undefined)) ||
+    (command !== 'live' &&
+      (values['new-game'] || values['show-commands'] || values.sync !== undefined)) ||
     (values.live && (command !== 'studio' || positionals.length > 0)) ||
     (values['skip-dialogs'] && values['full-dialogs']) ||
     (values.dx11 && (values['no-dx11'] || values['alt-renderer'] || values.renderer)) ||
@@ -301,6 +304,7 @@ export async function runCli(
       await liveServer(input, {
         ...options,
         newGame: !!values['new-game'],
+        showCommands: !!values['show-commands'],
         sync: values.sync ?? '',
         minidump: !!values.minidump,
       });

@@ -4,6 +4,18 @@ A spec registers tests synchronously. Each selected file owns a suite. Commands 
 
 ## Control a live session
 
+### Show commands in gameplay footage
+
+Use runner 0.1.19 with [GothicTest 0.1.16](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.16) or later for command cards, combat events, dialogue plans and passage scans. Start Live in one terminal and send actions from another.
+
+```sh
+gothic-test live bot --slot 1 --headed --show-commands
+gothic-test send bot draw
+gothic-test send bot attack forward 280
+```
+
+With a bridge reporting `commandCards: true`, the optional Live flag shows up to four numbered cards in the game. Each card slides in, stays briefly and fades out within 3.2 seconds. Movement, combat, keyboard and interaction commands appear individually. A sequence displays its steps as they start. State polls, JSON plans, console typing and file paths stay off the overlay. Cards are part of the rendered image, including screenshots and video captured from it. Leave the flag out for a clean image. Check `action status` to verify the result of an action.
+
 ### Local plans and combat
 
 Use runner 0.1.18 with [GothicTest 0.1.15](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.15) or later. Check the session name, PID and `maneuvers: true` first. In Studio Live or `attach`, send `sequence` followed by a single JSON object on one line. The owner validates the complete plan before starting. The CLI can also read a file on the **client** and wait for one final JSON report.
@@ -95,6 +107,56 @@ For low latency keep `attach` running. It prints the game identity, reads one co
 | `shot`                                                                                        | Save a PNG under the configured output directory and return its path. Requires screenshots enabled.                                                                                                                               |
 | `stop` / `quit`                                                                               | Cancel movement and release all held keys and buttons / close the session.                                                                                                                                                        |
 
+### React to an attack
+
+When `combatEvents: true`, use `inspect npc:4`, `observe fov=360` or `combat state` for current animations, `frame`, `frameCount`, `animations[].isFadingOut`, `target`, `targetDistance` and distance from the hero. An attack has a `phase` of `wind-up`, `active` or `recovery`. Other animations may have no phase. `phaseSource` is `combo` for matching native markers and `estimated` for an approximate 40–65% window. Short attacks may progress between samples.
+
+Use `combat state` before an encounter to track recent events. Each has a tick, Unix timestamp in ms, source, target, HP before and after and evidence. The bridge records damage as `hit` when HP drops, `contact` for a damage callback without a drop, `stagger` for a stumble and `parry` when the engine plays parry effects with one identifiable defender. An unknown source stays null. The watch can also detect a stagger from animation. `miss` and `dodge` are inferences from a continuously observed melee swing through recovery without contact. A dodge also needs a visible evasion animation. Do not treat either inference as proof. Combat events are bounded and reset on load. The watch pauses while menus, inventory, dialogue or console own input.
+
+Replace `npc:4` with the current visible enemy ID, draw a melee weapon and face the target first. The example runs locally and permits a second swing only after a fresh hit by the hero on that enemy.
+
+```json
+{
+  "steps": [
+    {
+      "do": "backstep 170",
+      "start": { "phase": { "npc": "npc:4", "is": "wind-up" } },
+      "timeoutMs": 6000
+    },
+    {
+      "do": "attack 240",
+      "requireAnimation": true,
+      "until": { "event": { "type": "hit", "source": "hero", "target": "npc:4" } },
+      "timeoutMs": 1600
+    },
+    { "do": "attack 240", "requireAnimation": true }
+  ]
+}
+```
+
+Use an optional `animation` name inside `phase` to restrict the move. An `until.event` on an attack must occur after its input. A `start.event` can observe the preceding step. Check `animationTriggered`, `animationTick` and the positions before and after a timed movement, attack or block in `action status` or a sequence step's `result`. Animation detection requires a matching channel to start or restart. Fading channels do not count. A failed `requireAnimation` blocks the plan.
+
+### Handle an automatic conversation
+
+```json
+{
+  "steps": [
+    { "do": "checkpoint save 12" },
+    { "do": "navigate waypoint TOWN" },
+    { "do": "await dialog NPC_INSTANCE" },
+    { "do": "skip all" },
+    { "do": "await dialog NPC_INSTANCE DIA_REPORT_INFO" },
+    { "do": "dialog choose DIA_REPORT_INFO" },
+    { "do": "skip all" },
+    { "do": "dialog verify" }
+  ]
+}
+```
+
+Replace the example names and pick an empty regular slot on a disposable copy. An expected greeting can end navigation early when its very next step is `await dialog`. Specify the NPC by instance or current `npc:ID`. With a script argument, the wait requires exactly one matching option. A choice is bound to the observed speaker and snapshot and can additionally require `snapshot=N`. A changed speaker, stale choice or ambiguous script prevents Enter. `skip all` stops at a choice, trade or the end of dialogue. `dialog verify` reports observed effects and does not assume a reward was granted.
+
+`checkpoint load 12` is also a plan step. Load only a checkpoint made by this session. Check `restored` and `actual` for the observed world, position, HP, XP, equipment, body state and animations. A difference in HP now fails verification. Reacquire entity IDs after loading. While a save or load is in progress or after a client disconnects, query `checkpoint status` on the same live session before considering a retry. A pending status does not establish restoration.
+
 ### Co-op observations
 
 MultiProcess allows simultaneous processes. The mod must establish the multiplayer connection. Add `--sync COOP_CONNECTED,COOP_SEQUENCE` on both launches only if your mod exposes those scalar Daedalus integers. Studio takes the same comma-separated names. The runner samples up to eight globals at roughly 250 ms intervals. Inspect `sync` and `syncAt` on each snapshot. With no counters, `sync` is null. A comparison reports `syncDifferences: null` if no symbols overlap. An empty list means the shared values matched at their sample times. Check timestamps, compare relevant game state and capture both views before concluding that replication works.
@@ -137,6 +199,22 @@ Coordinates use [x, y, z] with y up. About 100 units equal one metre. Bearing is
 Visibility does not guarantee a walkable path. The local controller checks the route, probes obstacles and floor height, turns and presses forward at up to 20 Hz. It tries short detours and reports a reason if progress stops. It never teleports, unlocks a door or creates an item. Sheathe weapons and close other interfaces before interacting.
 
 Long actions return an `actionId`. Use `action status ID` for one action or `navigation status` for the latest. Check `status` for `running`, `completed`, `blocked`, `cancelled` or `failed`. Navigation reports the current waypoint, remaining horizontal distance and reason for stopping. The last 64 finished actions are retained. A replacement goal cancels the previous one. `stop` interrupts the controller and releases input. Losing the controlling `attach` connection cancels that client's ongoing action. Single commands sent via `send` or Studio continue after the reply.
+
+### Check a passage and reroute
+
+Check for `passages: true` in the Live session. Older DLLs keep single-ray navigation. Both examples below are read-only. Substitute actual waypoint names from the current route.
+
+```text
+passage 300
+route to DESTINATION
+route to DESTINATION avoid=FROM:TO
+```
+
+`passage` looks ahead 150 units by default (range 1–1500) and checks 145 units to either side at 30°, 60° and 90°. The bridge samples the centre and both sides of the hero at three heights, with a ground check every 32 units or less. Scans distinguish walls, doors, closed movers such as grates, NPCs, occupied VOBs, steps, steep slopes, cliffs and known private entrances. A clear sample does not guarantee passage. Door `canInteract` describes current focus and readiness. It can be null when a script would have to decide. No door opens automatically. `allowPrivate` on a sequence step only permits approaching a known owned room. It grants no permissions.
+
+`navigate` checks the next segment up to 1500 units ahead, then checks again as the hero walks. If progress stops or an obstacle is close, it tries at most three distinct clear headings, up to 75 units or 360 ms each. A locked door, closed gate or detected private entry stops the approach immediately. The controller excludes the failed WayNet edge in both directions and runs A* from the previous point, walking back if necessary. It keeps up to six exclusions for 30 seconds (3.5 seconds for NPCs), checks doors and movers again when planning, and clears exclusions on load or world change. A preview with `avoid` excludes one additional edge on the current route for that query only.
+
+Check `action status ID` for `navigation.edge`, `position`, `obstacle`, `collision`, `distanceToGoal`, `availableDirections`, `attempts` and `alternativeRoute`. Coordinates and distances refer to the observation. A missing floor reports the unsupported sample. A stall without a measured contact has a null collision. `diversions` records the alternatives taken. If no path is found, the controller returns `blocked` with a null alternative. It also stops after four replans per action or when the blocked approach is outside the graph. Use the report to choose another goal or decide on a normal interaction.
 
 ### Read story state in Live
 
@@ -630,6 +708,8 @@ Use `gotoWaypoint`, `gotoPosition`, `walkTo`, `advance`, `waitUntil` and `keyboa
 Studio runs the selected tests in sequence. Debug pauses before the first step. Click a line number to toggle a breakpoint. Use F10 to step and F8 to resume. The gamepad runs one test in a visible window and hands it to the player after successful teardown. Taking control at a breakpoint stops the test without running its remaining steps or per-test teardown. The game is never saved automatically.
 
 ### Test the character screen
+
+The updated bridge reports `characterScreenOpen` in gameplay snapshots. Older bridges return no flag and the runner exposes null. In Live, `combat state` enables Combat Watch. Check `get_state.combatWatch` for `active`, `paused` or `off`. Opening the character screen or console suspends background scans. Closing it resumes them automatically. A manual `combat state` while paused reports `paused: true`, the reason and `safe: null`. Use `combat off` to disable the watch even after closing the screen.
 
 Use runner 0.1.13 with GothicTest 0.1.10 or later. Start with an idle hero and check the profile's character screen binding (usually B or C). Send each letter separately so Gothic can evaluate the code when you close the screen.
 
