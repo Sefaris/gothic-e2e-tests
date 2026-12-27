@@ -13,6 +13,13 @@ import {
   type Services,
 } from './plan-dialog.ts';
 import { ActionMotion, type CombatEvent, type Phase } from './combat-events.ts';
+import {
+  checkEvent,
+  matchesEvent,
+  interruption,
+  type EventFilter,
+  type Interrupt,
+} from './plan-combat.ts';
 import type { Dialog } from './perception.ts';
 
 type Condition = {
@@ -24,8 +31,8 @@ type Condition = {
   dialog?: boolean;
   guild?: number;
   armor?: string;
-  phase?: { npc: string; is: Phase; animation?: string };
-  event?: { type: CombatEvent['type']; source?: string; target: string };
+  phase?: { npc: string; is: Phase; animation?: string; attackId?: number };
+  event?: EventFilter;
 };
 type Emergency = { when: Condition; retreat: string[] };
 type Step = {
@@ -38,8 +45,9 @@ type Step = {
   allowPrivate?: boolean;
   within?: number;
   requireAnimation?: boolean;
+  interruptOn?: Interrupt[];
 };
-type Plan = { steps: Step[]; kevMs?: number; emergency?: Emergency };
+type Plan = { steps: Step[]; interruptOn?: Interrupt[]; kevMs?: number; emergency?: Emergency };
 type Status = Outcome['status'] | 'cancelled' | 'running';
 type Report = {
   do: string;
@@ -70,6 +78,24 @@ function fields(v: unknown, keys: string[]): asserts v is Record<string, unknown
   )
     throw Error('Invalid sequence fields. Allowed: ' + keys.join(', '));
 }
+function interrupts(v: unknown) {
+  if (!Array.isArray(v) || !v.length || v.length > 8)
+    throw Error('Expected 1–8 interruptOn triggers');
+  for (const f of v) {
+    if (f === 'hit' || f === 'stagger') continue;
+    if (f?.type === 'attack') {
+      fields(f, ['type', 'source', 'afterAttackId']);
+      if (typeof f.source !== 'string' || !/^npc:[1-9]\d{0,9}$/.test(f.source))
+        throw Error('Expected incoming NPC ID');
+      bounded(f.afterAttackId as number, 0xffffffff);
+    } else {
+      fields(f, ['type', 'target', 'source', 'attackId']);
+      if (f.type !== 'hit' && f.type !== 'stagger') throw Error('Expected hit or stagger');
+      checkEvent(f);
+    }
+  }
+}
+
 function condition(c: unknown) {
   fields(c, [
     'hpBelow',
@@ -85,7 +111,8 @@ function condition(c: unknown) {
   ]);
   for (const [k, v] of Object.entries(c)) {
     if (k === 'phase') {
-      fields(v, ['npc', 'is', 'animation']);
+      fields(v, ['npc', 'is', 'animation', 'attackId']);
+      if (v.attackId !== undefined) bounded(v.attackId as number, 0xffffffff);
       if (
         typeof v.npc !== 'string' ||
         !/^npc:[1-9]\d{0,9}$/.test(v.npc) ||
@@ -95,15 +122,8 @@ function condition(c: unknown) {
         throw Error('Expected NPC and attack phase');
       if (v.animation !== undefined) identifier(v.animation as string);
     } else if (k === 'event') {
-      fields(v, ['type', 'source', 'target']);
-      if (
-        !['hit', 'miss', 'parry', 'dodge', 'stagger', 'contact'].includes(String(v.type)) ||
-        typeof v.type !== 'string'
-      )
-        throw Error('Expected combat event');
-      for (const actor of v.source === undefined ? [v.target] : [v.source, v.target])
-        if (typeof actor !== 'string' || !/^(hero|npc:[1-9]\d{0,9})$/.test(actor))
-          throw Error('Expected hero or NPC ID');
+      fields(v, ['type', 'source', 'target', 'attackId']);
+      checkEvent(v);
     } else if (k === 'item' || k === 'armor') identifier(v as string);
     else if (['safe', 'danger', 'dialog'].includes(k)) {
       if (typeof v !== 'boolean') throw Error('Expected boolean for ' + k);
@@ -233,7 +253,8 @@ export function retreat(route: string[]): Plan {
 export function parsePlan(source: string): Plan {
   if (source.length > 16384) throw Error('Sequence too long');
   const plan: unknown = JSON.parse(source);
-  fields(plan, ['steps', 'kevMs', 'emergency']);
+  fields(plan, ['steps', 'kevMs', 'emergency', 'interruptOn']);
+  if (plan.interruptOn !== undefined) interrupts(plan.interruptOn);
   if (plan.kevMs !== undefined) bounded(plan.kevMs as number, 3600000, 0);
   if (plan.emergency !== undefined) emergency(plan.emergency);
   if (!Array.isArray(plan.steps) || plan.steps.length < 1 || plan.steps.length > 32)
@@ -251,7 +272,9 @@ export function parsePlan(source: string): Plan {
       'allowPrivate',
       'within',
       'requireAnimation',
+      'interruptOn',
     ]);
+    if (s.interruptOn !== undefined) interrupts(s.interruptOn);
     if (
       s.requireAnimation !== undefined &&
       (typeof s.requireAnimation !== 'boolean' ||
@@ -281,6 +304,21 @@ export function parsePlan(source: string): Plan {
   return plan as Plan;
 }
 
+export function checkPlanCombat(plan: Plan, info: { combatEvents?: boolean; attackIds?: boolean }) {
+  for (const s of plan.steps) {
+    const conditions = [s.start, s.until, s.emergency?.when, plan.emergency?.when];
+    const triggers = [...(plan.interruptOn ?? []), ...(s.interruptOn ?? [])];
+    if (!info.combatEvents && (triggers.length || conditions.some((c) => c?.event || c?.phase)))
+      throw Error('Update GothicTest.dll for attack windows and combat events');
+    if (
+      !info.attackIds &&
+      (conditions.some((c) => c?.phase?.attackId || c?.event?.attackId) ||
+        triggers.some((f) => typeof f !== 'string' && (f.type === 'attack' || f.attackId)))
+    )
+      throw Error('Update GothicTest.dll for attack IDs');
+  }
+}
+
 const elapsed = (from: number) => Math.round(performance.now() - from);
 const animations = (s: GameState) =>
   s.hero.animations
@@ -308,7 +346,11 @@ export class Sequence implements Operation {
   private triggered: string | null = null;
   private done: Outcome | undefined;
   private duration: number | undefined;
+  private planTick: number;
+  private stepTick: number;
+  private interrupted: ReturnType<typeof interruption>;
   constructor(plan: Plan, combat: Combat, world: string, queuedAt: number, services?: Services) {
+    this.planTick = this.stepTick = services?.acceptedTick ?? 0;
     this.services = services;
     this.plan = plan;
     this.steps = plan.steps;
@@ -324,6 +366,7 @@ export class Sequence implements Operation {
         total: this.steps.length,
         originalSteps: this.plan.steps.length,
         emergency: this.triggered,
+        interruption: this.interrupted ?? null,
         kevMs: this.plan.kevMs ?? null,
         queueMs: this.queueMs,
         elapsedMs: this.duration ?? elapsed(this.queuedAt),
@@ -332,6 +375,29 @@ export class Sequence implements Operation {
       },
       ...this.op?.details,
     };
+  }
+  private async scan(driver: Driver) {
+    const s = driver.state();
+    if (
+      s.dialog ||
+      s.trade ||
+      s.inventoryOpen ||
+      s.consoleOpen ||
+      s.characterScreenOpen ||
+      s.menuOpen
+    )
+      return;
+    return this.combat.sample(driver.request, true, s.frame);
+  }
+  private async interrupt(s: Step, driver: Driver): Promise<Outcome | undefined> {
+    if (this.triggered || (!s.interruptOn && !this.plan.interruptOn)) return;
+    const view = await this.scan(driver);
+    if (!view) return;
+    this.interrupted =
+      interruption(view, this.plan.interruptOn, this.planTick) ??
+      interruption(view, s.interruptOn, this.stepTick);
+    if (this.interrupted)
+      return { status: 'interrupted', reason: 'Combat interruption: ' + this.interrupted.type };
   }
   private async matches(c: Condition, driver: Driver) {
     const { hero, dialog } = driver.state();
@@ -353,21 +419,15 @@ export class Sequence implements Operation {
     if (c.phase || c.event) {
       if (!this.services?.combatEvents)
         throw Error('Update GothicTest.dll for attack windows and combat events');
-      if (
-        dialog ||
-        driver.state().inventoryOpen ||
-        driver.state().consoleOpen ||
-        driver.state().characterScreenOpen ||
-        driver.state().menuOpen
-      )
-        return false;
-      const view = await this.combat.sample(driver.request, true);
+      const view = await this.scan(driver);
+      if (!view) return false;
       if (c.phase) {
         const n = view.visible.find((n) => n.id === c.phase!.npc);
         if (
           !n ||
           n.dead ||
           n.phase !== c.phase.is ||
+          (c.phase.attackId !== undefined && n.attackId !== c.phase.attackId) ||
           (c.phase.animation && n.animation?.toUpperCase() !== identifier(c.phase.animation))
         )
           return false;
@@ -376,6 +436,9 @@ export class Sequence implements Operation {
             npc: n.id,
             tick: view.tick,
             phase: n.phase,
+            attackId: n.attackId,
+            hitFrame: n.hitFrame,
+            comboIndex: n.comboIndex,
             source: n.phaseSource,
             animation: n.animation,
             frame: n.frame,
@@ -385,28 +448,14 @@ export class Sequence implements Operation {
         const after =
           c === this.steps[this.index]?.start ? this.reports.at(-1)?.startTick : undefined;
         const min = after ?? this.current?.inputTick ?? this.current?.startTick ?? view.tick;
-        const e = view.events.find(
-          (e) =>
-            e.tick > min &&
-            e.type === c.event!.type &&
-            e.target === c.event!.target &&
-            (!c.event!.source || e.source === c.event!.source),
-        );
+        const e = view.events.find((e) => e.tick > min && matchesEvent(e, c.event!));
         if (!e) return false;
         if (this.current) this.current.event = e;
       }
     }
     if (c.safe !== undefined || c.danger !== undefined) {
-      const current = driver.state();
-      if (
-        current.characterScreenOpen ||
-        current.menuOpen ||
-        current.consoleOpen ||
-        current.inventoryOpen ||
-        current.dialog
-      )
-        return false;
-      const sample = await this.combat.sample(driver.request, true);
+      const sample = await this.scan(driver);
+      if (!sample) return false;
       if (
         (c.safe !== undefined && sample.safe !== c.safe) ||
         (c.danger !== undefined && !!sample.danger.length !== c.danger)
@@ -468,6 +517,8 @@ export class Sequence implements Operation {
         await this.escape(alarm.retreat, 'Emergency condition met', driver);
         continue;
       }
+      const stopped = await this.interrupt(s, driver);
+      if (stopped) return stopped;
       let result: Outcome | undefined;
       if (elapsed(this.since) >= s.timeoutMs)
         result = { status: 'failed', reason: 'Step timed out' };
@@ -516,6 +567,7 @@ export class Sequence implements Operation {
               };
             }
           }
+          const before = driver.state().frame;
           if (!this.done)
             this.done = await this.op.step({
               ...driver,
@@ -540,6 +592,12 @@ export class Sequence implements Operation {
               : animations(driver.state()) !== this.firstAnimation)
           )
             report.animationMs = elapsed(this.since) - report.inputMs;
+          if (this.done?.status === 'completed' && /^checkpoint\s+load\s/i.test(s.do.trim()))
+            this.planTick = this.stepTick = driver.state().frame;
+          else if (driver.state().frame !== before) {
+            const stop = await this.interrupt(s, driver);
+            if (stop) return stop;
+          }
           result = this.done;
           if (!result) return;
           if (result.status === 'completed' && s.until && !(await this.matches(s.until, driver))) {
@@ -572,6 +630,7 @@ export class Sequence implements Operation {
           ? { status: 'blocked', reason: 'Emergency retreat completed' }
           : { status: 'completed', reason: 'Sequence completed' };
       this.index++;
+      this.stepTick = driver.state().frame;
       if (
         !s.do.startsWith('navigate ') ||
         !this.steps[this.index]!.do.startsWith('navigate ') ||

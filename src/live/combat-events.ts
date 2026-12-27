@@ -9,6 +9,9 @@ export interface Motion {
   frame: number | null;
   frameCount: number | null;
   phase: Phase | null;
+  attackId?: number | null;
+  hitFrame?: number | null;
+  comboIndex?: number | null;
   phaseSource: 'combo' | 'estimated' | null;
   staggered: boolean;
   target?: string | null;
@@ -16,6 +19,7 @@ export interface Motion {
 }
 export interface CombatEvent {
   id: number | string;
+  attackId?: number | null;
   tick: number;
   timestamp: number;
   type: 'hit' | 'contact' | 'parry' | 'stagger' | 'miss' | 'dodge';
@@ -30,9 +34,10 @@ function playing(actor: Partial<Motion>, name: RegExp) {
   return actor.animations?.some((a) => !a.isFadingOut && name.test(a.name));
 }
 function stagger(actor: Partial<Motion>) {
-  return actor.staggered || playing(actor, /STUMBLE|STAGGER/);
+  return actor.staggered || playing(actor, /STUMBLE|STAGGER|GOTHIT/);
 }
 type Swing = {
+  attackId: number | null;
   start: number;
   target: string;
   hp: number;
@@ -71,10 +76,12 @@ export class CombatEvents {
       target: string,
       hpBefore: number,
       hpAfter: number,
+      attackId: number | null = null,
     ) => {
       this.derived.push({
         id: 'observed:' + view.tick + ':' + type + ':' + source + ':' + target,
         timestamp: now,
+        attackId,
         tick: view.tick,
         type,
         source,
@@ -96,6 +103,7 @@ export class CombatEvents {
             id,
             hit.at(-1)?.hpBefore ?? prev.hp ?? m.hp,
             m.hp,
+            hit.length === 1 ? hit[0]!.attackId : null,
           );
       }
       const target = id === 'hero' ? view.focus : m.target;
@@ -104,6 +112,7 @@ export class CombatEvents {
       if (ongoing) {
         const defender = actors.get(ongoing.target);
         if (
+          ongoing.attackId !== (m.attackId ?? null) ||
           !defender ||
           !m.hp ||
           !defender.hp ||
@@ -115,7 +124,14 @@ export class CombatEvents {
           this.swings.delete(id);
         } else if (m.phase === 'recovery' && ongoing.name === m.animation) {
           if (ongoing.active)
-            emit(ongoing.evading ? 'dodge' : 'miss', id, ongoing.target, ongoing.hp, defender.hp);
+            emit(
+              ongoing.evading ? 'dodge' : 'miss',
+              id,
+              ongoing.target,
+              ongoing.hp,
+              defender.hp,
+              ongoing.attackId,
+            );
           this.swings.delete(id);
         } else if (!m.phase || m.animation !== ongoing.name || target !== ongoing.target)
           this.swings.delete(id);
@@ -125,8 +141,15 @@ export class CombatEvents {
         }
       }
       if (
-        view.events &&
         m.phase === 'wind-up' &&
+        (prev?.phase !== 'wind-up' ||
+          prev.animation !== m.animation ||
+          prev.attackId !== m.attackId) &&
+        !events.some(
+          (e) =>
+            e.source === id &&
+            (e.tick === view.tick || (m.attackId != null && e.attackId === m.attackId)),
+        ) &&
         target &&
         victim?.hp &&
         !this.swings.has(id) &&
@@ -134,6 +157,7 @@ export class CombatEvents {
       )
         this.swings.set(id, {
           start: view.tick,
+          attackId: m.attackId ?? null,
           target,
           hp: victim.hp,
           evading: false,

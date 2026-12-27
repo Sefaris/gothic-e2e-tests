@@ -34,7 +34,8 @@ export class Combat {
     this.events.reset();
     this.cached = undefined;
   }
-  async sample(request: Request, fresh = false) {
+  async sample(request: Request, fresh = false, tick?: number) {
+    if (tick !== undefined && this.cached?.tick === tick) return this.cached;
     if (
       !fresh &&
       this.cached &&

@@ -19,7 +19,10 @@ export type Destination = {
   distance?: number;
   allowPrivate?: boolean;
 };
-export type Outcome = { status: 'completed' | 'blocked' | 'failed'; reason: string };
+export type Outcome = {
+  status: 'completed' | 'blocked' | 'failed' | 'interrupted';
+  reason: string;
+};
 export type Driver = {
   routes?: RouteMemory;
   state: () => GameState;

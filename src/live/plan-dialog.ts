@@ -12,6 +12,7 @@ export interface Services {
   ) => Promise<{ saved?: boolean; restored?: boolean }>;
   frame: (command: string) => Promise<void>;
   combatEvents: boolean;
+  acceptedTick: number;
   show: (step: string) => Promise<void>;
 }
 type Action =

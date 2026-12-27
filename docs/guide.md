@@ -111,6 +111,8 @@ For low latency keep `attach` running. It prints the game identity, reads one co
 
 When `combatEvents: true`, use `inspect npc:4`, `observe fov=360` or `combat state` for current animations, `frame`, `frameCount`, `animations[].isFadingOut`, `target`, `targetDistance` and distance from the hero. An attack has a `phase` of `wind-up`, `active` or `recovery`. Other animations may have no phase. `phaseSource` is `combo` for matching native markers and `estimated` for an approximate 40–65% window. Short attacks may progress between samples.
 
+With runner 0.1.20 and [GothicTest 0.1.18](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.18) or later, check `attackIds: true` in session details. Then compare `attackId` for the same actor to detect a new swing even if the animation name stays the same. `comboIndex` starts at zero. Compare the fractional `frame` with `hitFrame` in the same clip. The marker is the optimal impact frame. Actual contact can lead to recovery before `activeEnd`. Estimated windows have null markers and indices. A combat event carries the matching `attackId` when known. Use an optional `attackId` in a `phase` or `event` selector to wait for that exact swing. Reacquire IDs after loading.
+
 Use `combat state` before an encounter to track recent events. Each has a tick, Unix timestamp in ms, source, target, HP before and after and evidence. The bridge records damage as `hit` when HP drops, `contact` for a damage callback without a drop, `stagger` for a stumble and `parry` when the engine plays parry effects with one identifiable defender. An unknown source stays null. The watch can also detect a stagger from animation. `miss` and `dodge` are inferences from a continuously observed melee swing through recovery without contact. A dodge also needs a visible evasion animation. Do not treat either inference as proof. Combat events are bounded and reset on load. The watch pauses while menus, inventory, dialogue or console own input.
 
 Replace `npc:4` with the current visible enemy ID, draw a melee weapon and face the target first. The example runs locally and permits a second swing only after a fresh hit by the hero on that enemy.
@@ -135,6 +137,16 @@ Replace `npc:4` with the current visible enemy ID, draw a melee weapon and face 
 ```
 
 Use an optional `animation` name inside `phase` to restrict the move. An `until.event` on an attack must occur after its input. A `start.event` can observe the preceding step. Check `animationTriggered`, `animationTick` and the positions before and after a timed movement, attack or block in `action status` or a sequence step's `result`. Animation detection requires a matching channel to start or restart. Fading channels do not count. A failed `requireAnimation` blocks the plan.
+
+To return control to the caller upon taking a hit or staggering, send this as a single Live command.
+
+```text
+sequence {"interruptOn":["hit","stagger"],"steps":[{"do":"block 300","start":{"phase":{"npc":"npc:4","is":"wind-up"}},"timeoutMs":4000}]}
+```
+
+`interruptOn` accepts 1–8 triggers on the whole plan or on a single step. The two scopes are additive. Short names match events targeting the hero. An explicit filter such as `{"type":"hit","source":"npc:4","target":"hero","attackId":12}` can restrict the actor and strike. Events must be newer than plan acceptance or entry into the subscribed step. A plan can interrupt before input, while holding it or while waiting for an effect. An emergency retreat takes priority. The runner releases held input and returns `status: "interrupted"` in `action status ID`, with the cause in `sequence.interruption` and partial step reports. It skips subsequent steps and `onFailure`. Without triggers, existing plans continue waiting.
+
+To stop on the next incoming swing from a visible NPC, add `{"type":"attack","source":"npc:4","afterAttackId":12}` to the list. Replace 12 with the last observed ID. This matches a newer wind-up or active strike targeting the hero. Check a matching `parry` event to confirm a successful block. A guard animation alone only confirms movement.
 
 ### Handle an automatic conversation
 

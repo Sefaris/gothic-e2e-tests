@@ -19,6 +19,7 @@ export interface LiveInfo {
   maneuvers?: boolean;
   passages?: boolean;
   combatEvents?: boolean;
+  attackIds?: boolean;
   commandCards?: boolean;
   showCommands?: boolean;
   world: string;

@@ -14,6 +14,7 @@ export interface Session {
     maneuvers?: boolean;
     passages?: boolean;
     combatEvents?: boolean;
+    attackIds?: boolean;
     commandCards?: boolean;
   };
   request: Request;

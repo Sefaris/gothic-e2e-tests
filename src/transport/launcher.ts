@@ -307,6 +307,7 @@ async function start({
               gameActions: 'gameActions' in hello && hello.gameActions === true,
               perception: 'perception' in hello && hello.perception === true,
               ...('commandCards' in hello && hello.commandCards === true && { commandCards: true }),
+              ...('attackIds' in hello && hello.attackIds === true && { attackIds: true }),
               ...('combatEvents' in hello && hello.combatEvents === true && { combatEvents: true }),
               ...('passages' in hello && hello.passages === true && { passages: true }),
               ...('maneuvers' in hello && hello.maneuvers === true && { maneuvers: true }),

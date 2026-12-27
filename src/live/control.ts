@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { bounded, identifier } from '../api/arguments.ts';
 import { Decisions } from './decisions.ts';
-import { Sequence, parsePlan, retreat } from './sequence.ts';
+import { Sequence, checkPlanCombat, parsePlan, retreat } from './sequence.ts';
 import { Combat, Escort, Shot } from './combat.ts';
 import { RouteMemory, type Route } from './passages.ts';
 import { LiveTasks } from './tasks.ts';
@@ -458,20 +458,17 @@ export class LiveControl {
         op === 'sequence'
           ? parsePlan(command.trim().slice(8).trim())
           : retreat(words.slice(op === 'combat' ? 2 : 1));
-      if (
-        !this.info.combatEvents &&
-        plan.steps.some((s) =>
-          [s.start, s.until, s.emergency?.when, plan.emergency?.when].some(
-            (c) => c?.event || c?.phase,
-          ),
-        )
-      )
-        throw Error('Update GothicTest.dll for attack windows and combat events');
+      checkPlanCombat(plan, this.info);
+      // Prime the animation baseline before the first tick. An existing stumble
+      // is history, not a new stagger caused by this sequence.
+      if ((plan.interruptOn || plan.steps.some((s) => s.interruptOn)) && !this.watchPause)
+        await this.combat.sample(this.request, true, this.snapshot.frame);
       const sequence = new Sequence(plan, this.combat, this.snapshot.world, queuedAt, {
         decisions: this.decisions,
         checkpoint: (op, slot) => this.checkpoint(op, slot),
         frame: (c) => this.frame(c),
         combatEvents: !!this.info.combatEvents,
+        acceptedTick: this.snapshot.frame,
         show: (c) => this.show(c),
       });
       await this.stop();

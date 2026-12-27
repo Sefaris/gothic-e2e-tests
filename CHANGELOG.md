@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.20 — 2026-12-27
+
+Use [GothicTest 0.1.18](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.18) or later for per-strike tracking. Restart Live after replacing the DLL and check `attackIds: true` in session details.
+
+- Added optional `interruptOn` to a Live sequence or step. A fresh hit, stagger or selected enemy's next strike can stop a pending plan, release its input and report the interruption.
+- Added per-strike phase and event filters with an `attackIds: true` bridge. Fixed inferred misses after confirmed hits in the same animation.
+
 ## 0.1.19 — 2026-12-27
 
 Use [GothicTest 0.1.16](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.16) or later for command cards, combat events and passage scans.

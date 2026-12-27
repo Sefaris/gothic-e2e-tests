@@ -7,7 +7,7 @@ import { parsePlan } from '../src/live/sequence.ts';
 function anim(name, frame = 0, isFadingOut = false) {
   return { name, frame, frameCount: 12, layer: 1, isFadingOut };
 }
-async function setup(t, showCommands = false) {
+async function setup(t, showCommands = false, attackIds = true) {
   let clock = 400;
   t.mock.method(performance, 'now', () => clock);
   const calls = [];
@@ -41,9 +41,9 @@ async function setup(t, showCommands = false) {
       return {
         tick: state.frame,
         world: state.world,
-        hero: state.hero,
-        nearby: [enemy],
-        events: env.events,
+        hero: structuredClone(state.hero),
+        nearby: [structuredClone(enemy)],
+        events: structuredClone(env.events),
       };
     if (c === 'sense dialog') return env.choice;
     if (c === 'sense journal all') return [];
@@ -60,7 +60,14 @@ async function setup(t, showCommands = false) {
     return structuredClone({ ...state, frame: ++state.frame });
   };
   const control = new LiveControl(
-    { maneuvers: true, gameActions: true, combatEvents: true, perception: true, showCommands },
+    {
+      maneuvers: true,
+      gameActions: true,
+      combatEvents: true,
+      attackIds,
+      perception: true,
+      showCommands,
+    },
     request,
     '.',
     [],
@@ -72,10 +79,13 @@ async function setup(t, showCommands = false) {
     await control.tick();
     return send('action status');
   };
-  const plan = (steps) =>
+  const plan = (steps, options = {}) =>
     send(
       'sequence ' +
-        JSON.stringify({ steps: steps.map((s) => (typeof s === 'string' ? { do: s } : s)) }),
+        JSON.stringify({
+          ...options,
+          steps: steps.map((s) => (typeof s === 'string' ? { do: s } : s)),
+        }),
     );
   await tick();
   return { tick, plan, env, enemy, state, send, control, calls };
@@ -181,6 +191,173 @@ test('an inferred miss or dodge requires visible actors and an uninterrupted att
       assert.equal(result[0].type, expected);
     }
   }
+});
+test('a fresh hit interrupts the first wait before input, timeout or fallback', async (t) => {
+  const { plan, enemy, env, state, tick, calls, send, control } = await setup(t);
+  const event = {
+    type: 'hit',
+    source: enemy.id,
+    target: 'hero',
+    attackId: 7,
+    hpBefore: 30,
+    hpAfter: 25,
+    tick: state.frame + 1,
+  };
+  await plan(
+    [
+      {
+        do: 'block 100',
+        start: { phase: { npc: enemy.id, is: 'recovery' } },
+        timeoutMs: 20,
+        onFailure: ['TOWN'],
+      },
+      'attack 200',
+    ],
+    { interruptOn: ['hit', 'stagger'] },
+  );
+  env.events = [event];
+  state.hero.hp = 25;
+  const job = await tick();
+  assert.equal(job.status, 'interrupted');
+  assert.deepEqual(job.sequence.interruption, event);
+  assert.equal(job.sequence.reports.length, 1);
+  assert.equal(job.sequence.reports[0].status, 'interrupted');
+  assert.equal(job.sequence.reports[0].inputMs, null);
+  assert.equal(job.sequence.reports[0].endHp, 25);
+  assert.ok(!calls.some((c) => c.startsWith('keydown') || c.startsWith('sense route')));
+  assert.equal((await send('action status ' + job.actionId)).status, 'interrupted');
+  assert.equal(control.state.actionId, null);
+});
+test('stale hits, hits on other actors and an existing stagger do not interrupt a new plan', async (t) => {
+  const { plan, enemy, env, state, tick, calls } = await setup(t);
+  state.hero.animations = [anim('T_GOTHIT')];
+  env.events = [{ type: 'hit', tick: state.frame, target: 'hero', source: enemy.id }];
+  await plan([
+    {
+      do: 'block 500',
+      interruptOn: ['hit', 'stagger'],
+      until: { event: { type: 'parry', target: 'hero' } },
+    },
+    'attack 150',
+  ]);
+  env.events.push({ type: 'hit', tick: state.frame + 1, target: enemy.id, source: 'hero' });
+  assert.equal((await tick()).status, 'running');
+  assert.ok(calls.includes('keydown ACTION_BLOCK'));
+  state.hero.animations = [];
+  assert.equal((await tick()).status, 'running');
+  state.hero.animations = [anim('T_STUMBLE')];
+  const job = await tick();
+  assert.equal(job.status, 'interrupted');
+  assert.equal(job.sequence.interruption.type, 'stagger');
+  assert.equal(job.sequence.interruption.evidence, 'animation');
+  assert.equal(job.sequence.reports[0].result.animationTriggered, false);
+  assert.ok(calls.includes('keyup ACTION_BLOCK'));
+  assert.ok(!calls.includes('keydown ACTION_ATTACK'));
+});
+test('step interrupt checks source, target and strike while waiting for an effect after releasing input', async (t) => {
+  const { plan, enemy, env, state, tick, calls } = await setup(t);
+  const hit = { type: 'hit', target: 'hero', source: enemy.id, attackId: 42 };
+  await plan([
+    'wait 20',
+    { do: 'backstep 30', until: { event: { type: 'dodge', target: 'hero' } }, interruptOn: [hit] },
+    'attack 100',
+  ]);
+  await tick();
+  env.events = [{ ...hit, tick: state.frame + 1 }];
+  await tick();
+  env.events.push(
+    { ...hit, tick: state.frame + 1, source: 'npc:2' },
+    { ...hit, tick: state.frame + 1, attackId: 41 },
+  );
+  assert.equal((await tick()).status, 'running');
+  assert.ok(calls.includes('keyup ACTION_BACK'));
+  env.events.push({ ...hit, tick: state.frame + 1 });
+  const job = await tick();
+  assert.deepEqual(
+    job.sequence.reports.map((r) => r.status),
+    ['completed', 'interrupted'],
+  );
+  assert.equal(job.sequence.interruption.attackId, 42);
+  assert.equal(job.sequence.interruption.tick, state.frame);
+});
+test('a new attack in the same animation interrupts a wait and a parry only confirms its own strike', async (t) => {
+  const { plan, enemy, env, state, tick, calls } = await setup(t);
+  Object.assign(enemy, {
+    animation: 'S_1HATTACK',
+    attackId: 9,
+    phase: 'wind-up',
+    frame: 2,
+    hitFrame: 4,
+    comboIndex: 0,
+  });
+  await plan([
+    { do: 'wait 9000', interruptOn: [{ type: 'attack', source: enemy.id, afterAttackId: 9 }] },
+  ]);
+  assert.equal((await tick()).status, 'running');
+  Object.assign(enemy, { attackId: 10, frame: 35, hitFrame: 37, comboIndex: 1 });
+  const fresh = await tick();
+  assert.equal(fresh.status, 'interrupted');
+  assert.equal(fresh.sequence.interruption.hitFrame, 37);
+  const phase = { npc: enemy.id, is: 'wind-up', attackId: 10 };
+  const parry = { type: 'parry', source: enemy.id, target: 'hero', attackId: 10 };
+  await plan([{ do: 'block 800', start: { phase }, until: { event: parry } }]);
+  await tick();
+  env.events = [{ ...parry, attackId: 9, tick: state.frame + 1 }];
+  assert.equal((await tick()).status, 'running');
+  env.events.push({ ...parry, tick: state.frame + 1 });
+  const job = await tick();
+  assert.equal(job.status, 'completed');
+  assert.equal(job.sequence.reports[0].phase.comboIndex, 1);
+  assert.equal(job.sequence.reports[0].event.attackId, 10);
+  assert.ok(calls.includes('keyup ACTION_BLOCK'));
+});
+test('a confirmed hit cannot become a miss in a later part of the same wind-up', () => {
+  const combat = new CombatEvents();
+  const npc = {
+    id: 'npc:2',
+    type: 'npc',
+    target: 'hero',
+    visible: true,
+    hp: 30,
+    animation: 'S_1HATTACK',
+  };
+  const hit = { tick: 2, type: 'hit', source: npc.id, target: 'hero', attackId: 22 };
+  const sample = (tick, phase, attackId = 22) =>
+    combat.record({
+      tick,
+      hero: { hp: 30 },
+      nearby: [{ ...npc, phase, attackId }],
+      events: tick >= 2 ? [hit] : [],
+    });
+  sample(1, 'wind-up');
+  sample(2, 'wind-up');
+  sample(3, 'wind-up');
+  sample(4, 'active');
+  assert.deepEqual(sample(5, 'recovery'), [hit]);
+  sample(6, 'wind-up', 23);
+  sample(7, 'active', 23);
+  const result = sample(8, 'recovery', 23);
+  assert.equal(result.at(-1).type, 'miss');
+  assert.equal(result.at(-1).attackId, 23);
+});
+test('invalid triggers and unavailable strike IDs are rejected before replacing the running action', async (t) => {
+  const { plan, send, enemy } = await setup(t, false, false);
+  await plan(['wait 500']);
+  for (const interruptOn of [
+    [],
+    ['miss'],
+    ['hit', {}],
+    ['hit', 'hit', 'hit', 'hit', 'hit', 'hit', 'hit', 'hit', 'hit'],
+    [{ type: 'stagger', target: 'any' }],
+    [{ type: 'attack', source: enemy.id, afterAttackId: 0 }],
+    [{ type: 'hit', source: enemy.id, target: 'hero', attackId: 9 }],
+  ])
+    await assert.rejects(plan(['wait 50'], { interruptOn }));
+  await assert.rejects(
+    plan([{ do: 'wait 50', start: { phase: { npc: enemy.id, is: 'active', attackId: 8 } } }]),
+    /attack IDs/,
+  );
+  assert.equal((await send('action status')).status, 'running');
 });
 test('checkpoint verification reports actual HP and refuses to call a mismatch restored', async (t) => {
   const { plan, tick, state, send } = await setup(t);
