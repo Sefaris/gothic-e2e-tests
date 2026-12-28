@@ -243,8 +243,13 @@ export class Navigation {
             : object.focused && d <= 142;
       if ((close || d < 110) && Math.abs(pos[1] - goal[1]) < 160) {
         await driver.forward(false);
-        if (d > 2 && (!this.settling || !object.focused))
-          await driver.request('face ' + Math.round(goal[0]) + ' ' + Math.round(goal[2]));
+        if (
+          d > 2 &&
+          (!this.settling || !object.focused) &&
+          (await driver.request('face ' + Math.round(goal[0]) + ' ' + Math.round(goal[2]))) ===
+            false
+        )
+          return;
         if (!this.target.interact) {
           this.remaining = 0;
           return { status: 'completed', reason: 'Entity reached' };
@@ -373,12 +378,13 @@ export class Navigation {
       if (decision.heading === undefined)
         return { status: 'blocked', reason: decision.reason ?? 'No legal route' };
       if (decision.detour) this.progress = now;
-      await driver.request(
+      const aligned = await driver.request(
         'face ' +
           Math.round(pos[0] + Math.sin(decision.heading) * 500) +
           ' ' +
           Math.round(pos[2] + Math.cos(decision.heading) * 500),
       );
+      if (aligned === false) return;
       await driver.forward(true);
       return;
     }

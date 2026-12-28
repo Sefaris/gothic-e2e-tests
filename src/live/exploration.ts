@@ -1,0 +1,276 @@
+import { createHash } from 'node:crypto';
+import type { Request, GameState } from '../api/types.ts';
+import type { Position, Entity } from './perception.ts';
+import type { Point, Route } from './passages.ts';
+
+type Node = Point & {
+  connections: string[];
+  visible: boolean;
+  visited: boolean;
+  technical: boolean;
+};
+type Page = { world: string; tick: number; points: Node[]; next: number | null };
+type Mark = {
+  name: string;
+  instance?: string;
+  pos: Position;
+  tick: number;
+  waypoint: string | null;
+};
+
+function distance(a: Position, b: Position) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+function nearest(rows: Node[], pos: Position) {
+  let best: Node | undefined;
+  for (const row of rows) if (!best || distance(pos, row.pos) < distance(pos, best.pos)) best = row;
+  return best;
+}
+function validNode(p: Node) {
+  return (
+    typeof p?.name === 'string' &&
+    !!p.name &&
+    p.name.length <= 128 &&
+    Array.isArray(p.pos) &&
+    p.pos.length === 3 &&
+    p.pos.every(Number.isFinite) &&
+    Array.isArray(p.connections) &&
+    p.connections.every((n) => typeof n === 'string') &&
+    typeof p.visited === 'boolean'
+  );
+}
+
+export function pageOptions(words: string[], key = 'offset') {
+  const values = new Map<string, number>();
+  for (const w of words) {
+    const m = /^([a-z]+)=(\d+)$/.exec(w);
+    if (!m || ![key, 'limit'].includes(m[1]!) || values.has(m[1]!))
+      throw Error('Invalid page option');
+    values.set(m[1]!, Number(m[2]));
+  }
+  const offset = values.get(key) ?? 0,
+    limit = values.get('limit') ?? 50;
+  if (limit < 1 || limit > 100 || offset > 2147483647) throw Error('Page out of bounds');
+  return { offset, limit };
+}
+
+// Only the Live client owns discovery. A world load invalidates transient actor IDs.
+export class Exploration {
+  private nodes = new Map<string, Node>();
+  private ids = new Map<number, Node>();
+  private contacts = new Map<string, Mark>();
+  private world = '';
+  private worlds = new Map<string, Map<string, Node>>();
+  private profile: string;
+  private saved: unknown;
+  private sample: Page | undefined;
+  private sampleQuery = '';
+  private readonly fair: boolean;
+  constructor(profile: string, saved?: unknown, fair = false) {
+    this.profile = profile;
+    this.saved = saved;
+    this.fair = fair;
+  }
+  enter(world: string) {
+    this.contacts.clear();
+    this.sample = undefined;
+    if (this.world === world) {
+      for (const point of this.nodes.values()) point.visible = false;
+      return;
+    }
+    if (this.world) this.worlds.set(this.world, this.nodes);
+    this.world = world;
+    this.nodes = this.worlds.get(world) ?? new Map<string, Node>();
+    this.ids.clear();
+    for (const point of this.nodes.values()) {
+      point.visible = false;
+      this.ids.set(point.node!, point);
+    }
+    if (this.saved === undefined) return;
+    const data = this.saved as { format: string; world: string; profile: string; points: Node[] };
+    if (
+      (data?.format !== 'gothic-discovery-1' &&
+        !(this.fair && data?.format === 'gothic-discovery-2')) ||
+      data.world !== world ||
+      data.profile !== this.profile ||
+      Object.keys(data).some((k) => !['format', 'world', 'profile', 'points'].includes(k)) ||
+      !Array.isArray(data.points) ||
+      data.points.length > 20000
+    )
+      throw Error('Wrong discovery map, profile or world');
+    this.merge(data.points, false, data.format === 'gothic-discovery-2');
+    this.saved = undefined;
+  }
+  private merge(points: Node[], fresh: boolean, aliased = false) {
+    const names = new Set(points.map((p) => p?.name));
+    if (names.size !== points.length) throw Error('Duplicate discovery waypoint');
+    for (const p of points) {
+      if (
+        !validNode(p) ||
+        (fresh
+          ? p.visible !== true || p.technical !== false
+          : Object.keys(p).some((k) => !['name', 'pos', 'visited', 'connections'].includes(k))) ||
+        p.connections.some((n) => !names.has(n) || n === p.name)
+      )
+        throw Error('Invalid discovery graph');
+      if (aliased && !/^WP_[0-9A-F]{24}$/.test(p.name)) throw Error('Invalid fair waypoint');
+    }
+    // Replace names before indexing or caching. A filter at output time would
+    // still let a client probe script names with "find" and "route to".
+    if (this.fair && !aliased) {
+      const aliases = new Map<string, string>();
+      for (const name of names) {
+        const digest = createHash('sha256')
+          .update(JSON.stringify([this.profile, this.world, name]))
+          .digest('hex');
+        aliases.set(name, 'WP_' + digest.slice(0, 24).toUpperCase());
+      }
+      points = points.map((p) => ({
+        name: aliases.get(p.name)!,
+        pos: p.pos,
+        visible: fresh,
+        visited: p.visited,
+        technical: false,
+        connections: p.connections.map((n) => aliases.get(n)!),
+      }));
+    }
+    for (const p of points) {
+      const old = this.nodes.get(p.name);
+      if (old && distance(old.pos, p.pos) > 1)
+        throw Error('Waypoint position changed. Check the map version');
+    }
+    // A rejected page must not teach even its valid prefix to the client.
+    if (fresh) for (const node of this.nodes.values()) node.visible = false;
+    for (const p of points) {
+      const old = this.nodes.get(p.name);
+      const node = old?.node ?? this.nodes.size + 1;
+      const row = {
+        name: p.name,
+        pos: p.pos,
+        connections: [...new Set([...(old?.connections ?? []), ...p.connections])],
+        node,
+        visible: fresh,
+        visited: p.visited || !!old?.visited,
+        technical: false,
+      };
+      this.nodes.set(p.name, row);
+      this.ids.set(node, row);
+    }
+    return points;
+  }
+  export() {
+    return {
+      format: this.fair ? 'gothic-discovery-2' : 'gothic-discovery-1',
+      world: this.world,
+      profile: this.profile,
+      points: [...this.nodes.values()].map(({ name, pos, visited, connections }) => ({
+        name,
+        pos,
+        visited,
+        connections,
+      })),
+    };
+  }
+  async local(request: Request, tick: number, radius = 1500, fov = 120) {
+    const query = 'sense localwp ' + radius + ' ' + fov;
+    if (this.sample?.tick === tick && this.sampleQuery === query) return this.sample;
+    const page = (await request(query)) as Page;
+    if (page?.world !== this.world || !Array.isArray(page.points) || page.tick !== tick)
+      throw Error('Stale local graph');
+    const points = this.merge(page.points, true);
+    this.sampleQuery = query;
+    this.sample = { world: this.world, tick, points, next: page.next };
+    return this.sample;
+  }
+  remember(entities: Entity[], tick: number) {
+    for (const e of entities) {
+      if (!e.visible || e.type !== 'npc') continue;
+      const wp = nearest(this.sample?.tick === tick ? this.sample.points : [], e.pos);
+      this.contacts.set(e.id, {
+        name: e.name,
+        ...(e.instance && { instance: e.instance }),
+        pos: e.pos,
+        tick,
+        waypoint: wp && distance(wp.pos, e.pos) <= 600 ? wp.name : null,
+      });
+    }
+  }
+  search(query: string) {
+    return [...this.contacts.entries()]
+      .filter(([id, p]) => [id, p.name, p.instance].some((x) => x?.toLowerCase().includes(query)))
+      .slice(-50)
+      .map(([id, m]) => ({ id, lastSeen: m }));
+  }
+  list(words: string[], local: Page) {
+    const { offset, limit } = pageOptions(words.slice(3));
+    const scope = words[2];
+    if (scope !== 'local' && scope !== 'discovered') throw Error('Expected local or discovered');
+    const points = scope === 'local' ? local.points : [...this.nodes.values()];
+    return {
+      world: this.world,
+      scope,
+      tick: local.tick,
+      points: points.slice(offset, offset + limit),
+      next: offset + limit < points.length ? offset + limit : null,
+    };
+  }
+  find(pattern: string, limit: number, origin: Position, radius = Infinity) {
+    return [...this.nodes.values()]
+      .filter((p) => p.name.toUpperCase().includes(pattern.toUpperCase()))
+      .map((p) => ({ ...p, distance: distance(origin, p.pos) }))
+      .filter((p) => p.distance <= radius)
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, limit);
+  }
+  route(state: GameState, target: string | Position, startId?: number, mask = ''): Route {
+    const pos: Position = [state.hero.x, state.hero.y, state.hero.z];
+    // A sample row only knows this cone. Resolve the visible starting point
+    // in the learned graph so its node ID and earlier witnessed edges survive.
+    const anchor = nearest(this.sample?.points ?? [], pos);
+    const start = startId ? this.ids.get(startId) : anchor && this.nodes.get(anchor.name);
+    const end =
+      typeof target === 'string'
+        ? startId
+          ? this.ids.get(Number(target))
+          : [...this.nodes.values()].find((p) => p.name.toUpperCase() === target.toUpperCase())
+        : nearest([...this.nodes.values()], target);
+    const noRoute = { available: false, points: [], reason: 'No discovered route' };
+    if (!start || !end) return noRoute;
+    const cuts = new Set(mask.split(','));
+    const open = new Set([start]),
+      cost = new Map([[start, 0]]),
+      prev = new Map<Node, Node>();
+    const score = (n: Node) => cost.get(n)! + distance(n.pos, end.pos);
+    while (open.size) {
+      let current: Node | undefined;
+      for (const p of open) if (!current || score(p) < score(current)) current = p;
+      if (!current) break;
+      if (current === end) {
+        const points: Point[] = [];
+        for (let n: Node | undefined = current; n; n = prev.get(n))
+          points.push({ name: n.name, pos: n.pos, node: n.node! });
+        return {
+          available: true,
+          points: points.reverse(),
+          length: cost.get(current)! + distance(pos, start.pos),
+        };
+      }
+      open.delete(current);
+      for (const key of current.connections) {
+        const next = this.nodes.get(key);
+        if (
+          !next ||
+          cuts.has(current.node + ':' + next.node) ||
+          cuts.has(next.node + ':' + current.node)
+        )
+          continue;
+        const candidate = cost.get(current)! + distance(current.pos, next.pos);
+        if (candidate >= (cost.get(next) ?? Infinity)) continue;
+        cost.set(next, candidate);
+        prev.set(next, current);
+        open.add(next);
+      }
+    }
+    return noRoute;
+  }
+}

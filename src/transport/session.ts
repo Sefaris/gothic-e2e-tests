@@ -15,7 +15,13 @@ export interface Session {
     passages?: boolean;
     combatEvents?: boolean;
     attackIds?: boolean;
+    combatCursor?: boolean;
     commandCards?: boolean;
+    localWaypoints?: boolean;
+    dialogHistory?: boolean;
+    liveJournal?: boolean;
+    liveInventoryCursor?: boolean;
+    playerActions?: boolean;
   };
   request: Request;
   close(): Promise<Shutdown | void>;

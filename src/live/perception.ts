@@ -37,6 +37,7 @@ export interface Observation {
   world: string;
   hero: Partial<Motion> & { pos: Position; hp: number; heading: number; weaponMode: number };
   events?: CombatEvent[];
+  cursor?: number;
   focus: string | null;
   nearby: Entity[];
   blocked: { forward: boolean; left: boolean; right: boolean };

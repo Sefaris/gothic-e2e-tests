@@ -8,6 +8,7 @@ export interface Point {
   node?: number;
 }
 export interface Route {
+  length?: number;
   available: boolean;
   points: Point[];
   reason?: string;
@@ -256,7 +257,9 @@ export class PassageController {
       .map((s) => s.angle);
     const reason = obstacle
       ? obstacle.kind === 'private'
-        ? 'Private room ahead: ' + obstacle.access?.sector
+        ? obstacle.access?.sector
+          ? 'Private room ahead: ' + obstacle.access.sector
+          : 'Private room ahead'
         : 'Blocked by ' + obstacle.kind
       : height
         ? 'Target height unreachable'

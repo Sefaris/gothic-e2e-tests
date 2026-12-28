@@ -4,6 +4,8 @@ import type { Observation } from './perception.ts';
 export type Phase = 'wind-up' | 'active' | 'recovery';
 export interface Motion {
   hp: number;
+  dead?: boolean;
+  knockout?: boolean;
   animations: readonly CharacterAnimation[];
   animation: string | null;
   frame: number | null;
@@ -19,6 +21,9 @@ export interface Motion {
 }
 export interface CombatEvent {
   id: number | string;
+  comboIndex?: number | null;
+  dead?: boolean;
+  knockout?: boolean;
   attackId?: number | null;
   tick: number;
   timestamp: number;

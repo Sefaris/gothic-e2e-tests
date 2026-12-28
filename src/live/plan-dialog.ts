@@ -17,7 +17,7 @@ export interface Services {
 }
 type Action =
   | { op: 'await'; speaker: string; script?: string }
-  | { op: 'choose'; script: string; snapshot?: string }
+  | { op: 'choose'; selector: string; snapshot?: string }
   | { op: 'skip' | 'verify' }
   | { op: 'save' | 'load'; slot: number };
 
@@ -34,7 +34,11 @@ export function parseDialogAction(words: string[]): Action | undefined {
     words.length <= 4 &&
     (!d || /^snapshot=[1-9]\d{0,9}$/.test(d))
   )
-    return { op: 'choose', script: identifier(c), ...(d && { snapshot: d }) };
+    return {
+      op: 'choose',
+      selector: /^choice:\d{1,10}:\d{1,6}$/.test(c) ? c : identifier(c),
+      ...(d && { snapshot: d }),
+    };
   if (a === 'dialog' && b === 'verify' && words.length === 2) return { op: 'verify' };
   if (words.join(' ') === 'skip all' || words.join(' ') === 'dialog skip all')
     return { op: 'skip' };
@@ -157,9 +161,12 @@ export class DialogStep implements Operation {
       (a.snapshot && a.snapshot !== 'snapshot=' + ctx.snapshot)
     )
       return blocked('Dialogue snapshot expired');
-    if (ctx.script && ctx.script !== a.script) return blocked('Unexpected dialogue script');
+    const script = a.selector.startsWith('choice:')
+      ? d.options.find((o) => o.id === a.selector)?.script?.toUpperCase()
+      : a.selector;
+    if (ctx.script && ctx.script !== script) return blocked('Unexpected dialogue script');
     const choice = await svc.decisions.choose(
-      a.script,
+      a.selector,
       'snapshot=' + ctx.snapshot,
       driver.state(),
       driver.request,

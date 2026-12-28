@@ -3,6 +3,7 @@ import type { Messages } from './en.ts';
 export const de = {
   liveTitle: 'Live-Steuerung',
   liveName: 'Sitzungsname',
+  liveAssisted: 'Assisted (gesamte Karte und Diagnose)',
   liveSync: 'Sync-Variablen (optional)',
   liveLaunch: 'Sitzung starten',
   liveNew: 'Neues Spiel',

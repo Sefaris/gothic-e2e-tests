@@ -132,6 +132,8 @@ export interface JournalTopic {
 
 /** Snapshot after one game command. Use a locator to track values over time. */
 export interface GameState {
+  /** Native journal currently serviced inside a synchronous gameplay key dispatch. */
+  readonly journalScreen?: Omit<MenuState, 'started'>;
   /** Current in-game day counter, as reported by the engine. */
   readonly day: number;
   /** Hour of the in-game day, from 0 to 23. */

@@ -38,6 +38,7 @@ function instance(root, name, x = 0, gameActions = true) {
     gameLanguage: 'en',
     slot: 1,
     newGame: false,
+    policy: 'assisted',
     sync: 'SYNC_TICK',
     headed: false,
   };

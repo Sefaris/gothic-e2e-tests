@@ -4,6 +4,62 @@ A spec registers tests synchronously. Each selected file owns a suite. Commands 
 
 ## Control a live session
 
+### Fair play and test diagnostics
+
+The CLI and Studio start Live in **fair** mode by default. Check `info` for the policy, PID, world and capabilities. A bridge without `localWaypoints` requires an upgrade or an explicit `--assisted` launch. For previous diagnostic workflows use `gothic-test live bot --assisted --slot 1` or check **Assisted** before starting in Studio. The session owner chooses the policy once. Attaching clients share it.
+
+Use assisted sessions for full WayNet, unrestricted rays and scans, globals, script IDs, quest snapshots, trade helpers, inventory shortcuts and cross-session follow or sync. Keep deterministic fixture setup and assertions in the existing test API. Fair mode is a client contract for cooperative local tools. Anyone with direct access to the test bridge or a modified runner can bypass client policy.
+
+With `localWaypoints` use the following reads in an attached session. All leave player input alone.
+
+```text
+observe radius=800 fov=90
+waypoints list local offset=0 limit=25
+waypoints list discovered
+waypoints find WP_
+npc find XARDAS
+waypoints export
+```
+
+A narrower fair `observe` scan also narrows the map sample to the requested radius and field of view. Local graph samples cover up to 128 nearby points with footing and a clear line of sight in a forward 120° cone within 1500 world units. The point underfoot counts too. Names and positions identify vertices in a world. Connections stay within this sample and omit obstructed edges, jumps and chasms. `visited` means observed within 100 units. The runner merges samples per world and searches only observed NPCs in fair sessions. `lastSeen` is a historical position, tick and nearest observed waypoint when available. Reacquire IDs after loading. Assisted `waypoints list all` includes the technical graph. Here `technical` marks points outside the current physical observation, including distant vertices. No game-specific marker names are assumed. Follow `next` as the next offset until null. Limits are 1–100 and default to 50. The world may change between calls.
+
+In fair mode copy the exact `WP_` identifier from a point's `name`. It stays stable for the same profile, world and underlying point name. Connections, sightings, lookups, `escape` and route steps use the same identifiers. The runner replaces technical names before indexing. A search for a spawn marker or room name cannot reveal its purpose. Use assisted mode for script names.
+
+Fair `route to NAME` and `navigate waypoint NAME` use A* over discovered edges with the existing local passage checks and detours during movement. Unknown routes are unavailable. Normal steering uses short bound turns. Save the JSON result of `waypoints export` and pass your own file via `--learned-map FILE` on a later launch with the same profile and world. Fair exports use `gothic-discovery-2`. A fair session converts older `gothic-discovery-1` exports on import. Assisted sessions read and write version 1. This optional graph contains names, positions, visits and connections only. Keep separate files for different map revisions. Imported points start out of sight. NPC IDs, quests, flags and transient obstacles stay out of the export.
+
+### Watching threats during movement
+
+When `info` advertises `combatWatch: true`, use one attached connection and send `combat watch` repeatedly, including while deciding the next step. It starts the existing combat sampler. One response combines a fresh scan with the hero's HP, mana, position, weapon mode, equipment and current action ID. Compare `world`, `tick`, `sampledAt` (Unix milliseconds) and `lastDamage` across polls. Recheck before acting after a delay. A decrease in HP between sampled frames has no implied attacker. For individual engine impacts read `combat state after=N` and check for gaps.
+
+Fair mode uses a forward scan of up to 100 visible NPCs within 1500 units and 120°. The compact read skips WayNet discovery. Use `observe` or `waypoints list local` for the map. Only import your own unedited graph exports. The loader rejects technical rows, extra fields and missing connection endpoints. File contents cannot establish that the player actually visited a place.
+
+- `unsafe` covers an engaged opponent, a visible hostile targeting the hero, attacking or closer than 950 units, a drop in HP in the last two seconds, or death. Nearby neutral bystanders alone do not trigger it.
+- `unknown` covers an unresolved threat lost within the last 15 seconds or a full scan page. Lost entries carry the previous observation tick, time and age. Loss of sight proves neither death nor departure.
+- `clear` applies only to this sample and its local field of view. A paused scan returns `safe: null` and a reason. Check `paused` first. The watch does not take control. Use `cancel ID` or `stop` to interrupt movement and `combat off` to pause polling. The assisted diagnostic mode retains its previous scan and retreat thresholds.
+
+### Live inventory
+
+Check `info.liveInventoryCursor` before using this interface. The old bare `inventory` command toggles the inventory. `inventory list` enumerates carried items. Neither tells you which item is selected. Classic E2E retains `game.inventory.selected()` and `game.inventory.select(instance)` for deterministic tests.
+
+1. Read `inventory state`. Only `pane: "hero"`, `open: true`, `active: true` permits a guarded press. A closed or external pane has no selection. A null category is normal in Gothic II. Keep loot, dialogue and trade controls separate.
+2. From a closed inventory and an idle, living hero, use `inventory open`. It checks local safety and pulses the current inventory binding once. Keep the returned `changed` flag. If HP falls while opening, stop on `status: "interrupted"` and clean up your own pane. Opening and closing wait up to eight observations.
+3. Read `inventory state` again. Send one `inventory press right tick=123` using the actual tick. Other directions are `left`, `up` and `down`. Bound the number of steps. Stop on unchanged focus, interruption or stale evidence. A state read authorizes one guarded pulse within 80 ticks and two seconds. Ordinary `press Right` still tests the physical input without these guards.
+4. Only with explicit approval of the exact item, read its selection again and send `inventory press action INSTANCE tick=N`. This uses the bound interaction gesture (action and forward in G1, action in G2). Verify your game's actual response on an isolated copy before enabling it in automation. The runner compares the active pane, selection, requirements, resources and gear immediately before input. A blocked requirement includes its attribute and required value. A mod may apply additional checks. Never infer that a quest or permanent item is safe to consume from its name.
+5. `sent` only acknowledges a key pulse. Check `before`, `after` and subsequent state. Require one fewer item in `inventory list` **and** a gain in the expected resource, or the requested change in `hero.melee`, `hero.ranged` or `hero.armor`. Never repeat a pulse with an unknown outcome. In cleanup, issue `inventory close` only if you opened the pane and it is still the active hero inventory.
+
+### Live history and player actions
+
+- With `dialogHistory`, read `dialog history after=0 limit=25`. Repeat with `after=next` until `next` reaches `latest`. Store the cursor per session. `seq`, `tick`, `conversation` and `participant` correlate start, engine output units, Live choices and end events. Line records include speaker, unit, voice ID and text when supplied by the game. The same voice ID can occur repeatedly. Use the sequence for deduplication. Use `dialog choose ID` to record the selected option. In a fair sequence use `await dialog npc:2` and `dialog choose choice:4:2` with the observed IDs. Script selectors require assisted mode. Refresh `dialog state` before choosing. `skip all` stops before the next selection, trade or end. Custom text painted entirely by a mod may bypass the engine output channel.
+- With `liveJournal`, `journal open` uses the game's binding for the log. `journal state` returns `open`, `menu` and `tick`. Use `press Right`, `press Down`, `press Enter` and `shot` to inspect native or mod behavior. `journal close` backs out one level at a time while the journal owns input. A physical `press L` still tests that exact binding. Combat watch pauses during the menu.
+- With `combatCursor`, save the cursor from `combat state` before acting. Read `combat state after=42` after the animation, replacing 42 with your cursor. The cursor query returns engine contacts exclusively. Check event ID, source, target, tick, attack ID, combo index, HP and `dead` or `knockout` at contact. Allow null IDs. In fair mode, an unseen attacker hitting the hero has a null source. A missing target remains unobserved. Ordinary combat samples can also include inferred and animation events. Only an engine hit with a decrease in HP proves damage. In either history a true `gap` signals discontinuity. Keep returned events, mark the interval incomplete and resume with the returned cursor. Dialogue retains up to 512 records and combat up to 256 engine records.
+- With `playerActions`, send `draw melee`, `draw ranged` or `draw spell`. Poll `action status ID` for `ready`, `animationStarted` and actual weapon mode. The original `draw` remains a toggle helper. Missing gear, transitions, interruptions and unaccepted hotkeys can block the action. Mods can intercept digit keys. For a known custom digit use `draw melee key=2` or `draw ranged key=1`. The usual defaults are 1 and 2. ZenGin exposes a generic weapon toggle. The runner cannot discover arbitrary mod hotkeys. Require the observed mode and `ready`.
+- `spell state` reads the registered book. Check slot, key, instance, kind, selected spell, current mana, invested mana, circle, item requirements and range when available. `available` checks observed prerequisites. Script costs remain unknown. `spell select INSTANCE` or `spell select DIGIT` sends the registered hotkey. `spell cast [ID]` requires a drawn spell and checks a supplied target's visibility, focus and known range. Poll each action. A confirmed cast requires the hero's matching engine cast event. Check effects separately.
+- Use `spell cycle` or `spell cycle previous` to move one entry in book order with wraparound. It sends the registered digit once. Unbound or ambiguous entries block the action. Read `action status ID` until completion. Success requires the new selection and drawn magic mode on three distinct ticks with a settled book.
+- To test the actual gesture, start empty-handed in a clear area with two registered spells. `spell cycle up` holds 3 and waits for `key3Held`, `selectorOpen`, a stationary selector and drawn magic before sending one Up and releasing 3. It stops after 100 ticks without confirmation. Older bridges without selector observations block before input. Check `arrowSent`, `selected` and `ready`. The last observation includes `arrowTick` just before the pulse and `displacementXZ` in world units since that tick. A mod may interpret the arrow as movement. Verify that the hero stayed in place separately. Use `stop` to cancel and recheck `spell state` after cleanup.
+- With weapons put away use `loot open ID` on a focused corpse or chest. During the opening animation `pending: true` means the game has started interacting with the chest. Wait for a visible, active `loot state` before transferring. Use a timeout and avoid repeating the interaction key. Only the displayed pane is available. Select a stack normally and request `loot take INSTANCE`. Check the reported inventory delta, pane delta and `confirmed` before retrying. When the last stack closes the pane automatically, `removed` stays null. Confirmation then requires gaining the exact remaining quantity of the only visible stack (`last-stack-closed`). Custom interfaces may not expose native containers.
+- For corpse looting require a visible, focused NPC with `dead: true`. A visible `knockout` is temporary. Recheck the actor after recovery. An unrecognized external inventory keeps the hero cursor unavailable. A G1 corpse pane with `transfer: "action-right"` sends the bound action plus Right. Chests and G2 use action alone. In fair barter use the normal trade screen controls. The direct trade helpers require assisted mode.
+- For mod-specific attributes use a read-only client profile based on visible HUD text or effects. Keep unknown values unknown. Live does not assume stamina or call script conditions to discover capabilities.
+
 ### Show commands in gameplay footage
 
 Use runner 0.1.19 with [GothicTest 0.1.16](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.16) or later for command cards, combat events, dialogue plans and passage scans. Start Live in one terminal and send actions from another.
@@ -25,7 +81,7 @@ npx gothic-test send bot sequence --wait @plan.json
 npx gothic-test send bot stop
 ```
 
-Save this example as `plan.json` and substitute visible instances and actual WayNet names from your world.
+Save this example as `plan.json` and substitute visible instances. In fair sessions replace every waypoint placeholder, including emergency paths, with a `WP_` name from `waypoints list discovered`. Assisted sessions use actual WayNet names.
 
 ```json
 {
@@ -49,7 +105,7 @@ Without `--wait` you get an action ID. Read `action status ID`, use `cancel ID` 
 - Use `navigate waypoint NAME`, `navigate entity ID`, `interact ID`, `item pick item:ID`, `item pick INSTANCE`, `ranged shoot npc:ID`, `move forward|back|left|right MS`, `attack MS`, `block MS` or `wait MS`. Durations are 1–60000 ms. A waypoint step can use `within` (65–600 horizontal units) to stop short of an NPC’s work station. Instance pickup resolves the nearest visible match within 2500 units when that step starts. Pickup requires focus and an inventory increase.
 - `start`, `until` and `emergency.when` combine all specified fields. Use integer `hpAtLeast`, `hpBelow` and `guild`, instance names `item` and `armor`, or boolean `dialog`, `danger` and `safe`. Timed steps can end early when the condition matches. Navigation and shots must also pass their own completion checks. A step emergency overrides the optional plan emergency. Provide a clear exit path on the correct side of the hazard. An unsafe destination triggers the supplied fallback immediately. A blocked route, dialogue or exhausted escape plan requires a new decision.
 - In `sequence`, optional input `kevMs` records the caller's measured decision time or stays null. `queueMs` starts when the owner receives the command. Each report has an offset from that time, start and end ticks, HP and duration. `inputMs` is the delay from step start to its first requested movement or interaction. `animationMs` runs from input to the first observed change of active animation names. `effectMs` runs from step start to confirmed completion. These intervals overlap. Missing evidence stays null. Timed input alone confirms only the elapsed duration.
-- `combat state` enables periodic visible NPC scans until `combat off`. Inspect the current target, hostility, pursuit, attack, distance trend and possible warning states. Lost contacts retain a timestamp and last observed position for up to 15 s. Sight loss never proves death. `safe` requires no detected current danger, no recently lost danger for 1.8 s and an unsaturated scan. Hidden enemies, scripts and future attacks are unknown. `combat retreat EXIT GATE` and `escape EXIT GATE` check this at the last waypoint.
+- `combat state` enables periodic visible NPC scans until `combat off`. Inspect the current target, hostility, pursuit, attack, distance trend and possible warning states. Lost contacts retain a timestamp and last observed position for up to 15 s. Sight loss never proves death. `safe` requires a clear local scan. Fair mode retains uncertainty for the full 15 s after losing a threat. During this uncertainty neither `danger: true` nor `danger: false` matches in a sequence. Recent HP loss counts as danger. Assisted mode retains its 1.8 s grace period. Hidden enemies, scripts and future attacks are unknown. `combat retreat EXIT GATE` and `escape EXIT GATE` check this at the last waypoint.
 - `follow npc:ID 250` maintains a gap, rechecks moving targets, uses obstacle probes and reports partner HP, enemy, nearby attackers and witnessed outcome in `action status`. It closes the gap during combat. It stops on loss of sight or death and never autonomously attacks. Use `access state` and `raycast` to check room ownership. Automatic navigation avoids detected entry into owned rooms unless that step sets `allowPrivate: true`. The engine still enforces locked doors. Ownership does not establish a right to enter.
 - Draw a bow or crossbow first. Check `ranged state npc:ID` then `ranged shoot npc:ID`. Classic controls hold the bound action and add forward. Modern controls use action while aiming. The shot must produce a projectile or a new engine shot signal and reduce total ammunition including the round in hand. A target HP drop is observational. Unconfirmed hits or misses remain unknown. Check `shot.ready` before repeating, especially on the last round.
 - Read `dialog state` and choose the current ID or use `dialog choose SCRIPT snapshot=42` with the returned snapshot. Duplicate or missing script names require the exact choice ID. Use `skip all` then `dialog verify` before the next answer to compare XP, guild and journal changes with the previous selection. Verify relevant flags separately.
@@ -66,8 +122,8 @@ In Studio, open **Live** or run `npx gothic-test studio --live` to skip test dis
 For two clients, initialize two separate game copies and run each of these commands in its own terminal. Keep both terminals open. The first launch prints the session identity as a JSON line when ready. Each game uses its own saves, configuration and Union installation. Replace the paths and slots with your own.
 
 ```sh
-npx gothic-test live player --game C:/Tests/Player --multiprocess --slot 1 --headed
-npx gothic-test live bot --game C:/Tests/Bot --multiprocess --slot 1 --headless
+npx gothic-test live player --assisted --game C:/Tests/Player --multiprocess --slot 1 --headed
+npx gothic-test live bot --assisted --game C:/Tests/Bot --multiprocess --slot 1 --headless
 ```
 
 From a third terminal, use `sessions` to verify the profile, game PID and window handle. You can substitute `pid:1234` for the session name in `send` and `attach`. The PID must identify exactly one live game. Headless mode sends input on a separate desktop without switching focus.
@@ -177,6 +233,8 @@ Commands stay local to the current account. The runner uses a Windows named pipe
 
 ### Observe and navigate in Live
 
+The Xardas examples below use assisted diagnostics. In fair sessions obtain a destination with `waypoints list local` and pass its `name` to `route to` and `navigate waypoint`. Fair observations and commands follow the limits above.
+
 Use runner 0.1.17 with GothicTest 0.1.14 or later. Look for `perception: true` in the session details. After verifying the session and PID, use the Studio Live command field, `npx gothic-test send bot COMMAND` or a persistent `npx gothic-test attach bot` process. The following lines are individual commands inside `attach`. Replace names and IDs with values observed in that game.
 
 ```text
@@ -229,6 +287,8 @@ route to DESTINATION avoid=FROM:TO
 Check `action status ID` for `navigation.edge`, `position`, `obstacle`, `collision`, `distanceToGoal`, `availableDirections`, `attempts` and `alternativeRoute`. Coordinates and distances refer to the observation. A missing floor reports the unsupported sample. A stall without a measured contact has a null collision. `diversions` records the alternatives taken. If no path is found, the controller returns `blocked` with a null alternative. It also stops after four replans per action or when the blocked approach is outside the graph. Use the report to choose another goal or decide on a normal interaction.
 
 ### Read story state in Live
+
+Start with `--assisted` for the diagnostic commands below.
 
 These queries work through `send`, `attach` and the Studio Live command field. They do not select a reply, open the journal, advance a frame or run a script function. The game continues playing between commands.
 

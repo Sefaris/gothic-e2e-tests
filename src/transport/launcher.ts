@@ -306,6 +306,16 @@ async function start({
               window: hello.window,
               gameActions: 'gameActions' in hello && hello.gameActions === true,
               perception: 'perception' in hello && hello.perception === true,
+              ...('localWaypoints' in hello &&
+                hello.localWaypoints === true && { localWaypoints: true }),
+              ...('liveJournal' in hello && hello.liveJournal === true && { liveJournal: true }),
+              ...('dialogHistory' in hello &&
+                hello.dialogHistory === true && { dialogHistory: true }),
+              ...('liveInventoryCursor' in hello &&
+                hello.liveInventoryCursor === true && { liveInventoryCursor: true }),
+              ...('playerActions' in hello &&
+                hello.playerActions === true && { playerActions: true }),
+              ...('combatCursor' in hello && hello.combatCursor === true && { combatCursor: true }),
               ...('commandCards' in hello && hello.commandCards === true && { commandCards: true }),
               ...('attackIds' in hello && hello.attackIds === true && { attackIds: true }),
               ...('combatEvents' in hello && hello.combatEvents === true && { combatEvents: true }),

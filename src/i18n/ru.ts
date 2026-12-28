@@ -3,6 +3,7 @@ import type { Messages } from './en.ts';
 export const ru = {
   liveTitle: 'Управление в реальном времени',
   liveName: 'Имя сеанса',
+  liveAssisted: 'Assisted (вся карта и диагностика)',
   liveSync: 'Переменные синхронизации (необязательно)',
   liveLaunch: 'Запустить сеанс',
   liveNew: 'Новая игра',

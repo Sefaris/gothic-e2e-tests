@@ -2,8 +2,14 @@ import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { bounded, identifier } from '../api/arguments.ts';
+import { Exploration, pageOptions } from './exploration.ts';
+import { fairCommand, fairRequest } from './fair.ts';
+import { DrawSlot } from './draw-slot.ts';
+import { Cast, loot } from './player-actions.ts';
+import { SpellGesture } from './spell-gesture.ts';
 import { Decisions } from './decisions.ts';
 import { Sequence, checkPlanCombat, parsePlan, retreat } from './sequence.ts';
+import { InventoryUI, heroSummary } from './inventory-ui.ts';
 import { Combat, Escort, Shot } from './combat.ts';
 import { RouteMemory, type Route } from './passages.ts';
 import { LiveTasks } from './tasks.ts';
@@ -29,7 +35,7 @@ type Follow = {
   next: number;
 };
 
-function separation(a: GameState, b: GameState) {
+function separation(a: Pick<GameState, 'hero'>, b: Pick<GameState, 'hero'>) {
   return Math.hypot(a.hero.x - b.hero.x, a.hero.z - b.hero.z);
 }
 
@@ -51,6 +57,10 @@ function combat(words: string[]) {
   if (op === 'block') return { key: 'BLOCK', duration: ms ? number(ms, 60000) : 500 };
   const key = directed && dir !== 'forward' ? 'ATTACK_' + dir.toUpperCase() : 'ATTACK';
   return { key, duration: ms ? number(ms, 60000) : 150 };
+}
+
+function heldKey(key: string) {
+  return key === '3' ? key : 'ACTION_' + key;
 }
 
 function input(words: string[]) {
@@ -85,6 +95,8 @@ function input(words: string[]) {
 export class LiveControl {
   readonly info: LiveInfo;
   private readonly request: Request;
+  private readonly bridge: Request;
+  private readonly map: Exploration;
   private readonly folder: string;
   private readonly symbols: string[];
   private snapshot!: Snapshot;
@@ -92,7 +104,8 @@ export class LiveControl {
   private following: Follow | undefined;
   private lastError: string | null = null;
   private readonly tasks = new LiveTasks();
-  private readonly combat = new Combat();
+  private readonly combat: Combat;
+  private readonly inventoryUI = new InventoryUI();
   private readonly routes = new RouteMemory();
   private watching = false;
   private legacyScreen = false;
@@ -114,6 +127,7 @@ export class LiveControl {
     try {
       if (op === 'load') {
         this.combat.reset();
+        this.map.enter(this.snapshot.world);
         this.routes.clear();
       }
       const result = await this.decisions.checkpoint(
@@ -147,9 +161,30 @@ export class LiveControl {
     }
   }
 
-  constructor(info: LiveInfo, request: Request, folder: string, symbols: string[]) {
+  constructor(
+    info: LiveInfo,
+    request: Request,
+    folder: string,
+    symbols: string[],
+    saved?: unknown,
+  ) {
     this.info = info;
-    this.request = request;
+    this.combat = new Combat(info.policy === 'fair');
+    this.map = new Exploration(info.profile, saved, info.policy === 'fair');
+    this.bridge = request;
+    if (info.policy === 'fair' && symbols.length) throw Error('No globals in fair Live');
+    this.request =
+      info.policy === 'fair'
+        ? fairRequest(
+            request,
+            this.map,
+            () => this.snapshot,
+            async (key) => {
+              await this.hold();
+              await this.frame('key ' + key + ' 1');
+            },
+          )
+        : request;
     this.folder = folder;
     this.symbols = symbols;
   }
@@ -157,6 +192,12 @@ export class LiveControl {
   get state() {
     return {
       ...this.snapshot,
+      ...(this.info.policy === 'fair' && {
+        dxFrame: undefined,
+        physics: undefined,
+        staticCollision: undefined,
+        dynamicCollision: undefined,
+      }),
       moving: this.held && !this.held.combat ? this.held.key : null,
       action: this.held?.combat ? this.held.key : null,
       actionId: this.tasks.running,
@@ -168,7 +209,11 @@ export class LiveControl {
   }
 
   async frame(command: string) {
-    await this.update((await this.request(command)) as GameState);
+    const raw = (await this.request(command)) as GameState;
+    if (/^(load|newgame)\b/.test(command)) this.combat.reset();
+    if (!command.startsWith('advance ')) this.inventoryUI.invalidate();
+    await this.update(raw);
+    if (/^(load|newgame)\b/.test(command)) this.map.enter(this.snapshot.world);
     // Older bridges do not expose the modal state. Only input or a load can
     // close the character screen, so do not poll a rejected scan each tick.
     if (/^(key|keydown|load|newgame)\b/.test(command)) this.legacyScreen = false;
@@ -178,9 +223,21 @@ export class LiveControl {
     if (!raw?.hero || typeof raw.world !== 'string' || !Number.isSafeInteger(raw.frame))
       throw Error('Invalid live game state');
     if (this.snapshot?.world !== raw.world) {
+      this.map.enter(raw.world);
       this.routes.clear();
       this.legacyScreen = false;
     }
+    this.combat.frame(raw.world, raw.frame, raw.hero.hp);
+    if (
+      !raw.inventoryOpen ||
+      raw.dialog ||
+      raw.trade ||
+      raw.menuOpen ||
+      raw.consoleOpen ||
+      raw.characterScreenOpen ||
+      this.combat.hurt
+    )
+      this.inventoryUI.invalidate();
     const sampledAt = Date.now();
     let sync = this.snapshot?.sync ?? null;
     let syncAt = this.snapshot?.syncAt ?? null;
@@ -195,7 +252,24 @@ export class LiveControl {
       syncAt = sampledAt;
     }
     this.info.world = raw.world;
-    this.snapshot = { ...gameplay(raw), session: { ...this.info }, sampledAt, sync, syncAt };
+    const view = gameplay(raw);
+    this.snapshot = {
+      ...view,
+      ...(this.info.policy === 'fair' && {
+        focus: null,
+        dialogInfo: null,
+        game_testmode: null,
+        testMode: null,
+        consoleInput: null,
+        numAlphaPolys: null,
+        alphaLimitReached: null,
+        hero: { ...view.hero, aivar: [] },
+      }),
+      session: { ...this.info },
+      sampledAt,
+      sync,
+      syncAt,
+    };
   }
 
   private get watchPause() {
@@ -215,11 +289,16 @@ export class LiveControl {
     );
   }
 
-  private async watch(fresh = false) {
+  private async watch(fresh = false, compact = false) {
     const reason = this.watchPause;
     if (reason) return { watching: true, paused: true, reason, safe: null };
     try {
-      return await this.combat.sample(this.request, fresh);
+      return await this.combat.sample(
+        this.request,
+        fresh,
+        compact && fresh ? this.snapshot.frame : undefined,
+        compact && this.info.policy === 'fair',
+      );
     } catch (error) {
       if (!this.legacyScreenError(error)) throw error;
       this.legacyScreen = true;
@@ -227,7 +306,64 @@ export class LiveControl {
     }
   }
 
+  private async threatSnapshot() {
+    this.watching = true;
+    const s = this.snapshot;
+    const scan = await this.watch(true, true);
+    const base = {
+      tick: s.frame,
+      world: s.world,
+      hero: heroSummary(s),
+      actionId: this.tasks.running ?? null,
+      moving: this.held && !this.held.combat ? this.held.key : null,
+      lastDamage: this.combat.lastDamage,
+      dialog: !!s.dialog,
+      inventoryOpen: !!s.inventoryOpen,
+    };
+    if ('paused' in scan)
+      return {
+        ...base,
+        ...scan,
+        sampledAt: s.sampledAt,
+        risk: s.hero.hp <= 0 || this.combat.hurt ? 'unsafe' : 'unknown',
+        danger: [],
+        contacts: [],
+        lost: [],
+      };
+    if (scan.tick !== s.frame) throw Error('Stale combat sample');
+    return {
+      ...base,
+      paused: false,
+      sampledAt: scan.sampledAt,
+      safe: scan.safe,
+      risk: scan.risk,
+      truncated: scan.truncated,
+      cursor: scan.cursor,
+      danger: scan.danger,
+      contacts: scan.visible
+        .filter((n) => n.danger || (n.hostile && !n.dead))
+        .map(({ id, distance, disposition, trend, danger }) => ({
+          id,
+          distance,
+          disposition,
+          trend,
+          danger,
+        })),
+      lost: scan.lost
+        .filter((n) => n.danger)
+        .map(({ id, last, tick, seenAt, ageMs }) => ({
+          id,
+          last,
+          tick,
+          seenAt,
+          ageMs,
+          danger: true,
+        })),
+    };
+  }
+
   async stop() {
+    this.inventoryUI.invalidate();
     this.tasks.end('cancelled', 'Stopped', this.snapshot);
     this.following = undefined;
     const held = this.held?.key;
@@ -243,7 +379,7 @@ export class LiveControl {
       if (held === 'SHOOT') {
         keys.add('ACTION_FORWARD');
         keys.add('ACTION_USE');
-      } else if (held) keys.add('ACTION_' + held);
+      } else if (held) keys.add(heldKey(held));
       for (const key of keys) await this.request('keyup ' + key);
     }
     this.manualKeys.clear();
@@ -264,7 +400,7 @@ export class LiveControl {
     }
     // Track acknowledged holds even if a subsequent sync sample fails.
     if (this.held && (this.held.key !== key || combat)) {
-      const released = await this.request('keyup ACTION_' + this.held.key);
+      const released = await this.request('keyup ' + heldKey(this.held.key));
       this.held = undefined;
       await this.update(released as GameState);
     }
@@ -273,7 +409,7 @@ export class LiveControl {
       this.held.until = performance.now() + duration;
       return;
     }
-    const pressed = await this.request('keydown ACTION_' + key);
+    const pressed = await this.request('keydown ' + heldKey(key));
     this.held = { key, until: performance.now() + duration, combat };
     await this.update(pressed as GameState);
   }
@@ -310,7 +446,7 @@ export class LiveControl {
         },
         () => !!this.held && !this.held.combat,
       );
-      if (this.watching && !this.watchPause) await this.watch();
+      if (this.watching && !this.watchPause) await this.watch(false, true);
       if (this.following && performance.now() >= this.following.next)
         await this.steer(this.following);
     } catch (error) {
@@ -319,6 +455,47 @@ export class LiveControl {
       await this.stop();
       this.lastError = message(error);
     }
+  }
+
+  private async journal(op: string) {
+    if (!this.info.liveJournal) throw Error('Update GothicTest.dll for the Live journal');
+    const active = () => {
+      const s = this.snapshot;
+      return s.menuOpen &&
+        !s.characterScreenOpen &&
+        !s.consoleOpen &&
+        !s.inventoryOpen &&
+        !s.dialog &&
+        !s.trade &&
+        s.journalScreen?.name === 'MENU_LOG' &&
+        s.journalScreen.journal
+        ? s.journalScreen
+        : null;
+    };
+    const read = () => ({ open: !!active(), menu: active(), tick: this.snapshot.frame });
+    if (op === 'state') return read();
+    const s = this.snapshot;
+    if (
+      !active() &&
+      (s.menuOpen ||
+        s.characterScreenOpen ||
+        s.inventoryOpen ||
+        s.dialog ||
+        s.consoleOpen ||
+        s.trade)
+    )
+      throw Error('Another screen is active');
+    if ((op === 'open') === !!active()) return read();
+    await this.stop();
+    if (op === 'open') {
+      await this.frame('key ACTION_JOURNAL 1');
+      if (!active()) throw Error('Game did not open the journal');
+    } else {
+      // Re-read after each native back action. Never dismiss a replacement menu.
+      for (let n = 0; n < 3 && active(); ++n) await this.frame('key ESCAPE 1');
+      if (active()) throw Error('Journal is still open');
+    }
+    return read();
   }
 
   private async world(words: string[]) {
@@ -398,7 +575,19 @@ export class LiveControl {
       const current = await this.routes.apply(this.request, base);
       return this.routes.preview(this.request, current, words[3]!);
     }
+    if (op === 'observe' && (this.snapshot.characterScreenOpen || this.snapshot.menuOpen)) {
+      return {
+        paused: true,
+        reason: this.watchPause,
+        world: this.snapshot.world,
+        tick: this.snapshot.frame,
+        actionId: this.tasks.running,
+        nearby: [],
+      };
+    }
     const result = await query(words, this.request, this.snapshot);
+    if (op === 'actions' && this.info.policy === 'fair' && Array.isArray(result))
+      return result.filter((action: string) => !action.startsWith('trade '));
     if (op === 'route' && this.info.passages)
       return this.routes.apply(this.request, result as Route);
     if (op === 'observe') return { ...(result as object), actionId: this.tasks.running };
@@ -431,6 +620,99 @@ export class LiveControl {
     const raw = command.trim().split(/\s+/);
     const words = raw.map((word) => word.toLowerCase());
     if (words[0] === 'skip') words.unshift('dialog');
+    if (this.info.policy === 'fair') fairCommand(words);
+    if (words[0] === 'inventory' && ['state', 'open', 'close', 'press'].includes(words[1] ?? '')) {
+      if (!this.info.liveInventoryCursor)
+        throw Error('Update GothicTest.dll for the Live inventory cursor');
+      return this.inventoryUI.execute(words.slice(1), {
+        state: () => this.snapshot,
+        request: this.request,
+        frame: (c) => this.frame(c),
+        busy: () => !!(this.tasks.running || this.held || this.following || this.manualKeys.size),
+        hurt: () => this.combat.hurt,
+        safe: async () => !!this.info.maneuvers && (await this.watch(true, true)).safe === true,
+      });
+    }
+    if (
+      words[0] === 'journal' &&
+      words.length === 2 &&
+      ['open', 'state', 'close'].includes(words[1]!)
+    )
+      return this.journal(words[1]!);
+    if (words[0] === 'dialog' && words[1] === 'history') {
+      if (!this.info.dialogHistory) throw Error('Update GothicTest.dll for dialogue history');
+      const { offset, limit } = pageOptions(words.slice(2), 'after');
+      return this.request('sense history ' + offset + ' ' + limit);
+    }
+    if (words[0] === 'waypoints' && ['list', 'export'].includes(words[1] ?? '')) {
+      if (!this.info.localWaypoints) throw Error('Update GothicTest.dll for map discovery');
+      if (words[1] === 'export') {
+        if (words.length !== 2) throw Error('Expected waypoints export');
+        return this.map.export();
+      }
+      if (!words[2] || words[2].includes('=')) words.splice(2, 0, 'local');
+      if (words[2] === 'all') {
+        if (this.info.policy !== 'assisted') throw Error('Requires assisted Live');
+        const { offset, limit } = pageOptions(words.slice(3));
+        return this.bridge('sense graph ' + offset + ' ' + limit);
+      }
+      return this.map.list(words, await this.map.local(this.bridge, this.snapshot.frame));
+    }
+    if (words[0] === 'npc' && words[1] === 'find' && words.length === 3)
+      return this.map.search(words[2]!);
+    if (
+      (words[0] === 'draw' &&
+        (words.length === 2 ||
+          (words.length === 3 &&
+            /^(melee|ranged)$/.test(words[1]!) &&
+            /^key=[0-9]$/.test(words[2]!)))) ||
+      (words[0] === 'spell' && words[1] === 'select' && words.length === 3)
+    ) {
+      const mode = words[0] === 'spell' ? 'spell' : words[1];
+      if (mode !== 'melee' && mode !== 'ranged' && mode !== 'spell')
+        throw Error('Expected melee, ranged or spell');
+      if (!this.info.playerActions) throw Error('Update GothicTest.dll for weapon slots');
+      const action = new DrawSlot(
+        mode,
+        (c) => this.frame(c),
+        mode === 'spell' ? words[2] : words[2]?.slice(4),
+      );
+      await this.stop();
+      return this.tasks.start(words.join(' '), this.snapshot, { operation: action });
+    }
+    if (words[0] === 'spell' || words[0] === 'loot') {
+      if (!this.info.playerActions) throw Error('Update GothicTest.dll for loot and spells');
+      if (words[0] === 'spell') {
+        if (words[1] === 'state' && words.length === 2) return this.request('sense spell');
+        if (words[1] === 'cycle') {
+          const direction = words[2] ?? 'next';
+          if (
+            words.length > 3 ||
+            (direction !== 'next' && direction !== 'previous' && direction !== 'up')
+          )
+            throw Error('Expected spell cycle [next|previous|up]');
+          const frame = (command: string) => this.frame(command);
+          const operation =
+            direction === 'up'
+              ? new SpellGesture(frame)
+              : new DrawSlot('spell', frame, undefined, direction);
+          await this.stop();
+          return this.tasks.start(words.join(' '), this.snapshot, { operation });
+        }
+        if (words[1] !== 'cast' || words.length > 3)
+          throw Error('Expected spell state, spell select KEY, spell cycle or spell cast [ID]');
+        const target = words[2] ? entityId(words[2]) : undefined;
+        await this.stop();
+        return this.tasks.start(words.join(' '), this.snapshot, { operation: new Cast(target) });
+      }
+      const op = words[1];
+      if (op === 'state' && words.length === 2) return this.request('sense loot');
+      if ((op !== 'open' && op !== 'take') || words.length !== 3)
+        throw Error('Expected loot state|open ID|take INSTANCE');
+      const target = op === 'open' ? entityId(words[2]!) : identifier(words[2]!);
+      await this.stop();
+      return loot(this.request, (c) => this.frame(c), op, target);
+    }
     const [op = '', arg = '', value = ''] = words;
     if (
       ['quest_state', 'flag', 'flags', 'snapshot'].includes(op) ||
@@ -458,6 +740,10 @@ export class LiveControl {
         op === 'sequence'
           ? parsePlan(command.trim().slice(8).trim())
           : retreat(words.slice(op === 'combat' ? 2 : 1));
+      // Validate the entire plan before the first move or checkpoint.
+      if (this.info.policy === 'fair') {
+        for (const step of plan.steps) fairCommand(step.do.toLowerCase().trim().split(/\s+/));
+      }
       checkPlanCombat(plan, this.info);
       // Prime the animation baseline before the first tick. An existing stumble
       // is history, not a new stagger caused by this sequence.
@@ -483,13 +769,28 @@ export class LiveControl {
       (op === 'follow' && arg.startsWith('npc:'))
     ) {
       if (!this.info.maneuvers) throw Error('Update GothicTest.dll for live maneuvers');
-      if (op === 'combat' && arg === 'state' && words.length === 2) {
+      if (op === 'combat' && arg === 'watch' && words.length === 2) return this.threatSnapshot();
+      if (
+        op === 'combat' &&
+        arg === 'state' &&
+        (words.length === 2 || (words.length === 3 && /^after=\d+$/.test(value)))
+      ) {
+        if (value && !this.info.combatCursor)
+          throw Error('Update GothicTest.dll for combat cursors');
         this.watching = true;
-        return this.watch(true);
+        const result = await this.watch(true);
+        if (this.watchPause && this.watchPause !== 'dead') return result;
+        if (!value && (!this.info.combatCursor || this.watchPause !== 'dead')) return result;
+        const after = value ? number(value.slice(6), 2147483647, 0) : 0;
+        const history = (await this.bridge(
+          'sense contacts ' + after + ' ' + Number(this.info.policy === 'fair'),
+        )) as object;
+        return { ...result, ...history };
       }
       if (op === 'combat' && arg === 'off' && words.length === 2) {
         this.watching = false;
-        this.combat.reset();
+        // Switching polling off does not erase a recent hit or lost contact.
+        if (this.info.policy !== 'fair') this.combat.reset();
         return { watching: false };
       }
       if (op === 'access' && arg === 'state' && words.length === 2)
@@ -515,7 +816,7 @@ export class LiveControl {
         return this.tasks.start(words.join(' '), this.snapshot, { operation: new Shot(id) });
       }
       throw Error(
-        'Expected combat state, access state, ranged shoot|state npc:ID or follow npc:ID [distance]',
+        'Expected combat state|watch, access state, ranged shoot|state npc:ID or follow npc:ID [distance]',
       );
     }
     if (op === 'cancel' && words.length === 2) {
@@ -564,6 +865,10 @@ export class LiveControl {
       this.tasks.start(words.join(' '), this.snapshot, { before });
     } else if (op === 'attack' || op === 'block') {
       const action = combat(words);
+      // Register currently observable participants before a first or lethal hit,
+      // including when no background watch is running.
+      if (this.info.combatCursor && !this.watchPause)
+        await this.combat.sample(this.request, true, this.snapshot.frame);
       if (this.manualKeys.size) await this.stop();
       this.following = undefined;
       this.lastError = null;
@@ -607,6 +912,7 @@ export class LiveControl {
   }
 
   async compare(name: string) {
+    if (this.info.policy === 'fair') throw Error('Requires assisted Live');
     if (sessionName(name) === this.info.name) throw Error('Cannot compare with self');
     const send = await connectLive(name);
     const other = (await send('get_state', 500)) as Snapshot;

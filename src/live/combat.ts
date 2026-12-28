@@ -18,23 +18,54 @@ interface Fighter extends Entity {
 type Sighting = Fighter & {
   seenAt: number;
   tick: number;
-  disposition: 'dead' | 'attacking' | 'pursuing' | 'targeting' | 'hostile' | 'neutral';
+  disposition: 'dead' | 'knockout' | 'attacking' | 'pursuing' | 'targeting' | 'hostile' | 'neutral';
   trend: 'closing' | 'receding' | 'steady';
   danger: boolean;
 };
 
 /** Keep only witnessed positions. A missing NPC is never recorded as a kill. */
 export class Combat {
+  private readonly fair: boolean;
+  constructor(fair = false) {
+    this.fair = fair;
+  }
   private readonly events = new CombatEvents();
   private memory = new Map<string, Sighting>();
   private world = '';
+  private hp?: number;
+  private damage?: { tick: number; at: number; hpBefore: number; hpAfter: number };
+  private damagedUntil = 0;
   private cached: ReturnType<Combat['record']> | undefined;
   reset() {
+    delete this.hp;
+    delete this.damage;
+    this.damagedUntil = 0;
     this.memory.clear();
     this.events.reset();
     this.cached = undefined;
   }
-  async sample(request: Request, fresh = false, tick?: number) {
+  // A frame-to-frame HP loss is observable even when no attacker was in view.
+  // Never attribute it to a particular NPC, attack, or cause.
+  frame(world: string, tick: number, hp: number) {
+    if (world !== this.world) {
+      this.reset();
+      this.world = world;
+    }
+    if (!Number.isFinite(hp)) return;
+    if (this.hp !== undefined && hp < this.hp) {
+      this.damage = { tick, at: Date.now(), hpBefore: this.hp, hpAfter: hp };
+      this.damagedUntil = performance.now() + 2000;
+      this.cached = undefined;
+    }
+    this.hp = hp;
+  }
+  get lastDamage() {
+    return this.damage ?? null;
+  }
+  get hurt() {
+    return performance.now() < this.damagedUntil;
+  }
+  async sample(request: Request, fresh = false, tick?: number, compactFair = false) {
     if (tick !== undefined && this.cached?.tick === tick) return this.cached;
     if (
       !fresh &&
@@ -42,7 +73,9 @@ export class Combat {
       performance.now() - this.cached.time < (this.cached.danger.length ? 20 : 100)
     )
       return this.cached;
-    const view = (await request('sense scan npc 3000 360 100 0')) as Observation;
+    const view = (await request(
+      compactFair ? 'sense watch' : 'sense scan npc 3000 360 100 0',
+    )) as Observation;
     this.cached = this.record(view);
     return this.cached;
   }
@@ -64,16 +97,25 @@ export class Combat {
       const engaged = npc.targetingHero && (!npc.routine || npc.attacking);
       const disposition = npc.dead
         ? 'dead'
-        : engaged
-          ? npc.attacking
-            ? 'attacking'
-            : npc.moving && trend !== 'receding'
-              ? 'pursuing'
-              : 'targeting'
-          : npc.hostile
-            ? 'hostile'
-            : 'neutral';
-      const danger = !npc.dead && (engaged || (npc.hostile && npc.distance < 600));
+        : npc.knockout
+          ? 'knockout'
+          : engaged
+            ? npc.attacking
+              ? 'attacking'
+              : npc.moving && trend !== 'receding'
+                ? 'pursuing'
+                : 'targeting'
+            : npc.hostile
+              ? 'hostile'
+              : 'neutral';
+      const danger =
+        !npc.dead &&
+        !npc.knockout &&
+        (engaged ||
+          (npc.hostile &&
+            (this.fair
+              ? npc.targetingHero || npc.attacking || npc.distance < 950
+              : npc.distance < 600)));
       const entry: Sighting = { ...npc, disposition, trend, danger, seenAt: now, tick: view.tick };
       visible.push(entry);
       this.memory.set(npc.id, entry);
@@ -91,6 +133,7 @@ export class Combat {
           instance: n.instance,
           pos: n.pos,
           seenAt: n.seenAt,
+          tick: n.tick,
           ageMs,
           last: n.disposition,
           status: n.dead ? 'dead' : 'lost',
@@ -98,16 +141,29 @@ export class Combat {
         });
     }
     const danger = visible.filter((n) => n.danger).map((n) => n.id);
-    // Allow time for an enemy rounding a corner to become visible again.
-    const safe =
-      !danger.length && !lost.some((n) => n.danger && n.ageMs < 1800) && visible.length < 100;
+    // A lost threat is unresolved until seen again or forgotten. "Clear" only
+    // describes the current scan. A full page may omit further contacts.
+    const truncated = view.nearby.length >= 100;
+    const risk =
+      danger.length || (this.fair && this.hurt) || view.hero?.hp <= 0
+        ? 'unsafe'
+        : truncated || lost.some((n) => n.danger && (this.fair || n.ageMs < 1800))
+          ? 'unknown'
+          : 'clear';
+    const safe = risk === 'clear';
     const warnings = visible
       .filter((n) => /WARN|INTRUD|GETOUT|TRESPASS/i.test(n.aiState))
       .map((n) => ({ id: n.id, aiState: n.aiState }));
     return {
       tick: view.tick,
       time: performance.now(),
+      sampledAt: now,
+      truncated,
+      risk,
+      dangerPresent: this.fair ? (risk === 'unknown' ? null : risk === 'unsafe') : !!danger.length,
+      lastDamage: this.lastDamage,
       hero: view.hero,
+      ...(view.cursor !== undefined && { cursor: view.cursor }),
       events: this.events.record(view),
       visible,
       lost,
@@ -254,7 +310,15 @@ export class Shot {
       const n = (await driver.request('sense inspect ' + this.id)) as Fighter;
       if (!n.visible || n.dead || n.hp <= 0)
         return { status: 'blocked', reason: 'Expected a living visible target' };
-      await driver.request('face ' + Math.round(n.pos[0]) + ' ' + Math.round(n.pos[2]));
+      if (
+        (await driver.request('face ' + Math.round(n.pos[0]) + ' ' + Math.round(n.pos[2]))) ===
+        false
+      ) {
+        if (!this.since) this.since = now;
+        if (now - this.since > 3000)
+          return { status: 'blocked', reason: 'Target alignment failed' };
+        return;
+      }
       this.since = now;
     }
     const a = (await driver.request('sense ranged ' + this.id)) as Aim;

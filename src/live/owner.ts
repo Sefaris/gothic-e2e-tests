@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { identifier } from '../api/arguments.ts';
@@ -15,6 +15,8 @@ interface Options extends LaunchOptions {
   sync: string;
   newGame: boolean;
   showCommands?: boolean;
+  policy?: 'fair' | 'assisted';
+  learnedMap?: string;
 }
 
 interface Job {
@@ -35,6 +37,14 @@ export async function runLive(
   start: Launch = launch,
 ) {
   name = sessionName(name);
+  const policy = options.policy ?? 'fair';
+  if (policy === 'fair' && options.sync.trim()) throw Error('--sync requires --assisted');
+  let saved: unknown;
+  if (options.learnedMap) {
+    const meta = await stat(options.learnedMap);
+    if (!meta.isFile() || meta.size > 4000000) throw Error('Invalid map file');
+    saved = JSON.parse((await readFile(options.learnedMap, 'utf8')).replace(/^\uFEFF/, ''));
+  }
   const symbols = options.sync.trim()
     ? [...new Set(options.sync.split(',').map((s) => identifier(s.trim())))]
     : [];
@@ -59,7 +69,7 @@ export async function runLive(
       return control.actionStatus(command.split(' ')[2]);
     if (command === 'get_state' || command === 'state') return control.state;
     const compare = /^compare\s+([\w-]+)$/.exec(command);
-    if (compare) return control.compare(compare[1]!);
+    if (compare && policy !== 'fair') return control.compare(compare[1]!);
     const stop = command.toLowerCase() === 'stop';
     const urgent = stop || /^cancel\s+/i.test(command);
     if (stop) {
@@ -113,7 +123,12 @@ export async function runLive(
     if (options.showCommands && !session.live.commandCards)
       throw Error('Update GothicTest.dll for --show-commands');
     if (stopped()) return;
-    const info = {
+    if (policy === 'fair' && !session.live.localWaypoints)
+      throw Error('Update GothicTest.dll for fair Live or explicitly use --assisted');
+    const info: LiveInfo = {
+      policy,
+      combatWatch: !!session.live.maneuvers,
+      fullWayNet: policy === 'assisted' && !!session.live.localWaypoints,
       ...(options.showCommands && { showCommands: true }),
       name,
       id: randomUUID(),
@@ -122,7 +137,7 @@ export async function runLive(
       ...session.live,
       world: '',
     };
-    const driver = new LiveControl(info, session.request, folder, symbols);
+    const driver = new LiveControl(info, session.request, folder, symbols, saved);
     await driver.frame(options.newGame ? 'newgame' : 'load ' + options.slot);
     if (stopped()) return;
     control = driver;

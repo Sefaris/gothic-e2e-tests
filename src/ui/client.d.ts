@@ -25,6 +25,7 @@ interface PanelElements {
   liveName: HTMLInputElement;
   liveNew: HTMLInputElement;
   liveSync: HTMLInputElement;
+  liveAssisted: HTMLInputElement;
   liveCommand: HTMLInputElement;
   liveForm: HTMLFormElement;
   liveLaunch: HTMLButtonElement;

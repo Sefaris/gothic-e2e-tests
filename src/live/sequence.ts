@@ -458,7 +458,7 @@ export class Sequence implements Operation {
       if (!sample) return false;
       if (
         (c.safe !== undefined && sample.safe !== c.safe) ||
-        (c.danger !== undefined && !!sample.danger.length !== c.danger)
+        (c.danger !== undefined && sample.dangerPresent !== c.danger)
       )
         return false;
     }

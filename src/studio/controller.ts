@@ -108,7 +108,8 @@ export class Studio {
   startLive(input: Record<string, unknown>) {
     const t = messages(this.options.language);
     if (this.active) throw Error(t.wait);
-    const { newGame, headed, sync } = input;
+    const { newGame, headed, sync, assisted = false } = input;
+    if (typeof assisted !== 'boolean') throw Error(t.badOptions);
     if (typeof newGame !== 'boolean' || typeof headed !== 'boolean' || typeof sync !== 'string')
       throw Error(t.badOptions);
     const name = sessionName(input.name);
@@ -118,7 +119,7 @@ export class Studio {
     this.liveError = '';
     this.pending = runLive(
       name,
-      { ...this.options, headed, newGame, sync },
+      { ...this.options, headed, newGame, sync, policy: assisted ? 'assisted' : 'fair' },
       owner.abort.signal,
       () => {
         owner.ready = true;

@@ -3,6 +3,7 @@ import type { Messages } from './en.ts';
 export const pl = {
   liveTitle: 'Sterowanie na żywo',
   liveName: 'Nazwa sesji',
+  liveAssisted: 'Assisted (pełna mapa i diagnostyka)',
   liveSync: 'Zmienne synchronizacji (opcjonalne)',
   liveLaunch: 'Uruchom sesję',
   liveNew: 'Nowa gra',

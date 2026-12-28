@@ -20,7 +20,16 @@ export interface LiveInfo {
   passages?: boolean;
   combatEvents?: boolean;
   attackIds?: boolean;
+  combatCursor?: boolean;
   commandCards?: boolean;
+  localWaypoints?: boolean;
+  dialogHistory?: boolean;
+  liveJournal?: boolean;
+  liveInventoryCursor?: boolean;
+  combatWatch?: boolean;
+  playerActions?: boolean;
+  policy?: 'fair' | 'assisted';
+  fullWayNet?: boolean;
   showCommands?: boolean;
   world: string;
   id: string;
@@ -190,7 +199,7 @@ export async function publish(
 }
 
 export function startsAction(command: string) {
-  return /^(?:sequence|ranged\s+shoot|combat\s+retreat|escape|navigate|move|turn|attack|block|follow|down|mouse\s+down)\b|^(?:interact\s+\S|item\s+pick\b|(?:dialog\s+)?skip\s+all\b)/i.test(
+  return /^(?:sequence|inventory\s+(?:open|close|press)|journal\s+(?:open|close)|draw\s+(?:melee|ranged|spell)|spell\s+(?:select|cycle|cast)|loot\s+(?:open|take)|ranged\s+shoot|combat\s+retreat|escape|navigate|move|turn|attack|block|follow|down|mouse\s+down)\b|^(?:interact\s+\S|item\s+pick\b|(?:dialog\s+)?skip\s+all\b)/i.test(
     command.trim(),
   );
 }

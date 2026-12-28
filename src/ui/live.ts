@@ -144,6 +144,9 @@ function setupLive() {
     void refresh();
   };
   get('liveRefresh').onclick = () => void refresh();
+  get('liveAssisted').onchange = () => {
+    get('liveSync').disabled = !get('liveAssisted').checked;
+  };
   launch.onclick = async () => {
     launch.disabled = true;
     error.textContent = '';
@@ -155,7 +158,8 @@ function setupLive() {
           : {
               action: 'start',
               name: get('liveName').value.trim(),
-              sync: get('liveSync').value,
+              assisted: get('liveAssisted').checked,
+              sync: get('liveAssisted').checked ? get('liveSync').value : '',
               newGame: get('liveNew').checked,
               headed: get('mode').value === 'window',
             },

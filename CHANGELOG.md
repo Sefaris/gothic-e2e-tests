@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.21 — 2026-12-28
+
+**Live now starts in fair mode** in both the CLI and Studio. Install [GothicTest 0.1.19](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.19) with the game closed and restart Live. Choose `--assisted` or Studio **Assisted** for technical scans, global and script diagnostics, full routes, co-op and compatibility with earlier bridges. Existing E2E scenarios keep their test API.
+
+- Added local and discovered WayNet pages, graph-only export and reuse, route planning on known edges, last NPC sightings and paged dialogue history.
+- Use stable `WP_` identifiers throughout fair Live discovery, lookup, NPC sightings, routes and exports. Fair imports migrate older discovery files. Update saved plans to use identifiers from `waypoints list discovered`. Assisted sessions retain WayNet names.
+- Added `spell cycle [next|previous]` using verified book bindings and `spell cycle up` for the guarded physical selector gesture. Check `action status ID` for a stable change.
+- Require a confirmed death to open corpse loot. Honor the G1 pane's transfer gesture and keep checking inventory deltas. Visible unconscious fighters now have the `knockout` disposition.
+- Added `combat watch` for one current Live threat and hero snapshot. In fair sessions a lost threat stays uncertain throughout its 15-second memory. A recent drop in hero HP also raises an alert. Neutral bystanders alone leave the scan clear.
+- Added `inventory state` and guarded key presses for an active hero pane with the `liveInventoryCursor` bridge capability. The original inventory toggle and classic test selectors remain available.
+- Added optional physical digit overrides for melee and ranged draws. Fixed the starting node of fair routes when a known connection goes out of sight. Reject technical rows and extra data in imported discovery graphs.
+- Added journal controls with native bindings, verified weapon draws, spell selection and casting, visible loot panes and combat history by cursor. These require the matching GothicTest capabilities. See the [Live guide](docs/guide.md#control-a-live-session).
+
+G1 corpse transfer and the physical 3 + Up gesture still need in-game confirmation. Check `confirmed` for loot and `ready` plus `displacementXZ` for the gesture. Use `spell cycle` for normal selection via the registered digit.
+
 ## 0.1.20 — 2026-12-27
 
 Use [GothicTest 0.1.18](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.18) or later for per-strike tracking. Restart Live after replacing the DLL and check `attackIds: true` in session details.

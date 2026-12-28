@@ -1,6 +1,7 @@
 export const en = {
   liveTitle: 'Live control',
   liveName: 'Session name',
+  liveAssisted: 'Assisted (full map and diagnostics)',
   liveSync: 'Sync globals (optional)',
   liveLaunch: 'Start session',
   liveNew: 'New game',

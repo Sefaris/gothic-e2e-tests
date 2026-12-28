@@ -24,22 +24,30 @@ function usage(t: ReturnType<typeof messages>) {
   return `gothic-test init [--no-install]
 gothic-test install-skill
 gothic-test update-agent [--check]
-gothic-test live <name> [--slot N | --new-game] [--sync VAR1,VAR2] [--show-commands] [--headless | --headed]
+gothic-test live <name> [--slot N | --new-game] [--fair | --assisted] [--learned-map FILE] [--sync VAR1,VAR2] [--show-commands] [--headless | --headed]
 gothic-test sessions
 gothic-test attach <name>
 gothic-test send <name> get_state|move forward 2000|turn left 250|interact|follow NAME|compare NAME|stop|quit
 gothic-test send <name> draw|sheath|weapon|jump|sneak|inventory|attack [forward|left|right] [ms]|block [ms]
 gothic-test send <name> observe [radius=1500 fov=120 limit=20] | observe subscribe [rate=5]
 gothic-test send <name> nearby npc|items|mobs [radius] | inspect ID | raycast direction=forward distance=500
+gothic-test send <name> waypoints list [local|discovered|all] [offset=N] [limit=N] | waypoints export | npc find TEXT
+gothic-test send <name> journal open|state|close
+gothic-test send <name> dialog history [after=N] [limit=N] | combat state [after=N]
+gothic-test send <name> draw melee|ranged [key=DIGIT] | draw spell
+gothic-test send <name> spell state | spell select INSTANCE|DIGIT | spell cycle [next|previous|up] | spell cast [ID]
+gothic-test send <name> loot state | loot open ID | loot take INSTANCE
 gothic-test send <name> waypoints nearby RADIUS | waypoints find TEXT | route to NAME [avoid=FROM:TO]
 gothic-test send <name> navigate waypoint NAME | navigate entity ID | navigation status | action status ID
 gothic-test send <name> sequence [--wait] @plan.json | cancel ID
 gothic-test send <name> passage [distance]
-gothic-test send <name> combat state|off | combat retreat WP... | escape WP... | follow npc:ID [distance]
+gothic-test send <name> combat watch|state|off | combat retreat WP... | escape WP... | follow npc:ID [distance]
 gothic-test send <name> access state | ranged shoot npc:ID | ranged state npc:ID
 gothic-test send <name> dialog choose SCRIPT snapshot=N | dialog verify | checkpoint save|load N | checkpoint status
 gothic-test send <name> actions | interact ID | dialog state | dialog choose ID | dialog skip [all]
-gothic-test send <name> inventory list | item pick ID | item use|equip INSTANCE | journal active | trade stock
+gothic-test send <name> inventory state|open|close|list | item pick ID | journal active
+gothic-test send <name> inventory press up|down|left|right tick=N | inventory press action INSTANCE tick=N
+gothic-test send <name> item use|equip INSTANCE | trade stock  (--assisted)
 gothic-test send <name> quest_state | flag get SYMBOL | flags get SYMBOL1 SYMBOL2
 gothic-test send <name> dialog inspect NPC_ID | journal list | journal inspect QUEST_ID
 gothic-test send <name> snapshot fields=hero,nearby,dialog,quests,flags [flags=Kapitel,RavenAway]
@@ -130,6 +138,9 @@ export async function runCli(
       check: { type: 'boolean' },
       'new-game': { type: 'boolean' },
       'show-commands': { type: 'boolean' },
+      fair: { type: 'boolean' },
+      assisted: { type: 'boolean' },
+      'learned-map': { type: 'string' },
       sync: { type: 'string' },
       live: { type: 'boolean' },
       'no-install': { type: 'boolean' },
@@ -208,7 +219,13 @@ export async function runCli(
     (command === 'live' &&
       (!positionals.length || ui || (values['new-game'] && values.slot !== undefined))) ||
     (command !== 'live' &&
-      (values['new-game'] || values['show-commands'] || values.sync !== undefined)) ||
+      (values['new-game'] ||
+        values['show-commands'] ||
+        values.sync !== undefined ||
+        values.fair ||
+        values.assisted ||
+        values['learned-map'])) ||
+    (values.assisted && values.fair) ||
     (values.live && (command !== 'studio' || positionals.length > 0)) ||
     (values['skip-dialogs'] && values['full-dialogs']) ||
     (values.dx11 && (values['no-dx11'] || values['alt-renderer'] || values.renderer)) ||
@@ -305,6 +322,8 @@ export async function runCli(
         ...options,
         newGame: !!values['new-game'],
         showCommands: !!values['show-commands'],
+        policy: values.assisted ? 'assisted' : 'fair',
+        ...(values['learned-map'] && { learnedMap: resolve(values['learned-map']) }),
         sync: values.sync ?? '',
         minidump: !!values.minidump,
       });
