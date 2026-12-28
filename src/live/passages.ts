@@ -24,11 +24,27 @@ type Barrier = {
 type Obstacle = Barrier & {
   distance: number;
   point: Position;
+  rise?: number;
   access?: { sector: string };
 };
 type Scan = {
   directions: { angle: number; obstacle: Obstacle | null }[];
 };
+
+// An explicit null means clear. A missing row or field is no measurement.
+export function measuredPassage(sample: unknown) {
+  const scan = sample as Scan;
+  if (
+    !Array.isArray(scan?.directions) ||
+    scan.directions[0]?.angle !== 0 ||
+    scan.directions.some(
+      (row) => !Number.isFinite(row?.angle) || (row.obstacle !== null && !row.obstacle?.kind),
+    )
+  )
+    throw Error('Missing passage measurement');
+  return scan;
+}
+
 type Cut = {
   a: number;
   b: number;
@@ -218,14 +234,8 @@ export class PassageController {
     const { pos, heading, distance, stalled, height, allowPrivate, point, from, end } = ctx;
     const now = performance.now();
     const scan = async (angle: number, length: number, fan = false) => {
-      const result = (await driver.request(passage(angle, length, fan, allowPrivate))) as Scan;
-      if (
-        !result?.directions?.length ||
-        result.directions[0]?.angle !== 0 ||
-        result.directions[0].obstacle === undefined
-      )
-        throw Error('Missing passage measurement');
-      return result.directions;
+      return measuredPassage(await driver.request(passage(angle, length, fan, allowPrivate)))
+        .directions;
     };
     if (this.turn) {
       const { heading: angle, origin, since } = this.turn;

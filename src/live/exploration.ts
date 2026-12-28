@@ -10,6 +10,7 @@ type Node = Point & {
   technical: boolean;
 };
 type Page = { world: string; tick: number; points: Node[]; next: number | null };
+const fairName = /^WP_[0-9A-F]{24}$/;
 type Mark = {
   name: string;
   instance?: string;
@@ -113,7 +114,7 @@ export class Exploration {
         p.connections.some((n) => !names.has(n) || n === p.name)
       )
         throw Error('Invalid discovery graph');
-      if (aliased && !/^WP_[0-9A-F]{24}$/.test(p.name)) throw Error('Invalid fair waypoint');
+      if (aliased && !fairName.test(p.name)) throw Error('Invalid fair waypoint');
     }
     // Replace names before indexing or caching. A filter at output time would
     // still let a client probe script names with "find" and "route to".
@@ -182,6 +183,18 @@ export class Exploration {
     this.sample = { world: this.world, tick, points, next: page.next };
     return this.sample;
   }
+  // An ID from another launch may already be visible here. Check the local
+  // cone once for the whole plan before replacing any input, never the full graph.
+  async waypointError(names: string[], request: Request, tick: number) {
+    const ids = names.map((name) => name.toUpperCase());
+    if (ids.some((id) => !fairName.test(id)))
+      return 'Invalid fair waypoint. Copy the full WP_ name from waypoints list local';
+    const missing = (id: string) => !this.nodes.has(id);
+    if (ids.some(missing)) await this.local(request, tick);
+    const unknown = ids.find(missing);
+    if (unknown) return 'Unknown fair waypoint ' + unknown + '. Check waypoints list discovered';
+    return undefined;
+  }
   remember(entities: Entity[], tick: number) {
     for (const e of entities) {
       if (!e.visible || e.type !== 'npc') continue;
@@ -227,14 +240,16 @@ export class Exploration {
     // A sample row only knows this cone. Resolve the visible starting point
     // in the learned graph so its node ID and earlier witnessed edges survive.
     const anchor = nearest(this.sample?.points ?? [], pos);
-    const start = startId ? this.ids.get(startId) : anchor && this.nodes.get(anchor.name);
-    const end =
-      typeof target === 'string'
-        ? startId
-          ? this.ids.get(Number(target))
-          : [...this.nodes.values()].find((p) => p.name.toUpperCase() === target.toUpperCase())
-        : nearest([...this.nodes.values()], target);
+    const start =
+      startId !== undefined ? this.ids.get(startId) : anchor && this.nodes.get(anchor.name);
+    let end: Node | undefined;
+    if (typeof target !== 'string') end = nearest([...this.nodes.values()], target);
+    else if (startId !== undefined) end = this.ids.get(Number(target));
+    else if (this.fair) end = this.nodes.get(target.toUpperCase());
+    else end = [...this.nodes.values()].find((p) => p.name.toUpperCase() === target.toUpperCase());
     const noRoute = { available: false, points: [], reason: 'No discovered route' };
+    if (!start && startId === undefined && typeof target === 'string' && this.fair)
+      return { ...noRoute, reason: 'No visible waypoint to start the route' };
     if (!start || !end) return noRoute;
     const cuts = new Set(mask.split(','));
     const open = new Set([start]),

@@ -513,6 +513,26 @@ test('send CLI, owner queue, real local IPC, simulated world only', async (t) =>
   ];
   state.hero.animations = [];
   const input = async (c) => {
+    if (c === 'sense passage 0 0 100 1 0') {
+      commands.push(c);
+      return { radius: 25, height: 170, step: 40, directions: [{ angle: 0, obstacle: null }] };
+    }
+    if (c === 'sense localwp 100 45') {
+      commands.push(c);
+      return { tick: state.frame, world: state.world, points: [], next: null };
+    }
+    if (c === 'sense forward all 100 45 4 0') {
+      commands.push(c);
+      return {
+        tick: state.frame,
+        world: state.world,
+        hero: { pos: [0, 0, state.frame], heading: 0, weaponMode: 0, hp: state.hero.hp },
+        blocked: { forward: false, left: false, right: false },
+        nearby: [],
+        focus: null,
+        dialog: null,
+      };
+    }
     if (c === 'sense spell')
       return structuredClone({ book: spells, drawn: state.hero.weaponMode === 7 });
     if (c === 'key SC_6 3') {
@@ -540,7 +560,7 @@ test('send CLI, owner queue, real local IPC, simulated world only', async (t) =>
     controller.signal,
     ready.resolve,
     async () => ({
-      live: { ...info, playerActions: true, pid: process.pid, window: 1 },
+      live: { ...info, passages: true, playerActions: true, pid: process.pid, window: 1 },
       request: input,
       close: async () => {},
     }),
@@ -576,7 +596,29 @@ test('send CLI, owner queue, real local IPC, simulated world only', async (t) =>
   assert.equal((await cli('inventory', 'close')).changed, true);
   const send = await connectLive('offline', true);
   try {
-    const move = await send('move forward 5000');
+    const move = await send('move forward 30000');
+    const view = await cli('observe', 'radius=100', 'fov=45', 'limit=4');
+    assert.equal(view.actionId, move.actionId);
+    assert.equal(view.moving, 'FORWARD');
+    const passage = await cli('passage', '100');
+    assert.equal(passage.forwardRange, 100);
+    assert.equal(passage.actionId, move.actionId);
+    assert.ok(passage.tick > view.tick);
+    await assert.rejects(cli('navigate', 'waypoint', 'WP_123'), /Invalid fair waypoint/);
+    assert.equal((await send('action status ' + move.actionId)).status, 'running');
+    const stream = new AbortController();
+    const samples = [];
+    await send.subscribe(
+      'observe subscribe rate=10 radius=100 fov=45 limit=4',
+      stream.signal,
+      (value) => {
+        samples.push(value);
+        if (samples.length === 2) stream.abort();
+      },
+    );
+    assert.equal(samples.length, 2);
+    assert.ok(samples[1].hero.pos[2] > samples[0].hero.pos[2]);
+    assert.ok(samples.every((s) => s.actionId === move.actionId && s.moving === 'FORWARD'));
     ui.nearby = [npc()];
     const warning = await send('combat watch');
     assert.equal(warning.risk, 'unsafe');

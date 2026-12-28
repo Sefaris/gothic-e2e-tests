@@ -1,6 +1,9 @@
 import type { Request, GameState } from '../api/types.ts';
 import type { Exploration } from './exploration.ts';
+import { measuredPassage } from './passages.ts';
 import type { Dialog, Observation, Position } from './perception.ts';
+
+export const fairPassageLimit = 350;
 
 function displayed(d: Dialog | null) {
   return (
@@ -135,6 +138,10 @@ export function fairRequest(
     if (['route', 'replan', 'nearwp', 'findwp'].includes(op)) {
       const s = state(),
         origin: Position = [s.hero.x, s.hero.y, s.hero.z];
+      if (op === 'route') {
+        const reason = await map.waypointError([a], raw, s.frame);
+        if (reason) return { available: false, points: [], reason };
+      }
       await map.local(raw, s.frame);
       if (op === 'route') return map.route(s, a);
       if (op === 'replan') return map.route(s, b, +a, c);
@@ -145,20 +152,21 @@ export function fairRequest(
       return { ...((await raw(command)) as object), access: null };
     }
     if (op === 'passage') {
-      const sample = (await raw(['sense passage', a, b, Math.min(+c, 350), d, '0'].join(' '))) as {
-        directions: { obstacle: Record<string, unknown> | null }[];
-      };
-      for (const row of sample.directions) {
-        const o = row.obstacle;
-        if (o)
-          row.obstacle = {
+      const sample = measuredPassage(
+        await raw(['sense passage', a, b, Math.min(+c, fairPassageLimit), d, '0'].join(' ')),
+      );
+      return {
+        ...sample,
+        directions: sample.directions.map(({ angle, obstacle: o }) => ({
+          angle,
+          obstacle: o && {
             kind: o.kind === 'npc' ? 'solid' : o.kind,
             point: o.point,
             distance: o.distance,
             rise: o.rise,
-          };
-      }
-      return sample;
+          },
+        })),
+      };
     }
     if (op === 'barrier') return null;
     if (op === 'dialog') return displayed((await raw(command)) as Dialog | null);

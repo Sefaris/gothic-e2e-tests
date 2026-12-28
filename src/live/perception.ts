@@ -34,6 +34,8 @@ export interface Dialog {
 export interface Observation {
   tick: number;
   actionId: string | null;
+  /** Held movement input. Compare hero.pos across ticks to verify actual travel. */
+  moving?: string | null;
   world: string;
   hero: Partial<Motion> & { pos: Position; hp: number; heading: number; weaponMode: number };
   events?: CombatEvent[];

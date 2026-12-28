@@ -221,5 +221,7 @@ test('standalone passage preview is read only and bounded', async (t) => {
   const result = await send('passage 300');
   assert.equal(result.directions.length, 7);
   assert.equal(commands.at(-1), 'sense passage 0 0 300 1 0');
+  assert.equal((await send('passage 1500')).forwardRange, 1500);
+  assert.equal(commands.at(-1), 'sense passage 0 0 1500 1 0');
   await assert.rejects(send('passage 1501'));
 });

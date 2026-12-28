@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { bounded, identifier } from '../api/arguments.ts';
 import { Exploration, pageOptions } from './exploration.ts';
-import { fairCommand, fairRequest } from './fair.ts';
+import { fairCommand, fairPassageLimit, fairRequest } from './fair.ts';
 import { DrawSlot } from './draw-slot.ts';
 import { Cast, loot } from './player-actions.ts';
 import { SpellGesture } from './spell-gesture.ts';
@@ -11,7 +11,7 @@ import { Decisions } from './decisions.ts';
 import { Sequence, checkPlanCombat, parsePlan, retreat } from './sequence.ts';
 import { InventoryUI, heroSummary } from './inventory-ui.ts';
 import { Combat, Escort, Shot } from './combat.ts';
-import { RouteMemory, type Route } from './passages.ts';
+import { measuredPassage, RouteMemory, type Route } from './passages.ts';
 import { LiveTasks } from './tasks.ts';
 import { storyQuery } from './story.ts';
 import { entityId, query, type Dialog } from './perception.ts';
@@ -189,6 +189,13 @@ export class LiveControl {
     this.symbols = symbols;
   }
 
+  private get movement() {
+    return {
+      moving: this.held && !this.held.combat ? this.held.key : null,
+      actionId: this.tasks.running,
+    };
+  }
+
   get state() {
     return {
       ...this.snapshot,
@@ -198,9 +205,8 @@ export class LiveControl {
         staticCollision: undefined,
         dynamicCollision: undefined,
       }),
-      moving: this.held && !this.held.combat ? this.held.key : null,
+      ...this.movement,
       action: this.held?.combat ? this.held.key : null,
-      actionId: this.tasks.running,
       progress: this.tasks.status(),
       following: this.following?.name ?? null,
       controlError: this.lastError,
@@ -314,8 +320,7 @@ export class LiveControl {
       tick: s.frame,
       world: s.world,
       hero: heroSummary(s),
-      actionId: this.tasks.running ?? null,
-      moving: this.held && !this.held.combat ? this.held.key : null,
+      ...this.movement,
       lastDamage: this.combat.lastDamage,
       dialog: !!s.dialog,
       inventoryOpen: !!s.inventoryOpen,
@@ -498,6 +503,11 @@ export class LiveControl {
     return read();
   }
 
+  private async requireWaypoints(names: string[]) {
+    const reason = await this.map.waypointError(names, this.bridge, this.snapshot.frame);
+    if (reason) throw Error(reason);
+  }
+
   private async world(words: string[]) {
     if (!this.info.perception)
       throw Error('Update GothicTest.dll to 0.1.14 or later for live world commands');
@@ -517,6 +527,7 @@ export class LiveControl {
       if (op === 'item' && !id.startsWith('item:')) throw Error('Expected an item ID');
       if (this.snapshot.dialog || this.snapshot.inventoryOpen || this.snapshot.hero.hp <= 0)
         throw Error('Navigation requires active gameplay');
+      if (waypoint && this.info.policy === 'fair') await this.requireWaypoints([id]);
       await this.stop();
       return this.tasks.start(name, this.snapshot, {
         destination: { type: waypoint ? 'waypoint' : 'entity', id, interact },
@@ -573,6 +584,7 @@ export class LiveControl {
     if (op === 'route' && this.info.passages && words.length === 4) {
       const base = (await query(words.slice(0, 3), this.request, this.snapshot)) as Route;
       const current = await this.routes.apply(this.request, base);
+      if (this.info.policy === 'fair' && !current.available) return current;
       return this.routes.preview(this.request, current, words[3]!);
     }
     if (op === 'observe' && (this.snapshot.characterScreenOpen || this.snapshot.menuOpen)) {
@@ -581,7 +593,7 @@ export class LiveControl {
         reason: this.watchPause,
         world: this.snapshot.world,
         tick: this.snapshot.frame,
-        actionId: this.tasks.running,
+        ...this.movement,
         nearby: [],
       };
     }
@@ -590,7 +602,7 @@ export class LiveControl {
       return result.filter((action: string) => !action.startsWith('trade '));
     if (op === 'route' && this.info.passages)
       return this.routes.apply(this.request, result as Route);
-    if (op === 'observe') return { ...(result as object), actionId: this.tasks.running };
+    if (op === 'observe') return { ...(result as object), ...this.movement };
     return result;
   }
 
@@ -725,7 +737,19 @@ export class LiveControl {
     }
     if (op === 'passage' && words.length <= 2) {
       if (!this.info.passages) throw Error('Update GothicTest.dll for passage scans');
-      return this.request('sense passage 0 0 ' + (arg ? number(arg, 1500) : 150) + ' 1 0');
+      const requested = arg ? number(arg, 1500) : 150;
+      const forwardRange =
+        this.info.policy === 'fair' ? Math.min(requested, fairPassageLimit) : requested;
+      const scan = measuredPassage(
+        await this.request('sense passage 0 0 ' + forwardRange + ' 1 0'),
+      );
+      return {
+        ...scan,
+        forwardRange,
+        tick: this.snapshot.frame,
+        world: this.snapshot.world,
+        ...this.movement,
+      };
     }
     if (op === 'checkpoint' && arg === 'status' && words.length === 2) return this.checkpointStatus;
     if (op === 'checkpoint' && words.length === 3 && ['save', 'load'].includes(arg)) {
@@ -742,7 +766,14 @@ export class LiveControl {
           : retreat(words.slice(op === 'combat' ? 2 : 1));
       // Validate the entire plan before the first move or checkpoint.
       if (this.info.policy === 'fair') {
-        for (const step of plan.steps) fairCommand(step.do.toLowerCase().trim().split(/\s+/));
+        const targets = [...(plan.emergency?.retreat ?? [])];
+        for (const step of plan.steps) {
+          const action = step.do.toLowerCase().trim().split(/\s+/);
+          fairCommand(action);
+          if (action[0] === 'navigate' && action[1] === 'waypoint') targets.push(action[2]!);
+          targets.push(...(step.emergency?.retreat ?? []), ...(step.onFailure ?? []));
+        }
+        if (targets.length) await this.requireWaypoints(targets);
       }
       checkPlanCombat(plan, this.info);
       // Prime the animation baseline before the first tick. An existing stumble

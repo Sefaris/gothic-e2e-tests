@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.22 — 2026-12-28
+
+- Fair Live checks waypoint names before replacing an action, including sequence and retreat destinations. Route previews explain invalid or unknown names, missing visible starting points and disconnected paths.
+- `observe` and its stream include the held movement input. `passage` reports the world, tick, action ID, movement input and effective forward range. Missing forward measurements now raise an error.
+
 ## 0.1.21 — 2026-12-28
 
 **Live now starts in fair mode** in both the CLI and Studio. Install [GothicTest 0.1.19](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.19) with the game closed and restart Live. Choose `--assisted` or Studio **Assisted** for technical scans, global and script diagnostics, full routes, co-op and compatibility with earlier bridges. Existing E2E scenarios keep their test API.
