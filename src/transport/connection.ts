@@ -2,9 +2,11 @@ import type { Duplex } from 'node:stream';
 import { isUtf8 } from 'node:buffer';
 import type { GameEncoding } from '../i18n/index.ts';
 import { png } from './png.ts';
+import type { TransportTrace, WireTrace } from './trace.ts';
 
 interface Pending {
   command: string | null;
+  wire?: WireTrace;
   buffers: Buffer[];
   length: number;
   size?: number;
@@ -17,7 +19,10 @@ interface Pending {
 export class Connection {
   readonly #encoding: GameEncoding;
 
-  constructor(encoding: GameEncoding = 'auto') {
+  readonly #trace: TransportTrace | undefined;
+
+  constructor(encoding: GameEncoding = 'auto', trace?: TransportTrace) {
+    this.#trace = trace;
     this.#encoding = encoding;
   }
 
@@ -74,10 +79,15 @@ export class Connection {
       if (current.length !== current.size) return this.fail(Error('Unexpected trailing data'));
       this.#pending = null;
       clearTimeout(current.timer);
+      if (current.wire) current.wire.received = true;
       try {
         const bytes = Buffer.concat(current.buffers);
         const json = this.#decode(bytes.subarray(8, current.end));
         const value: unknown = JSON.parse(json);
+        if (current.wire) {
+          current.wire.response = value;
+          current.wire.imageBytes = bytes.length - current.end;
+        }
         // Keep only a bounded preview, never a reference to screenshot pixels.
         this.lastResponse = {
           command: current.command,
@@ -106,6 +116,14 @@ export class Connection {
   }
 
   request(command: string | null, timeout = 30000): Promise<unknown> {
+    if (this.#trace) {
+      const wire: WireTrace = { sent: false, received: false };
+      return this.#trace.run('bridge', command, () => this.#request(command, timeout, wire), wire);
+    }
+    return this.#request(command, timeout);
+  }
+
+  #request(command: string | null, timeout: number, wire?: WireTrace): Promise<unknown> {
     if (this.#error) return Promise.reject(this.#error);
     if (this.#pending) return Promise.reject(Error('Await the previous operation first'));
     const socket = this.#socket;
@@ -115,10 +133,20 @@ export class Connection {
         () => this.fail(Error('Timeout: ' + (command || 'GothicTest startup'))),
         timeout,
       );
-      this.#pending = { command, resolve, reject, timer, buffers: [], length: 0, end: 0 };
+      this.#pending = {
+        command,
+        resolve,
+        reject,
+        timer,
+        buffers: [],
+        length: 0,
+        end: 0,
+        ...(wire && { wire }),
+      };
       try {
         if (command && socket) {
           socket.write(command + '\n');
+          if (wire) wire.sent = true;
           this.lastCommand = command;
         }
       } catch (error) {

@@ -145,7 +145,12 @@ export class DrawSlot implements Operation {
         if (matches.length > 1) return blocked('ambiguous spell');
         this.desired = matches[0] ?? (!this.choice ? book.book[0] : undefined);
         if (!this.desired) return blocked('missing equipment');
-      } else if (!matches(this.slot, mode) && !(this.slot === 'melee' ? h.melee : h.ranged))
+      } else if (
+        !matches(this.slot, mode) &&
+        !(this.slot === 'melee'
+          ? (h.weaponState?.equippedMelee ?? h.melee)
+          : (h.weaponState?.equippedRanged ?? h.ranged))
+      )
         return blocked('missing equipment');
     }
     const previous = this.initialBook?.find((e) => e.selected);

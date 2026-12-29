@@ -21,6 +21,7 @@ type Sighting = Fighter & {
   disposition: 'dead' | 'knockout' | 'attacking' | 'pursuing' | 'targeting' | 'hostile' | 'neutral';
   trend: 'closing' | 'receding' | 'steady';
   danger: boolean;
+  preContact: boolean;
 };
 
 /** Keep only witnessed positions. A missing NPC is never recorded as a kill. */
@@ -35,11 +36,30 @@ export class Combat {
   private hp?: number;
   private damage?: { tick: number; at: number; hpBefore: number; hpAfter: number };
   private damagedUntil = 0;
+  private radius = 0;
+  private interrupt = false;
+  private warning: {
+    tick: number;
+    sampledAt: number;
+    kind: 'pre-contact' | 'engaged' | 'nearby';
+    id: string;
+    distance: number;
+  } | null = null;
+  get lastWarning() {
+    return this.warning && Date.now() - this.warning.sampledAt <= 15000 ? this.warning : null;
+  }
+  configureWatch(radius: number, interrupt: boolean) {
+    if (radius === this.radius && interrupt === this.interrupt) return;
+    this.radius = radius;
+    this.interrupt = interrupt;
+    this.cached = undefined;
+  }
   private cached: ReturnType<Combat['record']> | undefined;
   reset() {
     delete this.hp;
     delete this.damage;
     this.damagedUntil = 0;
+    this.warning = null;
     this.memory.clear();
     this.events.reset();
     this.cached = undefined;
@@ -65,7 +85,13 @@ export class Combat {
   get hurt() {
     return performance.now() < this.damagedUntil;
   }
-  async sample(request: Request, fresh = false, tick?: number, compactFair = false) {
+  async sample(
+    request: Request,
+    fresh = false,
+    tick?: number,
+    compactFair = false,
+    strict = false,
+  ) {
     if (tick !== undefined && this.cached?.tick === tick) return this.cached;
     if (
       !fresh &&
@@ -73,13 +99,16 @@ export class Combat {
       performance.now() - this.cached.time < (this.cached.danger.length ? 20 : 100)
     )
       return this.cached;
+    const started = performance.now();
     const view = (await request(
       compactFair ? 'sense watch' : 'sense scan npc 3000 360 100 0',
     )) as Observation;
-    this.cached = this.record(view);
+    if (strict && tick !== undefined && (view.world !== this.world || view.tick !== tick))
+      throw Error('Stale combat sample');
+    this.cached = this.record(view, performance.now() - started);
     return this.cached;
   }
-  private record(view: Observation) {
+  private record(view: Observation, scanMs: number) {
     if (view.world !== this.world) {
       this.reset();
       this.world = view.world;
@@ -108,15 +137,33 @@ export class Combat {
             : npc.hostile
               ? 'hostile'
               : 'neutral';
+      const preContact =
+        this.radius > 0 &&
+        !npc.dead &&
+        !npc.knockout &&
+        npc.hp > 0 &&
+        !engaged &&
+        npc.hostile &&
+        npc.distance >= 0 &&
+        npc.distance <= this.radius;
       const danger =
         !npc.dead &&
         !npc.knockout &&
-        (engaged ||
+        (preContact ||
+          engaged ||
           (npc.hostile &&
             (this.fair
               ? npc.targetingHero || npc.attacking || npc.distance < 950
               : npc.distance < 600)));
-      const entry: Sighting = { ...npc, disposition, trend, danger, seenAt: now, tick: view.tick };
+      const entry: Sighting = {
+        ...npc,
+        disposition,
+        trend,
+        danger,
+        preContact,
+        seenAt: now,
+        tick: view.tick,
+      };
       visible.push(entry);
       this.memory.set(npc.id, entry);
     }
@@ -141,11 +188,28 @@ export class Combat {
         });
     }
     const danger = visible.filter((n) => n.danger).map((n) => n.id);
+    let closest: Sighting | undefined;
+    for (const npc of visible) {
+      if (npc.danger && (!closest || npc.distance < closest.distance)) closest = npc;
+    }
+    if (closest)
+      this.warning = {
+        tick: view.tick,
+        sampledAt: now,
+        id: closest.id,
+        distance: closest.distance,
+        kind: closest.preContact
+          ? 'pre-contact'
+          : closest.disposition === 'hostile'
+            ? 'nearby'
+            : 'engaged',
+      };
     // A lost threat is unresolved until seen again or forgotten. "Clear" only
     // describes the current scan. A full page may omit further contacts.
     const truncated = view.nearby.length >= 100;
+    const monitorDamage = this.fair || this.radius > 0 || this.interrupt;
     const risk =
-      danger.length || (this.fair && this.hurt) || view.hero?.hp <= 0
+      danger.length || (monitorDamage && this.hurt) || view.hero?.hp <= 0
         ? 'unsafe'
         : truncated || lost.some((n) => n.danger && (this.fair || n.ageMs < 1800))
           ? 'unknown'
@@ -158,9 +222,14 @@ export class Combat {
       tick: view.tick,
       time: performance.now(),
       sampledAt: now,
+      scanMs,
       truncated,
       risk,
-      dangerPresent: this.fair ? (risk === 'unknown' ? null : risk === 'unsafe') : !!danger.length,
+      dangerPresent: monitorDamage
+        ? risk === 'unknown'
+          ? null
+          : risk === 'unsafe'
+        : !!danger.length,
       lastDamage: this.lastDamage,
       hero: view.hero,
       ...(view.cursor !== undefined && { cursor: view.cursor }),

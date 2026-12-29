@@ -1,7 +1,8 @@
 import type { GameState, Request } from '../api/types.ts';
-import type { Entity, Position } from './perception.ts';
+import { canPick, type Entity, type Position } from './perception.ts';
 
 import { PassageController, type RouteMemory, type Point, type Route } from './passages.ts';
+import type { SteeringResult } from './steering-continuity.ts';
 interface Ray {
   hit: boolean;
   distance: number;
@@ -28,6 +29,9 @@ export type Driver = {
   state: () => GameState;
   request: Request;
   forward: (move: boolean) => Promise<void>;
+  continueSteering?: (heading: number) => Promise<SteeringResult>;
+  fairMotor?: boolean;
+  forwardHeld?: () => boolean;
   press: () => Promise<void>;
   hold: (key?: string, combat?: boolean) => Promise<void>;
 };
@@ -45,6 +49,7 @@ export class Navigation {
   private lastEntity?: Entity;
   private next = 0;
   private best = Infinity;
+  private bestTurnError = Infinity;
   private progress = 0;
   private readonly rayTurns = new Set<number>();
   private checked = 0;
@@ -60,6 +65,17 @@ export class Navigation {
   private detourUntil = 0;
   private started = performance.now();
   private remaining: number | null = null;
+  private steering: SteeringResult | undefined;
+  private generation: number | undefined;
+  private motor?: {
+    corrections: number;
+    heldTurns: number;
+    stops: number;
+    detours: number;
+    replans: number;
+    corners: number;
+    reason: string;
+  };
 
   constructor(target: Destination) {
     this.target = target;
@@ -73,6 +89,8 @@ export class Navigation {
       index: this.index,
       points: this.points.length,
       remaining: this.remaining,
+      ...(this.steering && { steering: this.steering }),
+      ...(this.motor && { motor: { ...this.motor } }),
     };
   }
 
@@ -98,13 +116,21 @@ export class Navigation {
       ) {
         this.retried = true;
         const item = (await driver.request('sense inspect ' + this.target.id)) as Entity;
+        if (
+          item.id !== this.target.id ||
+          item.instance !== this.lastEntity?.instance ||
+          !canPick(item)
+        )
+          return { status: 'blocked', reason: 'Item unavailable for pickup' };
         if (!item.focused) {
           await driver.request('face ' + Math.round(item.pos[0]) + ' ' + Math.round(item.pos[2]));
           this.interactionAt = 0;
           this.settling = now;
           return;
         }
-        await driver.request('sense ready ' + item.id);
+        const ready = await driver.request('sense ready ' + item.id);
+        if (item.placement !== undefined && ready !== true)
+          return { status: 'blocked', reason: 'Item readiness unconfirmed' };
         await driver.press();
       }
     } else if (kind === 'npc') {
@@ -145,6 +171,8 @@ export class Navigation {
     const path = type === 'waypoint' ? 'sense route ' + id : 'sense approach ' + id;
     if (type === 'entity') {
       const object = (await driver.request('sense inspect ' + id)) as Entity;
+      if (this.target.interact && id.startsWith('item:') && (object.id !== id || !canPick(object)))
+        return { status: 'blocked', reason: 'Item unavailable for pickup' };
       this.lastEntity = object;
       if (this.target.interact && !object.actions.length)
         return {
@@ -179,11 +207,31 @@ export class Navigation {
     const state = driver.state(),
       hero = state.hero;
     const pos: Position = [hero.x, hero.y, hero.z];
+    if (driver.fairMotor) {
+      if (!this.motor)
+        this.motor = {
+          corrections: 0,
+          heldTurns: 0,
+          stops: 0,
+          detours: 0,
+          replans: 0,
+          corners: 0,
+          reason: 'start',
+        };
+      if (!this.world) this.generation = state.stateGeneration;
+      if (!this.generation || this.generation !== state.stateGeneration || !driver.routes)
+        return { status: 'blocked', reason: 'Navigation geometry generation changed' };
+    }
     if (hero.hp <= 0 || (this.world && state.world !== this.world))
       return { status: 'failed', reason: 'Hero died or changed world' };
     if (this.interactionAt || (state.dialog && this.retried && this.lastEntity?.type === 'npc'))
       return this.result(driver, now);
-    if (state.dialog || state.inventoryOpen || state.consoleOpen)
+    if (
+      state.dialog ||
+      state.inventoryOpen ||
+      state.consoleOpen ||
+      (driver.continueSteering && (state.menuOpen || state.characterScreenOpen || state.trade))
+    )
       return { status: 'blocked', reason: 'Dialogue, inventory or console open' };
     if (now - this.started > 300000) return { status: 'blocked', reason: 'Navigation timeout' };
     if (!this.world) {
@@ -202,6 +250,41 @@ export class Navigation {
       distance(pos, point.pos) <= tolerance() &&
       Math.abs(pos[1] - point.pos[1]) < 155
     ) {
+      if (this.motor) {
+        // A 65 cm waypoint tolerance must not turn a safe two-leg
+        // doorway into a diagonal across a wall or an unmeasured drop.
+        const next = this.points[this.index + 1];
+        const gap = distance(pos, point.pos);
+        const reach = next ? distance(pos, next.pos) : 0;
+        if (
+          gap > 1 &&
+          !(await this.passages.clearStep(
+            driver,
+            Math.atan2(point.pos[0] - pos[0], point.pos[2] - pos[2]),
+            gap,
+            false,
+          ))
+        ) {
+          this.motor.reason = 'obstructed waypoint';
+          break;
+        }
+        if (
+          next &&
+          gap > 20 &&
+          // A distant endpoint is not itself an obstruction. Test the outgoing
+          // corridor to the local horizon. Each subsequent step probes again.
+          !(await this.passages.clearStep(
+            driver,
+            Math.atan2(next.pos[0] - pos[0], next.pos[2] - pos[2]),
+            Math.min(350, reach),
+            false,
+          ))
+        ) {
+          this.motor.reason = 'approach corner';
+          break;
+        }
+        if (next) this.motor.corners++;
+      }
       ++this.index;
       this.passages.advance();
       this.progress = now;
@@ -218,7 +301,16 @@ export class Navigation {
       }
       if (now - this.checked > 150 || this.lastEntity.distance < 250) {
         this.checked = now;
-        this.lastEntity = (await driver.request('sense inspect ' + this.target.id)) as Entity;
+        const fresh = (await driver.request('sense inspect ' + this.target.id)) as Entity;
+        if (
+          this.target.interact &&
+          this.target.id.startsWith('item:') &&
+          (fresh.id !== this.target.id ||
+            fresh.instance !== this.lastEntity.instance ||
+            !canPick(fresh))
+        )
+          return { status: 'blocked', reason: 'Item unavailable for pickup' };
+        this.lastEntity = fresh;
       }
       const object = this.lastEntity;
       if (this.steppingBack) {
@@ -330,7 +422,9 @@ export class Navigation {
             return;
           this.count = await this.amount(driver.request);
         }
-        await driver.request('sense ready ' + object.id);
+        const ready = await driver.request('sense ready ' + object.id);
+        if (object.type === 'item' && object.placement !== undefined && ready !== true)
+          return { status: 'blocked', reason: 'Item readiness unconfirmed' };
         this.remaining = 0;
         await driver.press();
         this.interactionAt = now;
@@ -348,12 +442,14 @@ export class Navigation {
     const d = distance(pos, goal);
     if (d < this.best - 8) {
       this.best = d;
+      this.bestTurnError = Infinity;
       this.progress = now;
     }
     if (driver.routes) {
       const stop = point
         ? tolerance()
         : (this.target.distance ?? (this.lastEntity?.type === 'npc' ? 180 : 120));
+      const held = !!driver.forwardHeld?.();
       const decision = await this.passages.steer(driver, {
         pos,
         heading: Math.atan2(goal[0] - pos[0], goal[2] - pos[2]),
@@ -368,7 +464,12 @@ export class Navigation {
         height: d < 5 || (d < 100 && Math.abs(pos[1] - goal[1]) > 210),
         allowPrivate: !!this.target.allowPrivate,
       });
+      if (this.motor && held && !driver.forwardHeld?.()) this.motor.stops++;
       if (decision.route) {
+        if (this.motor) {
+          this.motor.replans++;
+          this.motor.reason = 'replan';
+        }
         this.points = decision.route;
         this.index = 0;
         this.progress = now;
@@ -377,14 +478,89 @@ export class Navigation {
       }
       if (decision.heading === undefined)
         return { status: 'blocked', reason: decision.reason ?? 'No legal route' };
+      if (this.motor) {
+        if (decision.detour) {
+          if (decision.startedDetour) this.motor.detours++;
+          this.motor.reason = 'detour';
+        }
+        // Releasing held movement can itself advance the engine. A fan
+        // from the previous pose cannot authorize a pulse from this one.
+        if (state.frame !== driver.state().frame) return;
+      }
       if (decision.detour) this.progress = now;
+      if (
+        driver.continueSteering &&
+        point &&
+        d >= 200 &&
+        !decision.detour &&
+        decision.continuityClear
+      ) {
+        this.steering = await driver.continueSteering(decision.heading);
+        if (this.motor && this.steering !== 'legacy') {
+          this.motor.reason = this.steering;
+          if (this.steering === 'held-turn') {
+            this.motor.corrections++;
+            this.motor.heldTurns++;
+          } else this.motor.stops++;
+        }
+        if (this.steering === 'blocked')
+          return { status: 'blocked', reason: 'Steering safety evidence lost' };
+        if (this.steering !== 'legacy') return;
+      } else if (driver.continueSteering) this.steering = 'legacy';
       const aligned = await driver.request(
         'face ' +
           Math.round(pos[0] + Math.sin(decision.heading) * 500) +
           ' ' +
           Math.round(pos[2] + Math.cos(decision.heading) * 500),
       );
-      if (aligned === false) return;
+      if (aligned === false) {
+        if (this.motor) {
+          this.motor.corrections++;
+          if (held && !driver.forwardHeld?.()) this.motor.stops++;
+          this.motor.reason = 'turn in place';
+          // A normal about-turn can take longer than the walking stall timer.
+          // Require a new best heading toward this leg, never just a key pulse.
+          const before = hero.direction;
+          const after = driver.state().hero.direction;
+          if (
+            !decision.detour &&
+            before &&
+            after &&
+            Math.hypot(before.x, before.z) > 0.1 &&
+            Math.hypot(after.x, after.z) > 0.1
+          ) {
+            const error = (angle: number) => {
+              const delta = decision.heading - angle;
+              return Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
+            };
+            const next = error(Math.atan2(after.x, after.z));
+            if (next < Math.min(this.bestTurnError, error(Math.atan2(before.x, before.z))) - 0.01) {
+              this.bestTurnError = next;
+              this.progress = now;
+            }
+          }
+        }
+        return;
+      }
+      if (this.motor) {
+        // face permits a small yaw error. The requested line may be clear
+        // while the actual heading leads over the edge or into a door.
+        const actual = hero.direction && Math.atan2(hero.direction.x, hero.direction.z);
+        if (
+          !hero.direction ||
+          typeof actual !== 'number' ||
+          !Number.isFinite(actual) ||
+          Math.hypot(hero.direction.x, hero.direction.z) < 0.1 ||
+          (Math.abs(
+            Math.atan2(Math.sin(actual - decision.heading), Math.cos(actual - decision.heading)),
+          ) > 0.005 &&
+            !(await this.passages.clearStep(driver, actual, Math.min(135, d), false)))
+        ) {
+          this.motor.reason = 'unsafe actual heading';
+          return { status: 'blocked', reason: 'Unsafe actual heading' };
+        }
+        if (!decision.detour) this.motor.reason = 'advance';
+      }
       await driver.forward(true);
       return;
     }

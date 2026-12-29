@@ -23,15 +23,21 @@ export interface LiveInfo {
   combatCursor?: boolean;
   commandCards?: boolean;
   localWaypoints?: boolean;
+  localGeometry?: boolean;
+  fairMotor?: boolean;
+  physicalMouse?: boolean;
+  navigationCards?: boolean;
   dialogHistory?: boolean;
   dialogReceipts?: boolean;
   liveJournal?: boolean;
   liveInventoryCursor?: boolean;
   combatWatch?: boolean;
+  combatPreContact?: boolean;
   playerActions?: boolean;
   policy?: 'fair' | 'assisted';
   fullWayNet?: boolean;
   showCommands?: boolean;
+  traceFile?: string;
   world: string;
   id: string;
 }
@@ -91,7 +97,7 @@ async function release(path: string, token: string) {
 export async function publish(
   name: string,
   game: string,
-  handle: (command: string) => Promise<unknown>,
+  handle: (command: string, sample?: boolean) => Promise<unknown>,
 ) {
   const token = randomUUID();
   const path = record(name);
@@ -116,7 +122,7 @@ export async function publish(
       while (!res.destroyed && !res.writableEnded) {
         const start = performance.now();
         if (!res.writableNeedDrain) {
-          const value = (await handle(query)) as Observation;
+          const value = (await handle(query, true)) as Observation;
           const key = JSON.stringify({ ...value, tick: undefined });
           if (key !== previous || start - last >= 2000) {
             res.write(JSON.stringify({ result: value }) + '\n');

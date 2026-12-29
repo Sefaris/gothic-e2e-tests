@@ -4,6 +4,47 @@ A spec registers tests synchronously. Each selected file owns a suite. Commands 
 
 ## Control a live session
 
+Use runner 0.1.24 with [GothicTest 0.1.21](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.21) for the complete Live features below. Restart Live after updating. See [optional fair movement](#optional-movement-on-the-learned-map) and [mouse handoff and replay](#live-control-handoff-replay-and-navigation-logs).
+
+### Live transport trace (opt-in)
+
+Start a session with `gothic-test live alice --trace --game <copy> --profile GothicGame.ini`.
+`--trace-raw` selects bounded, redacted protocol payloads instead of the default curated
+summary. The existing `--trace` screenshot setting remains compatible. The live owner
+reports `traceFile` in its ready/info object; the path is
+`<out>/live-<alias>-<unique>/transport.jsonl`. A separate file is created for each owner:
+the session UUID is assigned by the runner, not an inherited environment variable.
+Do not pass another owner's file or UUID to attribute events.
+
+Each JSONL line uses `traceVersion: 1`. Request and response share `alias`, `session`,
+`sequence` and `requestId`. `source: "bridge"` is the actual game transport, including
+startup (command null), automatic advance/observe/sense, menu, input, actions and quit.
+`source: "client"` represents the owner's authenticated application command, including
+cached responses; `source: "observation-sample"` represents a requested observation
+sample during a subscription (not necessarily an emitted SSE/NDJSON sample). Do not
+count cached commands or samples as additional bridge calls, and do not infer causal
+ownership of every autonomous tick from proximity to a client command. Response rows
+include wall-clock start/end, monotonic latency, transport ok/error, status/receipt/etc.
+when present, and bridge-only `sent` (write accepted locally), `received` (complete frame),
+and image byte count. These are transport facts, not proof of damage, quest success or
+payment. A rejected local attempt can have sent=false; an engine error can have
+received=true. IDs belong to the owning session regardless of other concurrent sessions.
+
+Only the opt-in owner writes the log; auth headers, IPC secrets, local paths and binary
+pixels are not logged. Credential-shaped field names/text are redacted; free-form
+console/typing/card labels are withheld, and raw mode is sanitized, not a byte-perfect
+dump. Avoid recording sensitive text in game mods. Treat log files as local diagnostics
+and delete when no longer needed. Each sanitized tree has bounded depth/items/string
+length and 16 KiB payload cap; `truncated` indicates bounded projection. Unknown fields
+are omitted in summary mode. A maximum of four approximately 8 MiB files is retained
+(current, .1, .2, .3; oldest discarded). Tail current file and read rotations oldest to
+newest if needed, matching both actual alias and session UUID. No cross-session shared
+file or model/panel dependency. Writes are serialized asynchronously and never awaited
+by game actions. At over 512 queued records, a gap marker reports lost **records**;
+a failed write disables tracing and warns once without changing gameplay. On normal
+shutdown queued records flush. A sudden process crash can lose buffered rows;
+rotated or missing rows must not be reconstructed as if observed. Default OFF.
+
 ### Bound dialogue choices
 
 Use runner 0.1.23 and [GothicTest 0.1.20](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.20) or later.
@@ -58,7 +99,13 @@ Fair mode uses a forward scan of up to 100 visible NPCs within 1500 units and 12
 
 - `unsafe` covers an engaged opponent, a visible hostile targeting the hero, attacking or closer than 950 units, a drop in HP in the last two seconds, or death. Nearby neutral bystanders alone do not trigger it.
 - `unknown` covers an unresolved threat lost within the last 15 seconds or a full scan page. Lost entries carry the previous observation tick, time and age. Loss of sight proves neither death nor departure.
-- `clear` applies only to this sample and its local field of view. A paused scan returns `safe: null` and a reason. Check `paused` first. The watch does not take control. Use `cancel ID` or `stop` to interrupt movement and `combat off` to pause polling. The assisted diagnostic mode retains its previous scan and retreat thresholds.
+- `clear` applies only to this sample and its local field of view. A paused scan returns `safe: null` and a reason. Check `paused` first. The default watch is passive. Use `cancel ID` or `stop` to interrupt movement and `combat off` to stop polling and reset the watch options.
+
+With `info.combatPreContact`, send `combat watch radius=1200 interrupt=on` once before travel. The owner checks every active loop, including while the client is thinking. `radius=0..1500` adds early warning for visible living hostiles within that many centimetres. Zero disables the extra warning. Baseline danger thresholds still apply. `interrupt=on` rejects unsafe starts and interrupts standalone forward moves, navigation, item pickup, targeted interaction and following on a fresh warning or recent HP loss. Inspect `action status ID` for `watchInterruption`, including the tick and release confirmation. A paused UI or stale scan blocks guarded travel separately. Dialog, trade, inventory, stats, menu and console all suspend scanning. The watch never chooses a counterattack or escape. Combat input, manual keys, strafing, retreat and local sequences retain their own policies. Set `interruptOn` or an emergency on a sequence.
+
+Plain `combat watch` preserves the options. Use `combat watch interrupt=off radius=0` to restore passive sampling. Compare the returned `sessionId`, `stateGeneration` (when available), `world`, `tick` and `sampledAt`. `lastWarning` retains one observed contact for up to 15 seconds and may be historical. `timing` separates owner queue delay, handler duration and scan duration in milliseconds. The scan can be shared with another request on that tick. These times exclude the client's decision and network round trip. With `combatCursor`, use `combat watch after=N` to include the native engine events, `cursor` and `gap` in the same response. Do not advance the cursor during a UI pause. A gap means incomplete history. Start a new baseline after a load or generation change.
+
+On a compatible bridge `hero.weaponState` reports `equippedMelee`, `equippedRanged`, `mode` and `drawn`. The legacy `hero.melee` slot can be null when a sword is in hand. A single matching drawn weapon fills the corresponding empty equipment field. Ambiguous hands, fists and spells have no confirmed drawn item. Check the result of `draw melee` or `draw ranged` for readiness.
 
 ### Live inventory
 
@@ -255,6 +302,10 @@ MultiProcess allows simultaneous processes. The mod must establish the multiplay
 Commands stay local to the current account. The runner uses a Windows named pipe or Unix socket and per-launch credentials in `~/.gothic-e2e/live`. Keep this directory private. A single owner serializes commands for each installation. A connection is pinned to one launch, even if a later game reuses the same name.
 
 ### Observe and navigate in Live
+
+For visible items, check `placement`, `held`, `attached`, `ground`, `available` and `actions`. A loose object on a table also counts as ground. Use the current `item pick item:ID` offer. The runner rechecks the object, requires focus and checks the inventory delta. A held weapon or food used in an animation can change between observations. Older bridges only provide the action list.
+
+Visible NPCs include `displayName` and `sharedDisplayNameCount`. The count includes the current actor and distinct observed actors with exactly the same displayed name in this world generation. It becomes null for missing names or after the 1,024-actor limit. `ambientLikely` is true for a repeated name with an interaction offer and null otherwise. Never use it to exclude a character or dismiss a new dialogue option.
 
 The Xardas examples below use assisted diagnostics. In fair sessions obtain a destination with `waypoints list local` and pass its `name` to `route to` and `navigate waypoint`. Fair observations and commands follow the limits above.
 
@@ -910,3 +961,23 @@ npx gothic-test test tests --headless --minidump
 ```
 
 Keep the `.dmp`, `.fault` and report together. A dump can contain private process data. Studio does not serve these files. The helper captures the process while the x86 exception handler waits, so use the report for the original fault address. Older bridges, faults before shutdown and forced kills can leave no native record.
+
+### Optional movement on the learned map
+
+`live bot --fair --fair-motor` enables an experimental Live-only controller when the bridge advertises `localGeometry`, `localWaypoints`, `passages` and `combatEvents`. Supply your usual isolated game and start options. Leave the switch off for the original fair behavior. Combining it with `--assisted` is rejected.
+
+- `send bot geometry 200` reads 12 directions at 30° intervals around the actor. The default radius is 150 cm, the maximum 350. Angle 0 is forward. Each row gives the start and end floor elevation, distance and obstruction. An unknown floor is null. A solid never identifies an actor, item or room. No waypoint or actor is discovered by this command.
+- `send bot waypoints list local` and `waypoints list discovered` include `anchor` for measured local joins and `adjacent` for freshly confirmed edges. Each edge has an opaque destination name, absolute heading in degrees from +Z toward +X, length in cm and vertical rise. A known nearby endpoint rechecked behind the actor keeps `visible:false`. Historical `connections` can outlive visibility. No edge guarantees clearance.
+- Use `route to WP_…` and `navigate waypoint WP_…` with a complete discovered ID. A* uses the learned graph. Corner cuts require fresh body probes. A small correction can overlap one bound turn pulse with ordinary forward movement when the arc and threat checks permit it. Large turns retain the stop-and-turn behavior. `action status ID` includes `steering` and `motor` counters during movement. `stop` releases input. Review physical displacement, HP, timing and interruptions in the target game before enabling this in a regression run.
+
+### Live control handoff, replay and navigation logs
+
+Start with `live NAME --headed --allow-physical-mouse` on an isolated local copy. The device starts disabled. Confirm `info.physicalMouse`, focus the window yourself and send `mouse physical on`. The owner cancels ongoing input and checks release. The bridge asks the engine to enable its mouse device and checks the reported device setting. `mouse physical status` reports that setting. IPC, observations, screenshots and the Live clock stay active. No cursor warp, capture, focus change or synthetic click is requested. This is separate from leaving the test session for manual play.
+
+A focus loss observed during frame processing disables the device. Synthetic actions remain locked until `mouse physical off` or `stop` acknowledges release. Use the same recovery after a refused handoff. No action resumes automatically. Device state does not establish that a specific camera or menu received input. Test that separately in the foreground.
+
+Use `checkpoint save N` with a free regular slot on an isolated game copy. Record `checkpointId` from a successful save. `checkpoint load N receipt=UUID` requires this exact receipt in the same owner and a generation-aware bridge. Each successful load request reports its own `replayId`, `generationChanged`, actual state and `restored`. Check the returned values or `checkpoint status` before continuing. A matching world name alone cannot confirm a load. An unchanged generation or disagreement in measured fields yields a mismatch. Existing `checkpoint load N` still accepts session-created checkpoints on older DLLs, where generation evidence may be null. The check compares position within 150 cm, world, level, HP, guild, XP, armor and journal summaries. It cannot certify every script variable. Reacquire targets and choices.
+
+With `--show-commands` and `info.navigationCards` a direct `navigate` has a single retained card. Its final label includes acknowledged heading requests and forward releases. These are command counts, not measured distance or yaw. Older DLLs keep the timed label. The optional JSONL trace adds `source: "navigation"` events marked `begin`, `step` and `end`, keyed by action ID and tick. Compare motor decisions with bridge request/response pairs tagged `activeActionId`. This tag indicates the active operation at send time. Internal polls are not additional user commands.
+
+In fair mode both trace levels withhold unfiltered bridge replies, even with `--trace-raw`. Client responses have passed through the Live policy. Plan text, typed input and card labels are withheld from command logs. Do not copy raw diagnostic files to public reports.

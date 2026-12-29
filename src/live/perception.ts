@@ -13,9 +13,92 @@ export interface Entity extends Partial<Motion> {
   distance: number;
   actions: string[];
   focused: boolean;
+  /** Display text of an observed NPC, never an instance fallback. */
+  displayName?: string | null;
+  /** Distinct witnessed NPC IDs with the same label, including this one. */
+  sharedDisplayNameCount?: number | null;
+  /** A shared label is only a hint. It must not disable interactions. */
+  ambientLikely?: boolean | null;
+  /** Loose world object, hand, equipment, animation attachment or storage. */
+  placement?: 'ground' | 'held' | 'equipped' | 'attached' | 'container' | 'unknown';
+  held?: boolean | null;
+  attached?: boolean | null;
+  ground?: boolean | null;
+  available?: boolean;
+  /** Assisted-only script ownership marker, not a theft prediction. */
+  ownership?: 'restricted' | 'player' | 'unmarked';
   state?: number;
   locked?: boolean;
   occupied?: boolean;
+}
+/** A bounded count for this Live session and world generation only. */
+export class WitnessedNames {
+  private readonly names = new Map<string, string>();
+  private overflow = false;
+
+  reset() {
+    this.names.clear();
+    this.overflow = false;
+  }
+
+  annotate(entities: Entity[]) {
+    // Collect the entire sample before decorating the first matching NPC.
+    const observed = (e: Entity) =>
+      e.type === 'npc' && e.visible && /^npc:[1-9]\d*$/.test(e.id) && typeof e.name === 'string';
+    for (const e of entities) {
+      if (!observed(e)) continue;
+      if (!e.name.trim()) this.names.delete(e.id);
+      else if (this.names.has(e.id) || this.names.size < 1024) this.names.set(e.id, e.name);
+      else this.overflow = true;
+    }
+    if (!entities.some(observed)) return entities;
+    const counts = new Map<string, number>();
+    for (const name of this.names.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
+    return entities.map((e) => {
+      if (!observed(e)) return e;
+      const displayName = e.name.trim() ? e.name : null;
+      const count = this.overflow || !displayName ? null : (counts.get(displayName) ?? null);
+      return {
+        ...e,
+        displayName,
+        sharedDisplayNameCount: count,
+        ambientLikely:
+          count !== null && count > 1 && e.actions?.includes('interact ' + e.id) ? true : null,
+      };
+    });
+  }
+}
+
+/** Recheck the exact entity and its current pickup offer. Legacy bridges
+ * supply only actions. A partial set of new placement facts fails closed. */
+export function canPick(e: Entity) {
+  if (e.type !== 'item' || !e.visible || !e.instance || !e.actions?.includes('item pick ' + e.id))
+    return false;
+  if (e.ownership === 'restricted') return false;
+  if (
+    e.placement === undefined &&
+    e.available === undefined &&
+    e.ground === undefined &&
+    e.held === undefined &&
+    e.attached === undefined
+  )
+    return true;
+  return (
+    e.placement === 'ground' &&
+    e.ground === true &&
+    e.available === true &&
+    e.held === false &&
+    e.attached === false
+  );
+}
+
+function publicEntities(entities: Entity[], names: WitnessedNames) {
+  const rows = names.annotate(entities);
+  const hidden = (e: Entity) =>
+    e.type === 'item' && (e.available || e.actions?.length > 0) && !canPick(e);
+  return rows.some(hidden)
+    ? rows.map((e) => (hidden(e) ? { ...e, available: false, actions: [] } : e))
+    : rows;
 }
 export interface Dialog {
   snapshot?: number | null;
@@ -126,18 +209,28 @@ function actions(view: Observation, state: GameState) {
   return available;
 }
 
-export async function query(words: string[], request: Request, state: GameState) {
+export async function query(
+  words: string[],
+  request: Request,
+  state: GameState,
+  names = new WitnessedNames(),
+) {
   const [op, arg = '', value = '', extra = ''] = words;
   if (op === 'observe' || op === 'nearby' || (op === 'actions' && words.length === 1)) {
     const view = (await request(scan(words))) as Observation;
     if (!Array.isArray(view?.nearby) || !Number.isSafeInteger(view.tick) || !view.hero)
       throw Error('Invalid live observation');
-    if (op === 'nearby') return view.nearby;
-    if (op === 'actions') return actions(view, state);
-    return view;
+    const nearby = publicEntities(view.nearby, names);
+    if (op === 'nearby') return nearby;
+    if (op === 'actions') return actions({ ...view, nearby }, state);
+    return { ...view, nearby };
   }
-  if (op === 'inspect' && (words.length === 2 || (words.length === 3 && value === 'mode=all')))
-    return request('sense inspect ' + entityId(arg) + (value ? ' all' : ''));
+  if (op === 'inspect' && (words.length === 2 || (words.length === 3 && value === 'mode=all'))) {
+    const entity = (await request(
+      'sense inspect ' + entityId(arg) + (value ? ' all' : ''),
+    )) as Entity;
+    return publicEntities([entity], names)[0];
+  }
   if (op === 'raycast') {
     const opts = options(words.slice(1), ['direction', 'distance']);
     const name = opts.get('direction') ?? 'forward';

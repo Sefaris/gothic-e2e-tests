@@ -25,6 +25,8 @@ import { hasFlag } from '../errors.ts';
 
 async function start({
   live = false,
+  allowPhysicalMouse = false,
+  transportTrace,
   game,
   folder,
   profile = 'GothicGame.ini',
@@ -66,7 +68,10 @@ async function start({
   const id = randomBytes(16).toString('hex');
   const fault = folder && windows ? resolve(folder, 'shutdown-' + id + '.fault') : '';
   const dump = fault && minidump && !headed ? fault.replace(/\.fault$/, '.dmp') : '';
-  const connection = new Connection(resolveGameEncoding(gameLanguage, gameEncoding));
+  const connection = new Connection(
+    resolveGameEncoding(gameLanguage, gameEncoding),
+    transportTrace,
+  );
   let connected = false;
   const attach = (stream: Duplex) => {
     connected = true;
@@ -152,6 +157,7 @@ async function start({
           .join(' '),
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
         GOTHIC_TEST_LIVE: live ? '1' : '0',
+        GOTHIC_TEST_PHYSICAL_MOUSE: live && headed && allowPhysicalMouse ? '1' : '0',
         GOTHIC_TEST_HEADLESS_AUDIO: headlessAudio ? '1' : '0',
         GOTHIC_TEST_ALT_RENDERER: alt ? '1' : '0',
         GOTHIC_TEST_WINDOWED: windows && !headed && (renderer === 'no-dx11' || alt) ? '1' : '0',
@@ -308,6 +314,14 @@ async function start({
               perception: 'perception' in hello && hello.perception === true,
               ...('localWaypoints' in hello &&
                 hello.localWaypoints === true && { localWaypoints: true }),
+              ...('localGeometry' in hello &&
+                hello.localGeometry === true && { localGeometry: true }),
+              ...('navigationCards' in hello &&
+                hello.navigationCards === true && { navigationCards: true }),
+              ...(allowPhysicalMouse &&
+                headed &&
+                'physicalMouse' in hello &&
+                hello.physicalMouse === true && { physicalMouse: true }),
               ...('liveJournal' in hello && hello.liveJournal === true && { liveJournal: true }),
               ...('dialogHistory' in hello &&
                 hello.dialogHistory === true && { dialogHistory: true }),

@@ -4,12 +4,19 @@ import type { Position, Entity } from './perception.ts';
 import type { Point, Route } from './passages.ts';
 
 type Node = Point & {
+  anchor?: boolean;
   connections: string[];
   visible: boolean;
   visited: boolean;
   technical: boolean;
 };
-type Page = { world: string; tick: number; points: Node[]; next: number | null };
+type Page = {
+  world: string;
+  tick: number;
+  stateGeneration?: number;
+  points: Node[];
+  next: number | null;
+};
 const fairName = /^WP_[0-9A-F]{24}$/;
 type Mark = {
   name: string;
@@ -67,7 +74,12 @@ export class Exploration {
   private sample: Page | undefined;
   private sampleQuery = '';
   private readonly fair: boolean;
-  constructor(profile: string, saved?: unknown, fair = false) {
+  private readonly snapshot: (() => GameState) | undefined;
+  get motor() {
+    return !!this.snapshot;
+  }
+  constructor(profile: string, saved?: unknown, fair = false, snapshot?: () => GameState) {
+    this.snapshot = fair ? snapshot : undefined;
     this.profile = profile;
     this.saved = saved;
     this.fair = fair;
@@ -102,14 +114,17 @@ export class Exploration {
     this.merge(data.points, false, data.format === 'gothic-discovery-2');
     this.saved = undefined;
   }
-  private merge(points: Node[], fresh: boolean, aliased = false) {
+  private merge(points: Node[], fresh: boolean, aliased = false, hints: readonly string[] = []) {
     const names = new Set(points.map((p) => p?.name));
     if (names.size !== points.length) throw Error('Duplicate discovery waypoint');
     for (const p of points) {
       if (
         !validNode(p) ||
         (fresh
-          ? p.visible !== true || p.technical !== false
+          ? (p.visible !== true &&
+              !(this.motor && p.visible === false && p.anchor === true && !p.visited)) ||
+            p.technical !== false ||
+            (this.motor && typeof p.anchor !== 'boolean')
           : Object.keys(p).some((k) => !['name', 'pos', 'visited', 'connections'].includes(k))) ||
         p.connections.some((n) => !names.has(n) || n === p.name)
       )
@@ -129,7 +144,8 @@ export class Exploration {
       points = points.map((p) => ({
         name: aliases.get(p.name)!,
         pos: p.pos,
-        visible: fresh,
+        visible: fresh && p.visible,
+        ...(fresh && this.motor && { anchor: p.anchor === true }),
         visited: p.visited,
         technical: false,
         connections: p.connections.map((n) => aliases.get(n)!),
@@ -137,20 +153,30 @@ export class Exploration {
     }
     for (const p of points) {
       const old = this.nodes.get(p.name);
+      if (fresh && !p.visible && (!old || !hints.includes(p.name)))
+        throw Error('Unobserved local waypoint');
       if (old && distance(old.pos, p.pos) > 1)
         throw Error('Waypoint position changed. Check the map version');
     }
     // A rejected page must not teach even its valid prefix to the client.
     if (fresh) for (const node of this.nodes.values()) node.visible = false;
+    const refreshed = fresh && this.motor ? new Set(points.map((p) => p.name)) : undefined;
     for (const p of points) {
       const old = this.nodes.get(p.name);
       const node = old?.node ?? this.nodes.size + 1;
       const row = {
         name: p.name,
         pos: p.pos,
-        connections: [...new Set([...(old?.connections ?? []), ...p.connections])],
+        // Two freshly observed endpoints supersede an earlier connection.
+        // Edges outside the sample remain known, never presumed walkable.
+        connections: [
+          ...new Set([
+            ...(old?.connections ?? []).filter((k) => !refreshed?.has(k)),
+            ...p.connections,
+          ]),
+        ],
         node,
-        visible: fresh,
+        visible: fresh && p.visible,
         visited: p.visited || !!old?.visited,
         technical: false,
       };
@@ -174,13 +200,71 @@ export class Exploration {
   }
   async local(request: Request, tick: number, radius = 1500, fov = 120) {
     const query = 'sense localwp ' + radius + ' ' + fov;
-    if (this.sample?.tick === tick && this.sampleQuery === query) return this.sample;
-    const page = (await request(query)) as Page;
+    const state = this.snapshot?.();
+    if (
+      this.sample?.tick === tick &&
+      this.sampleQuery === query &&
+      (!state || this.sample.stateGeneration === state.stateGeneration)
+    )
+      return this.sample;
+    let hints: Node[] = [];
+    let suffix = '';
+    if (state) {
+      const { x, y, z } = state.hero;
+      const here: Position = [x, y, z];
+      // Only ask to recheck nearby points we already witnessed. The engine
+      // may reconnect one just behind us to a new endpoint in the cone.
+      hints = [...this.nodes.values()]
+        .filter(
+          (p) =>
+            distance(here, p.pos) <= Math.min(radius, 350) &&
+            p.pos.every((v) => Math.abs(v) <= 1000000),
+        )
+        .sort((a, b) => distance(here, a.pos) - distance(here, b.pos))
+        .slice(0, 3);
+      suffix = ' ' + (hints.map((p) => p.pos.map(Math.round).join(',')).join(';') || '-');
+    }
+    const page = (await request(query + suffix)) as Page;
     if (page?.world !== this.world || !Array.isArray(page.points) || page.tick !== tick)
       throw Error('Stale local graph');
-    const points = this.merge(page.points, true);
+    if (
+      state &&
+      (!state.stateGeneration ||
+        page.stateGeneration !== state.stateGeneration ||
+        this.snapshot?.().stateGeneration !== state.stateGeneration ||
+        this.snapshot?.().frame !== tick ||
+        this.snapshot?.().world !== page.world ||
+        page.points.length > 128)
+    )
+      throw Error('Stale local graph generation');
+    if (state) {
+      const { x, y, z } = state.hero;
+      const here: Position = [x, y, z];
+      if (
+        !here.every(Number.isFinite) ||
+        page.points.some(
+          (p) =>
+            !validNode(p) ||
+            distance(here, p.pos) > (p.anchor ? Math.min(radius, 350) : radius) + 1 ||
+            (p.anchor && Math.abs(y - p.pos[1]) > 161),
+        )
+      )
+        throw Error('Invalid local waypoint range');
+    }
+    const points = this.merge(
+      page.points,
+      true,
+      false,
+      hints.map((n) => n.name),
+    );
     this.sampleQuery = query;
-    this.sample = { world: this.world, tick, points, next: page.next };
+    this.sample = {
+      world: this.world,
+      tick,
+      points,
+      next: page.next,
+      ...(state && { stateGeneration: state.stateGeneration! }),
+    };
     return this.sample;
   }
   // An ID from another launch may already be visible here. Check the local
@@ -219,11 +303,29 @@ export class Exploration {
     const scope = words[2];
     if (scope !== 'local' && scope !== 'discovered') throw Error('Expected local or discovered');
     const points = scope === 'local' ? local.points : [...this.nodes.values()];
+    const fresh = new Map(local.points.map((n) => [n.name, n]));
     return {
       world: this.world,
       scope,
       tick: local.tick,
-      points: points.slice(offset, offset + limit),
+      ...(this.motor && { stateGeneration: local.stateGeneration }),
+      points: points.slice(offset, offset + limit).map((p) => {
+        if (!this.motor) return p;
+        const current = fresh.get(p.name);
+        const adjacent =
+          current?.connections.map((name) => {
+            const to = fresh.get(name)!;
+            const dx = to.pos[0] - p.pos[0],
+              dz = to.pos[2] - p.pos[2];
+            return {
+              name,
+              heading: (Math.atan2(dx, dz) * 180) / Math.PI,
+              distance: distance(to.pos, p.pos),
+              rise: to.pos[1] - p.pos[1],
+            };
+          }) ?? [];
+        return { ...p, anchor: !!current?.anchor, adjacent };
+      }),
       next: offset + limit < points.length ? offset + limit : null,
     };
   }
@@ -239,7 +341,8 @@ export class Exploration {
     const pos: Position = [state.hero.x, state.hero.y, state.hero.z];
     // A sample row only knows this cone. Resolve the visible starting point
     // in the learned graph so its node ID and earlier witnessed edges survive.
-    const anchor = nearest(this.sample?.points ?? [], pos);
+    const candidates = (this.sample?.points ?? []).filter((n) => !this.motor || n.anchor);
+    const anchor = nearest(candidates, pos);
     const start =
       startId !== undefined ? this.ids.get(startId) : anchor && this.nodes.get(anchor.name);
     let end: Node | undefined;
@@ -249,7 +352,12 @@ export class Exploration {
     else end = [...this.nodes.values()].find((p) => p.name.toUpperCase() === target.toUpperCase());
     const noRoute = { available: false, points: [], reason: 'No discovered route' };
     if (!start && startId === undefined && typeof target === 'string' && this.fair)
-      return { ...noRoute, reason: 'No visible waypoint to start the route' };
+      return {
+        ...noRoute,
+        reason: this.motor
+          ? 'No clear local route anchor within 350 cm'
+          : 'No visible waypoint to start the route',
+      };
     if (!start || !end) return noRoute;
     const cuts = new Set(mask.split(','));
     const open = new Set([start]),
@@ -284,6 +392,19 @@ export class Exploration {
         cost.set(next, candidate);
         prev.set(next, current);
         open.add(next);
+      }
+    }
+    if (this.motor && startId === undefined) {
+      // The closest anchor may be an isolated node. Only try another
+      // overlapping, body-checked join after the nearest has no path.
+      for (const row of candidates
+        .filter((n) => n.name !== start.name && n.name !== end.name && n.connections.length > 0)
+        .sort((a, b) => distance(pos, a.pos) - distance(pos, b.pos))
+        .slice(0, 3)) {
+        const id = this.nodes.get(row.name)?.node;
+        if (!id) continue;
+        const alternative = this.route(state, String(end.node), id, mask);
+        if (alternative.available) return alternative;
       }
     }
     return noRoute;

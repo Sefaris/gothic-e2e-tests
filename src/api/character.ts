@@ -63,6 +63,17 @@ export function character<T extends Character>(actor: T): T {
   };
 }
 
+function weapons(value: GameState['hero']['weaponState']) {
+  if (!value || !['sheathed', 'fist', 'melee', 'ranged', 'spell', 'unknown'].includes(value.mode))
+    throw Error('Invalid weapon state');
+  return {
+    mode: value.mode,
+    equippedMelee: item(value.equippedMelee),
+    equippedRanged: item(value.equippedRanged),
+    drawn: item(value.drawn),
+  };
+}
+
 export function gameplay(state: GameState): GameState {
   const { hero } = state;
   const characterScreenOpen = state.characterScreenOpen ?? null;
@@ -78,6 +89,7 @@ export function gameplay(state: GameState): GameState {
       leftHand: item(hero.leftHand),
       rightHand: item(hero.rightHand),
       weaponMode: integer(hero.weaponMode),
+      ...(hero.weaponState !== undefined && { weaponState: weapons(hero.weaponState) }),
     },
   };
 }

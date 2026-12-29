@@ -259,7 +259,7 @@ export class PassageController {
         obstacle.kind === 'closed-gate' ||
         (obstacle.kind === 'door' && obstacle.locked));
     if (!height && !stalled && (!obstacle || (obstacle.distance > reach && !hard)))
-      return { heading, detour: false };
+      return { heading, detour: false, continuityClear: obstacle === null && reach >= 130 };
     await driver.forward(false);
     const fan = directions.length > 1 ? directions : await scan(heading, reach, true);
     const availableDirections = fan
@@ -295,7 +295,7 @@ export class PassageController {
         since: performance.now(),
         origin: pos,
       };
-      return { heading: this.turn.heading, detour: true };
+      return { heading: this.turn.heading, detour: true, startedDetour: true };
     }
     if (from && point && end && this.diversions.length < 4) {
       const alternative = await driver.routes?.avoid(driver.request, from, point, end, {

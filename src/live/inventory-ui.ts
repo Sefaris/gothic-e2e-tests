@@ -28,7 +28,18 @@ interface Cursor {
 
 export function heroSummary({ hero }: GameState) {
   const { hp, maxHp, mana, maxMana, melee, ranged, armor, weaponMode, x, y, z } = hero;
-  return { hp, maxHp, mana, maxMana, melee, ranged, armor, weaponMode, pos: [x, y, z] };
+  return {
+    hp,
+    maxHp,
+    mana,
+    maxMana,
+    melee,
+    ranged,
+    armor,
+    weaponMode,
+    ...(hero.weaponState && { weaponState: hero.weaponState }),
+    pos: [x, y, z],
+  };
 }
 
 async function cursor(driver: Driver) {

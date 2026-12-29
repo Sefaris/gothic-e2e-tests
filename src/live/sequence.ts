@@ -3,7 +3,7 @@ import { bounded, identifier } from '../api/arguments.ts';
 import { message } from '../errors.ts';
 import { type Combat, Shot } from './combat.ts';
 import { Navigation, type Outcome, type Driver } from './navigation.ts';
-import { entityId, type Entity, type Observation } from './perception.ts';
+import { canPick, entityId, type Entity, type Observation } from './perception.ts';
 import type { Operation } from './tasks.ts';
 import {
   Conversation,
@@ -187,8 +187,8 @@ class Pickup implements Operation {
   async step(driver: Driver): Promise<Outcome | undefined> {
     if (!this.nav) {
       const scan = (await driver.request('sense scan item 2500 360 100 0')) as Observation;
-      const item = scan.nearby.find((n: Entity) => n.visible && n.instance === this.instance);
-      if (!item) return { status: 'blocked', reason: 'No visible ' + this.instance };
+      const item = scan.nearby.find((n: Entity) => n.instance === this.instance && canPick(n));
+      if (!item) return { status: 'blocked', reason: 'No visible available ' + this.instance };
       this.nav = new Navigation({
         type: 'entity',
         id: entityId(item.id),

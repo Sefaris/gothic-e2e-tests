@@ -1,4 +1,5 @@
 import type { GameState, Request } from '../api/types.ts';
+import { randomUUID } from 'node:crypto';
 import { identifier } from '../api/arguments.ts';
 import type { Dialog } from './perception.ts';
 
@@ -37,7 +38,11 @@ function effects(before: Baseline, after: Baseline) {
 /** Observe consequences separately, including rewards applied after the last spoken line. */
 export class Decisions {
   private baseline: { choice: Dialog['options'][number]; before: Baseline } | undefined;
-  private readonly slots = new Map<number, Baseline>();
+  private readonly slots = new Map<number, { id: string; baseline: Baseline }>();
+  requireCheckpoint(slot: number, receipt: string) {
+    if (this.slots.get(slot)?.id !== receipt)
+      throw Error('Unknown or stale checkpoint receipt in this Live session');
+  }
   invalidateChoice() {
     this.baseline = undefined;
   }
@@ -102,8 +107,10 @@ export class Decisions {
         throw Error('Checkpoint save requires a living hero outside menus and dialogue');
       await frame('sense checkpoint ' + slot);
       const saved = await capture(state(), request);
-      this.slots.set(slot, saved);
+      const checkpointId = randomUUID();
+      this.slots.set(slot, { id: checkpointId, baseline: saved });
       return {
+        checkpointId,
         slot,
         saved: true,
         guild: saved.guild,
@@ -113,14 +120,24 @@ export class Decisions {
         frame: state().frame,
       };
     }
-    const saved = this.slots.get(slot);
-    if (!saved) throw Error('Expected a checkpoint created by this Live session');
+    const existing = this.slots.get(slot);
+    if (!existing) throw Error('Expected a checkpoint created by this Live session');
+    const { id: checkpointId, baseline: saved } = existing;
+    const previousGeneration = state().stateGeneration;
     this.baseline = undefined;
     await frame('load ' + slot);
     const loaded = await capture(state(), request);
     const delta = effects(saved, loaded);
     const distance = Math.hypot(saved.x - loaded.x, saved.y - loaded.y, saved.z - loaded.z);
+    const currentGeneration = state().stateGeneration;
+    const generationChanged =
+      previousGeneration === undefined
+        ? null
+        : Number.isSafeInteger(currentGeneration) &&
+          currentGeneration! > 0 &&
+          currentGeneration !== previousGeneration;
     const restored =
+      generationChanged !== false &&
       distance <= 150 &&
       loaded.world === saved.world &&
       loaded.level === saved.level &&
@@ -133,6 +150,10 @@ export class Decisions {
     const { journal: topics, ...actual } = loaded;
     return {
       slot,
+      checkpointId,
+      replayId: randomUUID(),
+      previousGeneration: previousGeneration ?? null,
+      generationChanged,
       restored,
       distance,
       hpDelta: loaded.hp - saved.hp,

@@ -24,7 +24,8 @@ function usage(t: ReturnType<typeof messages>) {
   return `gothic-test init [--no-install]
 gothic-test install-skill
 gothic-test update-agent [--check]
-gothic-test live <name> [--slot N | --new-game] [--fair | --assisted] [--learned-map FILE] [--sync VAR1,VAR2] [--show-commands] [--headless | --headed]
+gothic-test live <name> [--slot N | --new-game] [--fair [--fair-motor] | --assisted] [--learned-map FILE] [--sync VAR1,VAR2] [--show-commands] [--trace | --trace-raw] [--headless | --headed [--allow-physical-mouse]]
+gothic-test send <name> mouse physical on|off|status
 gothic-test sessions
 gothic-test attach <name>
 gothic-test send <name> get_state|move forward 2000|turn left 250|interact|follow NAME|compare NAME|stop|quit
@@ -42,6 +43,7 @@ gothic-test send <name> navigate waypoint NAME | navigate entity ID | navigation
 gothic-test send <name> sequence [--wait] @plan.json | cancel ID
 gothic-test send <name> passage [distance]
 gothic-test send <name> combat watch|state|off | combat retreat WP... | escape WP... | follow npc:ID [distance]
+gothic-test send <name> combat watch [radius=0..1500] [interrupt=on|off] [after=N]
 gothic-test send <name> access state | ranged shoot npc:ID | ranged state npc:ID
 gothic-test send <name> dialog choose SCRIPT snapshot=N | dialog verify | checkpoint save|load N | checkpoint status
 gothic-test send <name> actions | interact ID | dialog state | dialog choose ID | dialog skip [all]
@@ -138,6 +140,8 @@ export async function runCli(
       check: { type: 'boolean' },
       'new-game': { type: 'boolean' },
       'show-commands': { type: 'boolean' },
+      'fair-motor': { type: 'boolean' },
+      'allow-physical-mouse': { type: 'boolean' },
       fair: { type: 'boolean' },
       assisted: { type: 'boolean' },
       'learned-map': { type: 'string' },
@@ -176,6 +180,7 @@ export async function runCli(
       'headless-audio': { type: 'boolean' },
       'no-headless-audio': { type: 'boolean' },
       trace: { type: 'boolean' },
+      'trace-raw': { type: 'boolean' },
       minidump: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       screenshots: { type: 'string' },
@@ -221,11 +226,15 @@ export async function runCli(
     (command !== 'live' &&
       (values['new-game'] ||
         values['show-commands'] ||
+        values['fair-motor'] ||
+        values['allow-physical-mouse'] ||
+        values['trace-raw'] ||
         values.sync !== undefined ||
         values.fair ||
         values.assisted ||
         values['learned-map'])) ||
-    (values.assisted && values.fair) ||
+    (values.assisted && (values.fair || values['fair-motor'])) ||
+    (values['allow-physical-mouse'] && !values.headed) ||
     (values.live && (command !== 'studio' || positionals.length > 0)) ||
     (values['skip-dialogs'] && values['full-dialogs']) ||
     (values.dx11 && (values['no-dx11'] || values['alt-renderer'] || values.renderer)) ||
@@ -322,6 +331,13 @@ export async function runCli(
         ...options,
         newGame: !!values['new-game'],
         showCommands: !!values['show-commands'],
+        ...(values['fair-motor'] && { fairMotor: true }),
+        ...(values['allow-physical-mouse'] && { allowPhysicalMouse: true }),
+        ...(values['trace-raw']
+          ? { traceMode: 'raw' as const }
+          : values.trace
+            ? { traceMode: 'summary' as const }
+            : {}),
         policy: values.assisted ? 'assisted' : 'fair',
         ...(values['learned-map'] && { learnedMap: resolve(values['learned-map']) }),
         sync: values.sync ?? '',

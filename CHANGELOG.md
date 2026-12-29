@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.24 — 2026-12-29
+
+Pair with [GothicTest 0.1.21](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.21) and restart Live. The default fair movement policy is unchanged.
+
+- Try [`--fair-motor`](docs/guide.md#optional-movement-on-the-learned-map) for measured turns on discovered routes. Inspect local clearance with `geometry 150`. The scan reports anonymous obstacles.
+- Check item placement and focus before pickup and verify the inventory change. Repeated display names now give an optional hint based on NPCs actually seen. Every dialogue remains available.
+- Use [`combat watch radius=1200 interrupt=on`](docs/guide.md#watching-threats-during-movement) for early interruptions. Check the last interruption, event cursor and `hero.weaponState` to distinguish equipment from a drawn weapon.
+- Match a checkpoint to a save receipt within one session. Opt into physical mouse handoff in headed Live. Inspect movement corrections in one navigation card and an optional bounded, redacted [trace](docs/guide.md#live-transport-trace-opt-in).
+
 ## 0.1.23 — 2026-12-29
 
 - With [GothicTest 0.1.20](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.20), `dialog context` returns the visible menu, trading balance when available and complete journal from one engine sample. Live invalidates older observations on loads and world changes.

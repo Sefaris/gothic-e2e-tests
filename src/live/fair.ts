@@ -2,18 +2,28 @@ import type { Request, GameState } from '../api/types.ts';
 import type { Exploration } from './exploration.ts';
 import { visibleContext } from './dialog-context.ts';
 import { measuredPassage } from './passages.ts';
-import type { Dialog, Observation, Position } from './perception.ts';
+import { clearArc, localGeometry, measuredCorridor } from './local-geometry.ts';
+import { canPick, type Dialog, type Observation, type Position } from './perception.ts';
 
 export const fairPassageLimit = 350;
+
+// LiveInteraction and LiveEvents identify the two actors by script instance.
+// Translate their roles while retaining the visible name and conversation IDs.
+function role(speaker?: string | null, participant?: string | null) {
+  if (!speaker || !participant) return null;
+  return speaker === participant ? 'partner' : 'hero';
+}
 
 function displayed(d: Dialog | null) {
   return (
     d && {
       ...d,
+      instance: null,
+      speaker: role(d.speaker, d.instance),
       info: null,
       condition: null,
       information: null,
-      options: d.options.map((o) => ({ ...o, script: null, info: null })),
+      options: d.options.map((o) => ({ id: o.id, label: o.label, script: null, info: null })),
     }
   );
 }
@@ -72,8 +82,19 @@ export function fairRequest(
     const known = (id: unknown) => id === 'hero' || (typeof id === 'string' && ids.has(id));
     const visible = nearby.map((e) => {
       const v = e as typeof e & { enemy?: string; target?: string };
+      // Do not seed contact memory or hints with an NPC's script identity.
+      // A restricted item can be unavailable without exposing its owner.
+      const observed = { ...e };
+      if (e.type === 'npc') delete observed.instance;
+      if (e.type === 'item') {
+        if (!canPick(e)) {
+          observed.actions = [];
+          observed.available = false;
+        }
+        delete observed.ownership;
+      }
       return {
-        ...e,
+        ...observed,
         aiState: undefined,
         enemy: known(v.enemy) ? v.enemy : null,
         target: known(v.target) ? v.target! : null,
@@ -133,6 +154,8 @@ export function fairRequest(
       const e = view.nearby.find((v) => v.id === a);
       if (!e) throw Error('Entity is not visible');
       if (op === 'inspect') return e;
+      if (op === 'ready' && e.type === 'item' && !canPick(e))
+        throw Error('Item unavailable for pickup');
       if (op !== 'approach') return raw(command);
       return map.route(state(), e.pos);
     }
@@ -152,7 +175,11 @@ export function fairRequest(
       if (Math.abs(+a) > 60 || +b > 600) throw Error('Use a forward ray within 600 units');
       return { ...((await raw(command)) as object), access: null };
     }
+    if (map.motor && op === 'geometry') return localGeometry(raw, state, +a);
+    if (map.motor && op === 'arc') return clearArc(raw, state, +a);
     if (op === 'passage') {
+      if (map.motor)
+        return measuredCorridor(raw, state, +a, +b, Math.min(+c, fairPassageLimit), +d);
       const sample = measuredPassage(
         await raw(['sense passage', a, b, Math.min(+c, fairPassageLimit), d, '0'].join(' ')),
       );
@@ -173,12 +200,26 @@ export function fairRequest(
     if (command === 'sense context') return visibleContext(await raw(command));
     if (op === 'dialog') return displayed((await raw(command)) as Dialog | null);
     if (op === 'history') {
-      const page = (await raw(command)) as { events: { choice?: { id: string; label: string } }[] };
+      const page = (await raw(command)) as {
+        events: {
+          seq: number;
+          type: string;
+          participant?: string;
+          speaker?: string;
+          id?: string | null;
+          choice?: { id: string; label: string };
+        }[];
+      };
       return {
         ...page,
-        events: page.events.map((e) =>
-          e.choice ? { ...e, choice: { id: e.choice.id, label: e.choice.label } } : e,
-        ),
+        events: page.events.map((e) => ({
+          ...e,
+          ...(e.participant && { participant: 'partner' }),
+          ...(e.speaker && { speaker: role(e.speaker, e.participant) }),
+          // A voice resource name can contain a quest or actor symbol.
+          ...(e.type === 'line' && e.id && { id: 'line:' + e.seq }),
+          ...(e.choice && { choice: { id: e.choice.id, label: e.choice.label } }),
+        })),
       };
     }
     if (

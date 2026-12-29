@@ -4,6 +4,7 @@ import { Navigation, type Destination, type Driver, type Outcome } from './navig
 import { message } from '../errors.ts';
 import { ActionMotion } from './combat-events.ts';
 import type { Dialog } from './perception.ts';
+import type { WatchInterruption } from './combat-watch.ts';
 
 type Status = 'running' | 'cancelled' | Outcome['status'];
 type Progress = {
@@ -19,7 +20,8 @@ export interface Operation {
   step(driver: Driver): Promise<Outcome | undefined>;
   finish?(status: Exclude<Status, 'running'>, reason: string, state: GameState): void;
 }
-type RecordEntry = Progress & Partial<Navigation['details']>;
+type RecordEntry = Progress &
+  Partial<Navigation['details']> & { watchInterruption?: WatchInterruption };
 
 export class LiveTasks {
   private readonly history = new Map<string, RecordEntry>();
@@ -32,6 +34,12 @@ export class LiveTasks {
   private latest: RecordEntry | undefined;
   get running() {
     return this.active?.actionId ?? null;
+  }
+  get guardedTravel() {
+    // Explicit escape, combat and sequence emergency policies retain control.
+    return /^(?:move forward |navigate |item pick |interact |follow )/.test(
+      this.active?.command ?? '',
+    );
   }
   get automating() {
     return !!this.navigation || !!this.speaker;
@@ -82,7 +90,12 @@ export class LiveTasks {
       ? { ...this.active, ...this.navigation?.details, ...this.motion?.details }
       : (this.latest ?? { status: 'idle' });
   }
-  end(status: Exclude<Status, 'running'>, reason: string, state: GameState) {
+  end(
+    status: Exclude<Status, 'running'>,
+    reason: string,
+    state: GameState,
+    watchInterruption?: WatchInterruption,
+  ) {
     if (!this.active) return;
     this.navigation?.finish?.(status, reason, state);
     this.motion?.observe(state);
@@ -94,6 +107,7 @@ export class LiveTasks {
       tick: state.frame,
       status,
       reason,
+      ...(watchInterruption && { watchInterruption }),
     };
     this.history.set(this.active.actionId, this.latest);
     if (this.history.size > 64) this.history.delete(this.history.keys().next().value!);

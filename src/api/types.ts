@@ -160,6 +160,17 @@ export interface GameState {
     readonly rightHand: string | null;
     /** Native NPC_WEAPON_* mode, zero when sheathed. Null on an older bridge. */
     readonly weaponMode: number | null;
+    /** The observed mode and weapon instances. Older bridges omit this object. */
+    readonly weaponState?: {
+      /** Mode reported by the engine. A mode alone does not confirm the end of a draw animation. */
+      readonly mode: 'sheathed' | 'fist' | 'melee' | 'ranged' | 'spell' | 'unknown';
+      /** Native melee equipment slot, falling back to an unambiguous drawn melee weapon. */
+      readonly equippedMelee: string | null;
+      /** Native ranged equipment slot, falling back to an unambiguous drawn ranged weapon. */
+      readonly equippedRanged: string | null;
+      /** One hand-held weapon matching the active mode, null for fists, spells or ambiguous hands. */
+      readonly drawn: string | null;
+    };
     /** Equipped armor instance, or null when no armor is worn. */
     readonly armor: string | null;
   };

@@ -3,6 +3,7 @@ import type { EngineSetting } from '../project/engine.ts';
 import type { GameEncoding, GameLanguage, Language } from '../i18n/index.ts';
 import type { Request } from '../api/types.ts';
 import type { Shutdown } from './shutdown.ts';
+import type { TransportTrace } from './trace.ts';
 import type { Capture, Renderer } from '../project/settings.ts';
 
 export interface Session {
@@ -18,6 +19,9 @@ export interface Session {
     combatCursor?: boolean;
     commandCards?: boolean;
     localWaypoints?: boolean;
+    localGeometry?: boolean;
+    physicalMouse?: boolean;
+    navigationCards?: boolean;
     dialogHistory?: boolean;
     dialogReceipts?: boolean;
     liveJournal?: boolean;
@@ -31,6 +35,8 @@ export interface Session {
 
 export interface LaunchOptions {
   live?: boolean;
+  transportTrace?: TransportTrace;
+  allowPhysicalMouse?: boolean;
   game: string;
   folder?: string;
   engine?: EngineSetting;

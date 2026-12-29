@@ -23,7 +23,7 @@ npx @sefaris/gothic-e2e-tests init
 With a local release archive, install the package first.
 
 ```powershell
-npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.23.tgz
+npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.24.tgz
 npx gothic-test init
 ```
 
@@ -135,6 +135,7 @@ Example configuration
 - Interface languages are English, German, Polish and Russian (`en`, `de`, `pl`, `ru`). Use `--game-language` to override text decoding independently.
 - Default game resolution is `640x480` in both modes. Choose a preset in Studio or use `--resolution 1280x720` to override it once. Custom dimensions range from 640×480 to 5120×2880. The runner temporarily applies the display overrides to GD3D11 during startup.
 - Playback in a visible window ranges from 1× to 8×. Headless runs omit frame pacing. The startup and load timeout is in milliseconds.
+- Runner 0.1.24 and [GothicTest 0.1.21](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.21) add [optional fair steering](docs/guide.md#optional-movement-on-the-learned-map), item placement, [early combat interruptions](docs/guide.md#watching-threats-during-movement), weapon state and [mouse handoff, replay and navigation logs](docs/guide.md#live-control-handoff-replay-and-navigation-logs).
 - Runner 0.1.23 and [GothicTest 0.1.20](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.20) support [Live dialogue receipts](docs/guide.md#bound-dialogue-choices). Check `dialogReceipts` and use `dialog context` for a fresh menu, trading balance and journal before choosing a response.
 - [Inspect the title menu](docs/guide.md#test-the-title-menu) with `await game.menu.open()` before entering the world. In a loaded game use `await game.menu.pause()`. Send keyboard and mouse events with `game.menu.press()` and `game.menu.moveMouse(dx, dy)`. See the [right-click test](https://github.com/Sefaris/gothic-e2e-tests/blob/master/examples/menu-mouse.ts).
 - [Open the journal](docs/guide.md#navigate-the-journal) with `await game.menu.journal()`. Read the selected topic and capture its text with `game.screenshot()`. In Options, use `game.menu.press('LEFT')` or `game.menu.press('RIGHT')` to adjust the selected value.

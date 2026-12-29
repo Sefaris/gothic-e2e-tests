@@ -1,0 +1,142 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { runLive } from '../src/live/owner.ts';
+const exec = promisify(execFile);
+const cli = fileURLToPath(new URL('../src/run.ts', import.meta.url));
+test('real CLI processes share one fair mock owner across physical handoff, geometry and replay', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'candidate-live-'));
+  const env = process.env.GOTHIC_TEST_LIVE_DIR;
+  process.env.GOTHIC_TEST_LIVE_DIR = join(dir, 'ipc');
+  const controller = new AbortController();
+  const ready = Promise.withResolvers();
+  let active = false,
+    frame = 0,
+    generation = 8;
+  const calls = [];
+  const main = runLive(
+    'owner',
+    {
+      game: dir,
+      out: dir,
+      profile: 'Test.ini',
+      sync: '',
+      newGame: true,
+      gameLanguage: 'en',
+      headed: true,
+      policy: 'fair',
+      fairMotor: true,
+      allowPhysicalMouse: true,
+      traceMode: 'raw',
+    },
+    controller.signal,
+    ready.resolve,
+    async (opts) => {
+      assert(opts.allowPhysicalMouse && opts.headed && opts.live);
+      return {
+        live: {
+          pid: 41,
+          window: 1,
+          gameActions: true,
+          maneuvers: true,
+          passages: true,
+          localWaypoints: true,
+          combatEvents: true,
+          physicalMouse: true,
+          dialogReceipts: true,
+          localGeometry: true,
+          perception: true,
+        },
+        request: async (c) =>
+          opts.transportTrace.run('bridge', c, async () => {
+            calls.push(c);
+            if (c === 'releasekeys') return true;
+            if (c === 'sense geometry 150')
+              return {
+                range: 150,
+                world: 'WORLD',
+                tick: frame,
+                stateGeneration: generation,
+                radius: 22,
+                height: 180,
+                step: 25,
+                directions: Array.from({ length: 12 }, (_, i) => ({
+                  angle: i * 30,
+                  distance: 150,
+                  obstacle: null,
+                  floor: 5,
+                  endFloor: 5,
+                  sector: 'UNSEEN_GARDEN',
+                })),
+              };
+            if (c.startsWith('sense physicalmouse ')) {
+              if (!c.endsWith('status')) active = c.endsWith('on');
+              return { physicalMouseActive: active };
+            }
+            if (c === 'sense journal all') return [];
+            if (c === 'load 2') generation++;
+            else assert(['newgame', 'advance 1', 'sense checkpoint 2'].includes(c), c);
+            return {
+              world: 'WORLD',
+              frame: ++frame,
+              stateGeneration: generation,
+              physicalMouseActive: active,
+              hero: { hp: 30, guild: 2, xp: 4, level: 1, x: 0, y: 0, z: 0, animations: [] },
+            };
+          }),
+        close: async () => {},
+      };
+    },
+  );
+  t.after(async () => {
+    controller.abort();
+    await main;
+    if (env === undefined) delete process.env.GOTHIC_TEST_LIVE_DIR;
+    else process.env.GOTHIC_TEST_LIVE_DIR = env;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const info = await Promise.race([
+    ready.promise,
+    main.then(() => assert.fail('Owner stopped before handshake')),
+  ]);
+  const send = async (...cmd) =>
+    JSON.parse(
+      (
+        await exec(process.execPath, [cli, 'send', 'owner', ...cmd], {
+          cwd: dir,
+          windowsHide: true,
+          timeout: 12000,
+        })
+      ).stdout,
+    );
+  const capabilities = await send('info');
+  assert.equal(capabilities.id, info.id);
+  for (const key of ['fairMotor', 'combatPreContact', 'localGeometry', 'physicalMouse'])
+    assert.equal(capabilities[key], true, key);
+  const scan = await send('geometry', '150');
+  assert.equal(scan.directions.length, 12);
+  assert(!JSON.stringify(scan).includes('UNSEEN_GARDEN'));
+  const take = await send('mouse', 'physical', 'on');
+  assert.equal(take.physicalMouseActive, true);
+  assert.equal((await send('get_state')).mouseHandoff, 'active');
+  await send('mouse', 'physical', 'off');
+  const saved = await send('checkpoint', 'save', '2');
+  const replay = await send('checkpoint', 'load', '2', 'receipt=' + saved.checkpointId);
+  assert.equal(replay.observation.sessionId, info.id);
+  assert.equal(replay.generationChanged, true);
+  assert.equal(replay.restored, true);
+  assert.equal((await send('checkpoint', 'status')).replayId, replay.replayId);
+  await send('quit');
+  await main;
+  assert.equal(active, false);
+  assert.equal(calls.filter((c) => c === 'load 2').length, 1);
+  assert(!calls.some((c) => /^(face |goto |sense (?:graph|route|replan) |setglobal )/.test(c)));
+  const trace = await readFile(info.traceFile, 'utf8');
+  assert(!trace.includes('UNSEEN_GARDEN'));
+  assert(trace.includes('sense geometry 150'));
+});
