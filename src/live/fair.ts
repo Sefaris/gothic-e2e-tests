@@ -1,5 +1,6 @@
 import type { Request, GameState } from '../api/types.ts';
 import type { Exploration } from './exploration.ts';
+import { visibleContext } from './dialog-context.ts';
 import { measuredPassage } from './passages.ts';
 import type { Dialog, Observation, Position } from './perception.ts';
 
@@ -169,6 +170,7 @@ export function fairRequest(
       };
     }
     if (op === 'barrier') return null;
+    if (command === 'sense context') return visibleContext(await raw(command));
     if (op === 'dialog') return displayed((await raw(command)) as Dialog | null);
     if (op === 'history') {
       const page = (await raw(command)) as { events: { choice?: { id: string; label: string } }[] };

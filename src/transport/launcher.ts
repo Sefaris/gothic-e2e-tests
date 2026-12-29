@@ -311,6 +311,8 @@ async function start({
               ...('liveJournal' in hello && hello.liveJournal === true && { liveJournal: true }),
               ...('dialogHistory' in hello &&
                 hello.dialogHistory === true && { dialogHistory: true }),
+              ...('dialogReceipts' in hello &&
+                hello.dialogReceipts === true && { dialogReceipts: true }),
               ...('liveInventoryCursor' in hello &&
                 hello.liveInventoryCursor === true && { liveInventoryCursor: true }),
               ...('playerActions' in hello &&

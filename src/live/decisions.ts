@@ -38,6 +38,9 @@ function effects(before: Baseline, after: Baseline) {
 export class Decisions {
   private baseline: { choice: Dialog['options'][number]; before: Baseline } | undefined;
   private readonly slots = new Map<number, Baseline>();
+  invalidateChoice() {
+    this.baseline = undefined;
+  }
   async choose(
     value: string,
     snapshot: string | undefined,

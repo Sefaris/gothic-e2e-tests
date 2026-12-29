@@ -132,6 +132,8 @@ export interface JournalTopic {
 
 /** Snapshot after one game command. Use a locator to track values over time. */
 export interface GameState {
+  /** Live only. Session-local epoch changed by native loads and world transitions. */
+  readonly stateGeneration?: number;
   /** Native journal currently serviced inside a synchronous gameplay key dispatch. */
   readonly journalScreen?: Omit<MenuState, 'started'>;
   /** Current in-game day counter, as reported by the engine. */

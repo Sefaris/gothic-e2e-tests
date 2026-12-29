@@ -4,6 +4,25 @@ A spec registers tests synchronously. Each selected file owns a suite. Commands 
 
 ## Control a live session
 
+### Bound dialogue choices
+
+Use runner 0.1.23 and [GothicTest 0.1.20](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.20) or later.
+
+Check `info` for `dialogReceipts: true` and `dialogHistory: true`. Use a single attached client for time-sensitive decisions. The following commands illustrate a single explicit answer. Replace every ID with a value from the active session.
+
+```text
+dialog context
+dialog choose choice:3:2 snapshot=3 observation=OBSERVATION_UUID
+dialog verify RECEIPT_UUID
+```
+
+1. `dialog context` reads only visible menu fields, the current trading currency and all journal topics with entries in one engine sample. The owner stamps `sessionId`, PID, profile, `sampledAt` (Unix milliseconds) and a unique `observationId`. The bridge supplies `world`, `stateGeneration`, `tick`, `conversation` and history `cursor`. Compare the first three with the current Live world, generation and frame. Discard older observations on load, world change, owner replacement or a new context request. The profile name alone cannot identify a mod revision or a save branch.
+2. Select the exact visible NPC, label and ID. Use the latest context once, within 1.2 seconds and 60 ticks. The owner rechecks the full sample before Enter. For a known required minimum, append `minBalance=N` (positive integer up to nine digits). This checks the same inventory unit and amount again. The owner never parses prices or selects a paid answer on its own. Unknown currency blocks a minimum check. Gothic I, packed inventories and missing stacks can return `currency: null`.
+3. A successful response contains `before`, `post` and an immutable `receipt` with `receiptId`, `actionId`, exact choice, NPC, generation, observation IDs and the matching history sequence. Look up `dialog history after=N limit=100` using `receipt.after`. The choice event must match `receipt.seq`, tick, conversation and receipt ID. A rejection before dispatch sends no Enter. If the result is unknown, inspect history and refresh context. Never resend the previous choice automatically.
+4. `dialog verify RECEIPT_UUID` is read-only. It returns a fresh sample and observed balance and journal differences. Check the actual entries and statuses. `paid` remains null even for an exact price-sized delta. A second answer, another conversation, discontinuity, more than 100 events or a generation change makes the evidence interval ambiguous. Verify before selecting again. The owner retains up to 16 receipts in memory per generation.
+
+Legacy `dialog state`, unbound `dialog choose` and bare `dialog verify` keep their existing formats. Older bridges have no bound receipts. Treat their menu reads as advisory. A missing capability never downgrades a bound command into an ordinary choice.
+
 ### Fair play and test diagnostics
 
 The CLI and Studio start Live in **fair** mode by default. Check `info` for the policy, PID, world and capabilities. A bridge without `localWaypoints` requires an upgrade or an explicit `--assisted` launch. For previous diagnostic workflows use `gothic-test live bot --assisted --slot 1` or check **Assisted** before starting in Studio. The session owner chooses the policy once. Attaching clients share it.

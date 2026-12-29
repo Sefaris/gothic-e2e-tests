@@ -8,6 +8,7 @@ import { DrawSlot } from './draw-slot.ts';
 import { Cast, loot } from './player-actions.ts';
 import { SpellGesture } from './spell-gesture.ts';
 import { Decisions } from './decisions.ts';
+import { DialogReceipts } from './dialog-receipts.ts';
 import { Sequence, checkPlanCombat, parsePlan, retreat } from './sequence.ts';
 import { InventoryUI, heroSummary } from './inventory-ui.ts';
 import { Combat, Escort, Shot } from './combat.ts';
@@ -24,6 +25,7 @@ import { connectLive, sessionName, type LiveInfo } from './ipc.ts';
 interface Snapshot extends GameState {
   session: LiveInfo;
   sampledAt: number;
+  observationId?: string;
   sync: Record<string, number> | null;
   syncAt: number | null;
 }
@@ -110,6 +112,8 @@ export class LiveControl {
   private watching = false;
   private legacyScreen = false;
   private readonly decisions = new Decisions();
+  private readonly receipts = new DialogReceipts();
+  private generationPending = false;
   private readonly manualKeys = new Set<string>();
   private checkpointResult: object = { status: 'idle' };
 
@@ -126,6 +130,7 @@ export class LiveControl {
     this.checkpointResult = { ...meta, status: 'pending' };
     try {
       if (op === 'load') {
+        this.invalidateDialog();
         this.combat.reset();
         this.map.enter(this.snapshot.world);
         this.routes.clear();
@@ -137,13 +142,28 @@ export class LiveControl {
         this.request,
         (c) => this.frame(c),
       );
+      const { observationId, stateGeneration, world, frame, sampledAt } = this.snapshot;
+      const response =
+        op === 'load' && observationId && stateGeneration
+          ? {
+              ...result,
+              observation: {
+                sessionId: this.info.id,
+                observationId,
+                stateGeneration,
+                world,
+                tick: frame,
+                sampledAt,
+              },
+            }
+          : result;
       this.checkpointResult = {
         ...meta,
         status: 'restored' in result && !result.restored ? 'mismatch' : 'completed',
         elapsedMs: Date.now() - started,
-        ...result,
+        ...response,
       };
-      return result;
+      return response;
     } catch (error) {
       this.checkpointResult = {
         ...meta,
@@ -199,6 +219,7 @@ export class LiveControl {
   get state() {
     return {
       ...this.snapshot,
+      ...(this.generationPending && { stateGeneration: undefined, observationId: undefined }),
       ...(this.info.policy === 'fair' && {
         dxFrame: undefined,
         physics: undefined,
@@ -214,11 +235,21 @@ export class LiveControl {
     };
   }
 
+  private invalidateDialog() {
+    this.receipts.invalidate();
+    this.decisions.invalidateChoice();
+  }
+
   async frame(command: string) {
+    if (/^(load|newgame)\b/.test(command)) {
+      this.generationPending = true;
+      this.invalidateDialog();
+    }
     const raw = (await this.request(command)) as GameState;
     if (/^(load|newgame)\b/.test(command)) this.combat.reset();
     if (!command.startsWith('advance ')) this.inventoryUI.invalidate();
     await this.update(raw);
+    this.generationPending = false;
     if (/^(load|newgame)\b/.test(command)) this.map.enter(this.snapshot.world);
     // Older bridges do not expose the modal state. Only input or a load can
     // close the character screen, so do not poll a rejected scan each tick.
@@ -228,6 +259,13 @@ export class LiveControl {
   private async update(raw: GameState) {
     if (!raw?.hero || typeof raw.world !== 'string' || !Number.isSafeInteger(raw.frame))
       throw Error('Invalid live game state');
+    if (
+      this.snapshot &&
+      (this.snapshot.world !== raw.world ||
+        this.snapshot.stateGeneration !== raw.stateGeneration ||
+        raw.frame < this.snapshot.frame)
+    )
+      this.invalidateDialog();
     if (this.snapshot?.world !== raw.world) {
       this.map.enter(raw.world);
       this.routes.clear();
@@ -273,6 +311,7 @@ export class LiveControl {
       }),
       session: { ...this.info },
       sampledAt,
+      ...(this.info.dialogReceipts && raw.stateGeneration && { observationId: randomUUID() }),
       sync,
       syncAt,
     };
@@ -610,6 +649,7 @@ export class LiveControl {
     if (!this.info.showCommands) return;
     // Do not display polls, JSON plans, console strings, file names or IPC data.
     const short = command.trim().replace(/\s+/g, ' ');
+    if (/^dialog verify /i.test(short) || / observation=/i.test(short)) return;
     if (
       !/^(?:press|down|up|mouse|jump|sneak|draw|sheath|weapon|attack|block|move|turn|interact|navigate|follow|stop|cancel|backstep|wait|inventory$|item (?:pick|equip|use)|trade (?:buy|sell|accept|reset|close|offer|request)|checkpoint (?:save|load)|ranged shoot|dialog (?:choose|skip|verify)|skip|await dialog)\b/i.test(
         short,
@@ -633,6 +673,24 @@ export class LiveControl {
     const words = raw.map((word) => word.toLowerCase());
     if (words[0] === 'skip') words.unshift('dialog');
     if (this.info.policy === 'fair') fairCommand(words);
+    if (words[0] === 'dialog') {
+      if (words[1] === 'context' && words.length === 2)
+        return this.receipts.context(this.info, this.snapshot, this.request);
+      if (words[1] === 'verify' && words.length === 3)
+        return this.receipts.verify(words[2]!, this.info, this.snapshot, this.request);
+      if (words[1] === 'choose' && words.length >= 5) {
+        if (this.tasks.running || this.held || this.following || this.manualKeys.size)
+          throw Error('Stop active input before a bound dialogue choice');
+        return this.receipts.choose(
+          words,
+          this.info,
+          () => this.snapshot,
+          this.request,
+          () => this.decisions.invalidateChoice(),
+          () => this.frame('advance 1'),
+        );
+      }
+    }
     if (words[0] === 'inventory' && ['state', 'open', 'close', 'press'].includes(words[1] ?? '')) {
       if (!this.info.liveInventoryCursor)
         throw Error('Update GothicTest.dll for the Live inventory cursor');

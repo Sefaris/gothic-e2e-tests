@@ -19,6 +19,7 @@ export interface Session {
     commandCards?: boolean;
     localWaypoints?: boolean;
     dialogHistory?: boolean;
+    dialogReceipts?: boolean;
     liveJournal?: boolean;
     liveInventoryCursor?: boolean;
     playerActions?: boolean;

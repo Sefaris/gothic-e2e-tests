@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.23 — 2026-12-29
+
+- With [GothicTest 0.1.20](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.20), `dialog context` returns the visible menu, trading balance when available and complete journal from one engine sample. Live invalidates older observations on loads and world changes.
+- Bind an explicit choice to its snapshot and observation ID. Check the matching history event and use `dialog verify RECEIPT_UUID` to compare observed effects. Unknown balances stay null and the runner never infers payment from a label or balance change.
+- Existing dialogue commands remain compatible with older bridges. [The Live guide](docs/guide.md#bound-dialogue-choices) explains the new capability and expiration rules.
+
 ## 0.1.22 — 2026-12-28
 
 - Fair Live checks waypoint names before replacing an action, including sequence and retreat destinations. Route previews explain invalid or unknown names, missing visible starting points and disconnected paths.

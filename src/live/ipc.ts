@@ -24,6 +24,7 @@ export interface LiveInfo {
   commandCards?: boolean;
   localWaypoints?: boolean;
   dialogHistory?: boolean;
+  dialogReceipts?: boolean;
   liveJournal?: boolean;
   liveInventoryCursor?: boolean;
   combatWatch?: boolean;
