@@ -17,6 +17,8 @@ export type {
   TradeItem,
   TradeState,
   Dialogue,
+  DialogueOptions,
+  DialogueSkipResult,
   Journal,
   JournalMenuState,
   Keyboard,

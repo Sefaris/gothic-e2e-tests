@@ -468,13 +468,29 @@ export interface Inventory {
 /** Dialogue identifiers are Daedalus symbols from the active game scripts. */
 export interface Dialogue {
   /** Start a conversation with a nearby NPC and wait for a choice, merchant window or dialogue end. */
-  talk(npc: string): Promise<GameState>;
+  talk(npc: string, options?: DialogueOptions): Promise<GameState>;
   /** Select an available info symbol and wait for the next choice, merchant window or dialogue end. */
-  choose(option: string): Promise<GameState>;
+  choose(option: string, options?: DialogueOptions): Promise<GameState>;
+  /** Skip at most one spoken line. Choices, trade and idle gameplay stay untouched. */
+  skip(): Promise<DialogueSkipResult>;
+  /** Skip speech until a choice, merchant window or the end of the current conversation. */
+  skipAll(): Promise<DialogueSkipResult>;
   /** Check whether the player can currently select this response. */
   offers(option: string): Locator<boolean>;
   /** Check whether this dialogue information is already known to the hero. */
   knows(info: string): Locator<boolean>;
+}
+
+/** State at the end of an explicit skip, including evidence from the engine. */
+export interface DialogueSkipResult extends GameState {
+  /** Number of active speech units actually stopped during this request. */
+  readonly skippedLines: number;
+}
+
+/** Optional control over the dialogue wait after talking or choosing. */
+export interface DialogueOptions {
+  /** Set false to return after the initial command and control speech manually. Defaults to true. */
+  wait?: boolean;
 }
 
 /** Inspect the active game's journal by localized title or TOPIC_ symbol. */

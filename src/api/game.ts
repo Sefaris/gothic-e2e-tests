@@ -6,6 +6,7 @@ import { buttonCode, keyboardKey, menuKey, textKey } from './keys.ts';
 import { Locator, field } from './locator.ts';
 import type {
   Dialogue,
+  DialogueSkipResult,
   Journal,
   JournalMenuState,
   Keyboard,
@@ -388,8 +389,10 @@ export class Game {
   };
   /** Start conversations and select responses by script identifier. */
   readonly dialog: Dialogue = {
-    talk: (npc: string) => this.converse('talk', npc),
-    choose: (option: string) => this.converse('choose', option),
+    talk: (npc, options) => this.converse('talk', npc, options?.wait),
+    choose: (option, options) => this.converse('choose', option, options?.wait),
+    skip: () => this.skip(),
+    skipAll: () => this.skipAll(),
     offers: (option: string) => this.query('offers', option),
     knows: (info: string) => this.query('knows', info),
   };
@@ -490,14 +493,67 @@ export class Game {
   private action(command: string) {
     return this.step(command, () => this.update(command));
   }
-  private converse(op: 'talk' | 'choose', name: string) {
+  /** Skip the current spoken line. Equivalent to game.dialog.skip(). */
+  skip(): Promise<DialogueSkipResult> {
+    return this.skipDialogue(false);
+  }
+  /** Skip to the next dialogue decision, trade or end. Equivalent to game.dialog.skipAll(). */
+  skipAll(): Promise<DialogueSkipResult> {
+    return this.skipDialogue(true);
+  }
+  private skipDialogue(all: boolean) {
+    return this.step(all ? 'dialog skip all' : 'dialog skip', async () => {
+      if (!this.current || this.menuState) throw Error('Expected gameplay outside menus');
+      let state = this.current;
+      const start = performance.now();
+      let partner = state.dialogNpc;
+      let skippedLines = 0;
+      for (let count = 0; state.dialog && !state.trade && !state.selecting; ++count) {
+        if (this.playback.stopped?.()) throw Error('Stopped by user');
+        if (count >= 1000 || performance.now() - start > 120000)
+          throw Error('Dialogue skip timed out at ' + (state.dialogInfo ?? 'speech'));
+        const previous = state.frame;
+        try {
+          const r = await this.request('skipline');
+          if (
+            !r ||
+            typeof r !== 'object' ||
+            !('skipped' in r) ||
+            typeof r.skipped !== 'boolean' ||
+            !('state' in r) ||
+            !r.state ||
+            typeof r.state !== 'object' ||
+            !('frame' in r.state) ||
+            typeof r.state.frame !== 'number' ||
+            !Number.isSafeInteger(r.state.frame) ||
+            r.state.frame <= previous ||
+            r.state.frame > previous + 8
+          )
+            throw Error('Invalid dialogue skip response or no frame progress');
+          state = this.acceptState(r.state, 'skipline');
+          if (r.skipped) ++skippedLines;
+        } catch (error) {
+          if (error instanceof Error && error.message === 'Unknown command')
+            throw Error('Update GothicTest.dll to 0.1.22 or later for dialogue skipping', {
+              cause: error,
+            });
+          throw error;
+        }
+        if ((!all && skippedLines) || (partner && state.dialogNpc !== partner)) break;
+        partner ??= state.dialogNpc;
+      }
+      return { ...state, skippedLines };
+    });
+  }
+  private converse(op: 'talk' | 'choose', name: string, wait = true) {
     const command = op + ' ' + identifier(name);
     return this.step(command, async () => {
       const live = this.playback.headed;
       const skip = () => this.playback.skipDialogs?.() ?? !live;
       // Give the viewer time to see the choices before simulating Enter.
-      if (live && !skip() && op === 'choose') await this.update('advance 24');
+      if (wait && live && !skip() && op === 'choose') await this.update('advance 24');
       let state = await this.update(command);
+      if (!wait) return state;
       const start = performance.now();
       // NPCs can still be entering their routine just after a teleport.
       // Retry the greeting only until the first conversation actually starts.

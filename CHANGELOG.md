@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.25 — 2026-12-30
+
+Pair with [GothicTest 0.1.22](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.22).
+
+- In classic tests, use `game.dialog.skip()` for one spoken line or `game.dialog.skipAll()` to reach a choice, trade or the end of a conversation. The returned state includes `skippedLines`. Short forms are `game.skip()` and `game.skipAll()`.
+- Pass `{ wait: false }` to `dialog.talk` or `dialog.choose` for manual playback. Existing tests keep their automatic waits.
+- The new DLL closes active dialogue, trade and inventory before loading or starting a game within the same test. No save format changes.
+
 ## 0.1.24 — 2026-12-29
 
 Pair with [GothicTest 0.1.21](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.21) and restart Live. The default fair movement policy is unchanged.

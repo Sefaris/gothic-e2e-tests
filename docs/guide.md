@@ -763,7 +763,24 @@ The next load replaces `game.loadingScreenshots`. With PNGs disabled or set to f
 
 Use `recordLoading: true` on either load operation after `startVideo()` to add one frame per progress redraw, even with PNGs off. The MP4 plays these at the recording rate and skips the time spent waiting for disk I/O. By default, loading adds no video frames.
 
+## Skip dialogue in a classic test
+
+With GothicTest 0.1.22 or later, use explicit skips even when automatic playback uses `--full-dialogs`. For an automatic encounter wait until the NPC actually starts talking.
+
+```ts
+await expect(game.locator('dialog')).toBe(true);
+const first = await game.dialog.skip();
+const rest = await game.dialog.skipAll();
+console.log(first.skippedLines, rest.skippedLines, rest.choices);
+```
+
+`game.skip()` and `game.skipAll()` are equivalent shortcuts. Each call returns the updated state with `skippedLines`, the number of active lines the engine stopped. Silence may take several frames. A choice, merchant window or idle gameplay returns immediately with zero skipped lines. Neither operation selects a response. A stop request or timeout interrupts the wait.
+
+By default, `talk` and `choose` already wait for the next decision, trade or dialogue end. Pass `{ wait: false }` as their second argument to return after the initial command and control playback yourself. If an NPC is still turning or approaching, wait for the dialogue before skipping.
+
 ## Save and reload a checkpoint
+
+GothicTest 0.1.22 closes active dialogue, trade and inventory before `game.load()` and `game.newGame()`, including a second load inside the same test. A mod that prevents closing can cause the operation to fail before the world changes. Inspect the current state before retrying. Saving still requires a closed interface.
 
 Use a separate game copy and a GothicTest.dll build with `saveSlot` support. Start a world first. Close the inventory and finish any conversation. The hero must be alive and conscious. Use an empty slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. The bridge can replace a save titled `GothicTest slot N` in the matching slot. It refuses to overwrite a regular save. With no argument, both methods use the project slot (default 1).
 
