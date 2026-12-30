@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.26 — 2026-12-30
+
+Pair with [GothicTest 0.1.24](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.24).
+
+- Use `game.virtualMouse.move()`, `click()` and `drag()` on `world`, `menu` or `paused` in a focused classic test with `--headed`. Existing mouse commands and Live keep their behavior.
+- Inspect `readsComplete` and individual polls. Loss of focus interrupts the gesture. Check the visible effect before sending another command.
+- A controlled UI in Gothic I Classic and Gothic II Night of the Raven received all 72 samples and showed the expected changes in 54 screenshots. The stock Gothic II pause menu did not poll movement in the baseline frame. Integration with individual mod interfaces remains unverified.
+
 ## 0.1.25 — 2026-12-30
 
 Pair with [GothicTest 0.1.22](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.22).

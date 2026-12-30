@@ -23,13 +23,15 @@ npx @sefaris/gothic-e2e-tests init
 With a local release archive, install the package first.
 
 ```powershell
-npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.25.tgz
+npm install --save-dev ./sefaris-gothic-e2e-tests-0.1.26.tgz
 npx gothic-test init
 ```
 
 Initialization adds npm scripts, a TypeScript example, local settings, a shareable template and Git ignore rules. It also installs the [Gothic E2E skill](skills/gothic-e2e/SKILL.md) and links it from `AGENTS.md`. Existing tests and local skill edits are preserved. Use `init --no-install` to prepare files and install dependencies later.
 
 ## Install or update the bridge
+
+Use runner 0.1.26 and [GothicTest 0.1.24](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.24) for [virtual mouse gestures](docs/guide.md#check-a-virtual-mouse-sample) in focused classic tests. See the [example](examples/virtual-mouse.ts).
 
 Use runner 0.1.25 and [GothicTest 0.1.22](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.22) for [manual dialogue skipping](docs/guide.md#skip-dialogue-in-a-classic-test) and reloading during a conversation.
 

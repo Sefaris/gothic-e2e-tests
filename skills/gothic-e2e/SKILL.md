@@ -5,6 +5,8 @@ description: Write, review and debug TypeScript end-to-end scenarios for Gothic 
 
 # Gothic E2E scenarios
 
+With runner 0.1.26 and GothicTest 0.1.24 in an already focused classic `--headed` test, use `game.virtualMouse.move('world' | 'menu' | 'paused', dx, dy)` with one surface at a time. Stop if `readsComplete` is false. Confirm the cursor visually before a click or left drag. A getter read alone cannot prove that the intended UI moved. Never force focus or fall back to physical input.
+
 ## Control a running test client
 
 - On a compatible owner use `--fair-motor` for measured turns on the discovered graph. Inspect `geometry 150`, adjacent points and `action status ID`. With `combatPreContact`, opt into `combat watch radius=1200 interrupt=on` when movement should stop on observed danger. Check the interruption receipt and actual HP. Use one controller.

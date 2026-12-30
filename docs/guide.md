@@ -763,6 +763,21 @@ The next load replaces `game.loadingScreenshots`. With PNGs disabled or set to f
 
 Use `recordLoading: true` on either load operation after `startVideo()` to add one frame per progress redraw, even with PNGs off. The MP4 plays these at the recording rate and skips the time spent waiting for disk I/O. By default, loading adds no video frames.
 
+## Check a virtual mouse sample
+
+Use runner 0.1.26 and [GothicTest 0.1.24](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.24) in a classic `--headed` session. The game must already have focus. Choose `world` for gameplay, `menu` for an open native menu or `paused` for a game-owned paused view outside native menus. Existing mouse commands retain their behavior. The virtual provider serves polling clients only.
+
+```ts
+const move = await game.virtualMouse.move('paused', 17, 0);
+console.log(move.polls);
+if (!move.readsComplete) throw Error('Pointer was not read');
+await game.screenshot('Verify the cursor before clicking');
+```
+
+Verify the cursor on the intended target before using `game.virtualMouse.click('paused')` or `game.virtualMouse.drag('paused', [[4, -2], [6, 0]])`. Drag accepts one to six signed 16-bit pairs. These calls offer a stationary left press and release. A missing read cuts the drag short. Stop on incomplete receipts or focus changes. Recheck the surface before any further input. Never retry a click automatically.
+
+Poll IDs increase within the session. `inputUpdates` counts observed engine input updates inside the refresh. `positionRead` means a render consumer called GetMousePos. A count of zero does not establish a hardware failure. Verify the actual cursor or effect separately. Do not mix the gesture with held keys, recording, journal, dialogue, inventory, console, camera overrides or Live. The command neither moves the desktop cursor nor activates a window.
+
 ## Skip dialogue in a classic test
 
 With GothicTest 0.1.22 or later, use explicit skips even when automatic playback uses `--full-dialogs`. For an automatic encounter wait until the NPC actually starts talking.

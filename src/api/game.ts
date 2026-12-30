@@ -1,4 +1,12 @@
 import { Trade } from './trade.ts';
+import {
+  pointerCommand,
+  pointerReply,
+  type PointerDelta,
+  type PointerSurface,
+  type VirtualMouse,
+  type PointerReceipt,
+} from './virtual-mouse.ts';
 import { character, gameplay, itemSlots } from './character.ts';
 import { bounded, identifier } from './arguments.ts';
 import { damageTypes } from './types.ts';
@@ -201,94 +209,101 @@ export class Game {
       if (opening && this.menuState) throw Error('Menu already open');
       if (operation.startsWith('camera ') && this.current)
         throw Error('Camera requires the title menu');
-      const reply = await this.request(command);
+      return this.acceptMenu(await this.request(command), operation, command, opening);
+    });
+  }
+  private acceptMenu(
+    reply: unknown,
+    operation: string,
+    command: string,
+    opening: boolean,
+  ): MenuState {
+    if (
+      !reply ||
+      typeof reply !== 'object' ||
+      !('name' in reply) ||
+      typeof reply.name !== 'string' ||
+      !('item' in reply) ||
+      (reply.item !== null && typeof reply.item !== 'string') ||
+      !('label' in reply) ||
+      (reply.label !== null && typeof reply.label !== 'string')
+    )
+      throw Error('Invalid menu state from GothicTest.dll');
+    if (!reply.name) {
+      if ('started' in reply && !this.current && reply.item === null && reply.label === null) {
+        this.loadingImages = [];
+        const started = this.acceptState(reply.started, command);
+        return { name: '', item: null, label: null, started };
+      }
+      const customEnter = operation === 'ENTER' && this.menuState?.journal?.tab === 'custom';
+      const resumed = !opening && 'resumed' in reply && reply.resumed === true;
       if (
-        !reply ||
-        typeof reply !== 'object' ||
-        !('name' in reply) ||
-        typeof reply.name !== 'string' ||
-        !('item' in reply) ||
-        (reply.item !== null && typeof reply.item !== 'string') ||
-        !('label' in reply) ||
-        (reply.label !== null && typeof reply.label !== 'string')
+        !this.current ||
+        (operation !== 'ESC' && !customEnter && !resumed) ||
+        reply.item !== null ||
+        reply.label !== null
       )
         throw Error('Invalid menu state from GothicTest.dll');
-      if (!reply.name) {
-        if ('started' in reply && !this.current && reply.item === null && reply.label === null) {
-          this.loadingImages = [];
-          const started = this.acceptState(reply.started, command);
-          return { name: '', item: null, label: null, started };
-        }
-        const customEnter = operation === 'ENTER' && this.menuState?.journal?.tab === 'custom';
-        const resumed = !opening && 'resumed' in reply && reply.resumed === true;
-        if (
-          !this.current ||
-          (operation !== 'ESC' && !customEnter && !resumed) ||
-          reply.item !== null ||
-          reply.label !== null
-        )
-          throw Error('Invalid menu state from GothicTest.dll');
-        delete this.menuState;
-        return { name: '', item: null, label: null };
-      }
-      const menu: MenuState = { name: reply.name, item: reply.item, label: reply.label };
-      const mode = 'inGame' in reply ? reply.inGame : undefined;
-      if (typeof mode === 'boolean') menu.inGame = mode;
-      else if ('inGame' in reply || operation === 'escape')
-        throw Error('Invalid menu mode from GothicTest.dll');
-      if ('value' in reply) {
-        if (
-          typeof reply.value !== 'string' &&
-          (typeof reply.value !== 'number' || !Number.isFinite(reply.value))
-        )
-          throw Error('Invalid menu option from GothicTest.dll');
-        menu.value = reply.value;
-      }
-      if ('journal' in reply) {
-        if (!isJournalMenu(reply.journal))
-          throw Error('Invalid journal selection from GothicTest.dll');
-        menu.journal = { ...reply.journal };
-      } else if (operation === 'journal' || this.menuState?.journal)
-        throw Error('Missing journal selection from GothicTest.dll');
-      if ('scene' in reply) {
-        const scene = reply.scene;
-        if (
-          !scene ||
-          typeof scene !== 'object' ||
-          !('world' in scene) ||
-          typeof scene.world !== 'string' ||
-          !('actor' in scene) ||
-          typeof scene.actor !== 'string' ||
-          !('armor' in scene) ||
-          (scene.armor !== null && typeof scene.armor !== 'string') ||
-          !('x' in scene) ||
-          typeof scene.x !== 'number' ||
-          !('y' in scene) ||
-          typeof scene.y !== 'number' ||
-          !('z' in scene) ||
-          typeof scene.z !== 'number' ||
-          ![scene.x, scene.y, scene.z].every(Number.isFinite)
-        )
-          throw Error('Invalid menu scene from GothicTest.dll');
-        const slots = itemSlots('slots' in scene ? scene.slots : undefined);
-        const melee = 'melee' in scene ? scene.melee : null;
-        if (melee !== null && typeof melee !== 'string') throw Error('Invalid menu scene weapon');
-        menu.scene = {
-          slots,
-          melee,
-          secondSword: slots[this.sceneSlots.secondSword] ?? null,
-          shield: slots[this.sceneSlots.shield] ?? null,
-          world: scene.world,
-          actor: scene.actor,
-          armor: scene.armor,
-          x: scene.x,
-          y: scene.y,
-          z: scene.z,
-        };
-      }
-      this.menuState = menu;
-      return this.menuState;
-    });
+      delete this.menuState;
+      return { name: '', item: null, label: null };
+    }
+    const menu: MenuState = { name: reply.name, item: reply.item, label: reply.label };
+    const mode = 'inGame' in reply ? reply.inGame : undefined;
+    if (typeof mode === 'boolean') menu.inGame = mode;
+    else if ('inGame' in reply || operation === 'escape')
+      throw Error('Invalid menu mode from GothicTest.dll');
+    if ('value' in reply) {
+      if (
+        typeof reply.value !== 'string' &&
+        (typeof reply.value !== 'number' || !Number.isFinite(reply.value))
+      )
+        throw Error('Invalid menu option from GothicTest.dll');
+      menu.value = reply.value;
+    }
+    if ('journal' in reply) {
+      if (!isJournalMenu(reply.journal))
+        throw Error('Invalid journal selection from GothicTest.dll');
+      menu.journal = { ...reply.journal };
+    } else if (operation === 'journal' || this.menuState?.journal)
+      throw Error('Missing journal selection from GothicTest.dll');
+    if ('scene' in reply) {
+      const scene = reply.scene;
+      if (
+        !scene ||
+        typeof scene !== 'object' ||
+        !('world' in scene) ||
+        typeof scene.world !== 'string' ||
+        !('actor' in scene) ||
+        typeof scene.actor !== 'string' ||
+        !('armor' in scene) ||
+        (scene.armor !== null && typeof scene.armor !== 'string') ||
+        !('x' in scene) ||
+        typeof scene.x !== 'number' ||
+        !('y' in scene) ||
+        typeof scene.y !== 'number' ||
+        !('z' in scene) ||
+        typeof scene.z !== 'number' ||
+        ![scene.x, scene.y, scene.z].every(Number.isFinite)
+      )
+        throw Error('Invalid menu scene from GothicTest.dll');
+      const slots = itemSlots('slots' in scene ? scene.slots : undefined);
+      const melee = 'melee' in scene ? scene.melee : null;
+      if (melee !== null && typeof melee !== 'string') throw Error('Invalid menu scene weapon');
+      menu.scene = {
+        slots,
+        melee,
+        secondSword: slots[this.sceneSlots.secondSword] ?? null,
+        shield: slots[this.sceneSlots.shield] ?? null,
+        world: scene.world,
+        actor: scene.actor,
+        armor: scene.armor,
+        x: scene.x,
+        y: scene.y,
+        z: scene.z,
+      };
+    }
+    this.menuState = menu;
+    return this.menuState;
   }
   /** Press a key or combination in one game step. Equivalent to game.keyboard.press(). */
   readonly press: Keyboard['press'] = (key, { frames = 1 } = {}) => {
@@ -325,6 +340,52 @@ export class Game {
     down: (key) => this.action('keydown ' + keyboardKey(key)),
     up: (key) => this.action('keyup ' + keyboardKey(key)),
   };
+  private lastPointerId = 0;
+  /** Opt-in, foreground-only polling with a read receipt for each render. */
+  readonly virtualMouse: VirtualMouse = {
+    move: (surface, dx, dy) => this.pointer(surface, 'move', [[dx, dy]]),
+    click: (surface) => this.pointer(surface, 'click', []),
+    drag: (surface, moves) => this.pointer(surface, 'drag', moves),
+  };
+  private async pointer(
+    surface: PointerSurface,
+    gesture: 'move' | 'click' | 'drag',
+    moves: readonly PointerDelta[],
+  ): Promise<PointerReceipt> {
+    const plan = pointerCommand(surface, gesture, moves);
+    return this.step(plan.command, async () => {
+      if (!this.playback.headed) throw Error('Virtual mouse requires a headed test');
+      if (
+        surface === 'menu'
+          ? !this.menuState || this.menuState.journal
+          : !this.current || this.menuState
+      )
+        throw Error('Wrong virtual mouse surface');
+      const request = await this.request(plan.command).catch((error: unknown) => {
+        if (error instanceof Error && error.message === 'Unknown command')
+          throw Error('This GothicTest.dll does not support virtual mouse receipts', {
+            cause: error,
+          });
+        throw error;
+      });
+      const result = pointerReply(request, plan, this.lastPointerId);
+      const last = result.polls.at(-1);
+      if (!last) throw Error('Missing virtual mouse poll');
+      const raw = result.state;
+      if (
+        surface === 'menu'
+          ? !raw.name || raw.name !== this.menuState?.name
+          : !this.current || raw.frame !== this.current.frame + result.polls.length
+      )
+        throw Error('Virtual mouse state changed or did not advance');
+      const state =
+        surface === 'menu'
+          ? this.acceptMenu(raw, 'virtualmouse', plan.command, false)
+          : this.acceptState(raw, plan.command);
+      this.lastPointerId = last.id;
+      return { ...result, state };
+    });
+  }
   /** Relative movement, wheel and mouse buttons within the game. */
   readonly mouse: Mouse = {
     move: (dx, dy) => this.action(mouseMotion(dx, dy)),
