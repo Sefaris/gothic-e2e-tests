@@ -14,6 +14,20 @@ Run a useful subset of Gothic E2E scenarios without starting Gothic, loading a g
 - **Native logic boundary.** Where a Union plugin has pure, portable C++ logic, run the very same source through a native test executable or library with defined host interfaces. The offline backend may call it; avoid copying algorithms into a fake implementation that can pass while production fails. Windows x86-specific dynamic hooks, engine addresses and DirectInput are *not* made compatible just by loading DAT.
 - **Protocol and evidence.** Prefer a backend implementation under the existing runner abstraction, returning compatible typed responses where semantics match. Reuse trace fixtures, event sequences, step IDs and validators. Record input hashes, clock seed, backend and version, capabilities, result origin, and the first unsupported external/operation. Preserve explicit `OFFLINE`, `LIVE`, `BLOCKED/UNSUPPORTED` classifications; never silently return success from an unimplemented engine external. No fabricated screenshots or videos. Compare selected offline results with actual live traces to detect semantic drift.
 
+## Compiler/VM compatibility
+
+Keep GSC as the compiler and test the resulting ordinary Daedalus DAT bytecode, rather than asking the offline VM to parse source syntax. Compiler-provided extensions (such as `for`, `while`, `switch`, `break`, `continue` and variable array indexes) may work without VM changes when lowered to existing bytecode. This is a hypothesis, not a verified compatibility claim.
+
+Add a bounded conformance fixture compiled with the pinned compiler version. Compare ZenKit and the original game on the same bytes and deterministic inputs:
+
+- Loop entry/exit, nested loops, `break`/`continue`, and `switch` cases/default/fall-through.
+- Dynamic array indexing, including class members, reads/writes and out-of-bounds behavior.
+- Short-circuit evaluation of conditional expressions, evaluation order and side effects.
+- Local variables across calls, return values, stack handling and long bounded loops. Enforce an instruction/time budget for invalid or infinite loops.
+- External calls required by compiler-generated code; fail visibly when unavailable, rather than silently accepting a stubbed result.
+
+Record the compiler version, target engine and DAT hash alongside VM version and parity results. If a feature differs from the original engine, mark it unsupported until a documented fix is verified.
+
 ## Scope and limits
 
 Good initial candidates: script-level dialogue conditions/choices, quest and journal state, inventory and crafting rules, stat calculations, card/dice/chess rules, save serialization logic, simulated daily routines, deterministic AI policy decisions, and replay/validation of command sequences.
