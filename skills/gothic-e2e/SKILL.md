@@ -5,6 +5,10 @@ description: Write, review and debug TypeScript end-to-end scenarios for Gothic 
 
 # Gothic E2E scenarios
 
+With runner 0.1.27 and GothicTest 0.1.25, check the session ID and PID before sending Live commands. Use `checkpoint slots` or `await game.saveSlots()`. Default writes require an empty slot even for previous test saves. Only on a dedicated copy, with explicit permission for that slot, replace it using `checkpoint save N overwrite=true` or `await game.saveSlot(n, { overwrite: true })`. Compare the returned revision with a fresh listing. Keep the latest checkpoint ID. Do not edit directories while playing. After a load, verify real state.
+
+`newgame` discards unsaved progress in the same Live session. Check `newgame status`, generation, HP and world before resuming. For short public captions use `overlay set action x=100 y=5 ttl=3000 TEXT`, `overlay remove action` or `overlay clear`. In classic tests use `game.overlay.set(id, text, options)` then advance before capture. Keep text within 64 UTF-8 bytes.
+
 With runner 0.1.26 and GothicTest 0.1.24 in an already focused classic `--headed` test, use `game.virtualMouse.move('world' | 'menu' | 'paused', dx, dy)` with one surface at a time. Stop if `readsComplete` is false. Confirm the cursor visually before a click or left drag. A getter read alone cannot prove that the intended UI moved. Never force focus or fall back to physical input.
 
 ## Control a running test client

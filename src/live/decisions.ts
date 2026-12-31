@@ -1,5 +1,6 @@
 import type { GameState, Request } from '../api/types.ts';
 import { randomUUID } from 'node:crypto';
+import { saveSlots } from '../api/save-slots.ts';
 import { identifier } from '../api/arguments.ts';
 import type { Dialog } from './perception.ts';
 
@@ -38,7 +39,10 @@ function effects(before: Baseline, after: Baseline) {
 /** Observe consequences separately, including rewards applied after the last spoken line. */
 export class Decisions {
   private baseline: { choice: Dialog['options'][number]; before: Baseline } | undefined;
-  private readonly slots = new Map<number, { id: string; baseline: Baseline }>();
+  private readonly slots = new Map<
+    number,
+    { id: string; baseline: Baseline; revision: string | null }
+  >();
   requireCheckpoint(slot: number, receipt: string) {
     if (this.slots.get(slot)?.id !== receipt)
       throw Error('Unknown or stale checkpoint receipt in this Live session');
@@ -93,6 +97,8 @@ export class Decisions {
     state: () => GameState,
     request: Request,
     frame: (command: string) => Promise<void>,
+    verifyFiles = false,
+    overwrite = false,
   ) {
     if (op === 'save') {
       const current = state();
@@ -105,14 +111,31 @@ export class Decisions {
         current.hero.hp <= 0
       )
         throw Error('Checkpoint save requires a living hero outside menus and dialogue');
-      await frame('sense checkpoint ' + slot);
+      if (overwrite && !verifyFiles) throw Error('Update GothicTest.dll for explicit overwrite');
+      await frame('sense checkpoint ' + slot + (overwrite ? ' overwrite' : ''));
+      // A new write retires the old receipt even if the following read fails.
+      this.slots.delete(slot);
+      const metadata = state().savedSlot;
+      if (
+        verifyFiles &&
+        (metadata?.slot !== slot ||
+          !metadata.occupied ||
+          !metadata.consistent ||
+          !metadata.revision)
+      )
+        throw Error('Save not confirmed. Inspect checkpoint slots before retry');
       const saved = await capture(state(), request);
       const checkpointId = randomUUID();
-      this.slots.set(slot, { id: checkpointId, baseline: saved });
+      this.slots.set(slot, {
+        id: checkpointId,
+        baseline: saved,
+        revision: metadata?.revision ?? null,
+      });
       return {
         checkpointId,
         slot,
         saved: true,
+        ...(metadata && { metadata }),
         guild: saved.guild,
         xp: saved.xp,
         hp: saved.hp,
@@ -123,6 +146,11 @@ export class Decisions {
     const existing = this.slots.get(slot);
     if (!existing) throw Error('Expected a checkpoint created by this Live session');
     const { id: checkpointId, baseline: saved } = existing;
+    if (existing.revision) {
+      const current = (await saveSlots(request))[slot - 1];
+      if (!current?.consistent || current.revision !== existing.revision)
+        throw Error('Checkpoint changed on disk. Refusing stale replay');
+    }
     const previousGeneration = state().stateGeneration;
     this.baseline = undefined;
     await frame('load ' + slot);

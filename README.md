@@ -10,6 +10,8 @@ Write TypeScript tests that run inside Gothic. Start a new game or load a real s
 
 The runner, CLI, report UI and Rust desktop host live in this project. The npm package includes the Studio window and the Windows desktop helper. The runner installs the [GothicTest Union DLL](https://github.com/Sefaris/GothicTest) separately for each game folder.
 
+Runner 0.1.27 with [GothicTest 0.1.25](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.25) supports [regular slot inspection and explicit replacement](docs/guide.md#save-and-reload-a-checkpoint), in-session Live `newgame` and [named gameplay labels](docs/guide.md#gameplay-labels). Earlier test saves are protected by default. Update both components before reusing a test slot.
+
 ## Quick start
 
 Use Windows or [Linux with Wine](#linux), Node.js 22.18 or newer, and a dedicated copy of the game with Union. Use Gothic I Classic (1.08k_mod) or Gothic II Night of the Raven (2.6 fix). Launch the test installation manually once and finish any first-run dialogs. The generated example uses a save in slot 1. To start without a save, replace `await game.load()` with `await game.newGame()`. Only run trusted test files.

@@ -1,5 +1,6 @@
 export { Trade } from './api/trade.ts';
 export { Game } from './api/game.ts';
+export type { OverlayOptions } from './api/overlay.ts';
 export type {
   VirtualMouse,
   PointerSurface,
@@ -44,6 +45,8 @@ export type {
   Character,
   VobState,
   GameState,
+  SaveSlot,
+  SaveOptions,
   LoadOptions,
   LoadingScreenshot,
   JournalTopic,

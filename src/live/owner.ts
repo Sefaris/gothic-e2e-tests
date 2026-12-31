@@ -72,6 +72,7 @@ export async function runLive(
     if (!control) throw Error('Session starting');
     if (command === 'info') return control.info;
     if (command === 'checkpoint status') return control.checkpointStatus;
+    if (command === 'newgame status') return control.newGameStatus;
     // Polling a plan is read-only, even while its save or load owns the bridge.
     if (/^(?:navigation|action) status(?: [a-f0-9-]+)?$/i.test(command))
       return control.actionStatus(command.split(' ')[2]);
@@ -89,7 +90,7 @@ export async function runLive(
       for (let i = jobs.length - 1; i >= 0; --i) {
         if (
           startsAction(jobs[i]!.command) ||
-          /^(?:mouse\s+physical\s+on$|press\s|interact$|mouse\s+(?:move|wheel|click)\s|checkpoint\s+(?:load|save)\s|dialog\s+choose\s)/i.test(
+          /^(?:newgame$|mouse\s+physical\s+on$|press\s|interact$|mouse\s+(?:move|wheel|click)\s|checkpoint\s+(?:load|save)\s|dialog\s+choose\s)/i.test(
             jobs[i]!.command,
           )
         ) {

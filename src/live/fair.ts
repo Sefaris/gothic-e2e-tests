@@ -136,7 +136,7 @@ export function fairRequest(
     if (prefix !== 'sense') {
       // Only player input, screenshots, normal saves/loads and the host clock.
       if (
-        !/^(?:key|keydown|keyup|releasekeys|mousemove|mousewheel|advance|shot|commandcard|newgame|load)$/.test(
+        !/^(?:key|keydown|keyup|releasekeys|mousemove|mousewheel|advance|shot|commandcard|overlay|saveslots|newgame|load)$/.test(
           prefix!,
         )
       )

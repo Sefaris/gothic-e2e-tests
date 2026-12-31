@@ -1,4 +1,6 @@
 import { Trade } from './trade.ts';
+import { saveSlots } from './save-slots.ts';
+import { overlaySet, overlayRemove, overlayWrite, type OverlayOptions } from './overlay.ts';
 import {
   pointerCommand,
   pointerReply,
@@ -31,6 +33,7 @@ import type {
   CameraOptions,
   VobState,
   GameState,
+  SaveOptions,
   LoadOptions,
   LoadingScreenshot,
   JournalTopic,
@@ -405,6 +408,17 @@ export class Game {
     /** Return control to the active game camera. */
     reset: () => this.action('camera reset'),
   };
+  /** Up to eight session-local labels. Applied on the next gameplay render. */
+  readonly overlay = {
+    /** Add or replace one label by ID. */
+    set: (id: string, text: string, options?: OverlayOptions) =>
+      this.step('overlay set', () => overlayWrite(overlaySet(id, text, options), this.request)),
+    /** Remove one label if present. */
+    remove: (id: string) =>
+      this.step('overlay remove', () => overlayWrite(overlayRemove(id), this.request)),
+    /** Remove all custom labels and leave command cards alone. */
+    clear: () => this.step('overlay clear', () => overlayWrite('overlay clear', this.request)),
+  };
   /** Control the native player status display during gameplay. Custom plugin overlays may draw independently. */
   readonly hud = {
     /** Suppress player status while rendering. */
@@ -706,18 +720,36 @@ export class Game {
     }
     return this.loadWorld(bounded(slot, 20), options);
   }
+  /** Read regular slots from the game's save manager and check their files. */
+  saveSlots() {
+    return this.step('saveslots', () => saveSlots(this.request));
+  }
   /**
-   * Save the current world to an empty slot or replace a previous GothicTest save.
+   * Save the current world to an empty slot. Replacement requires an explicit number and overwrite: true.
    * @param slot Slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. Defaults to the project slot.
    * @returns The state after saving, without resetting the frame counter.
-   * @throws If the slot contains a regular save or the engine cannot save the game.
+   * @throws If replacement was not authorized or the engine cannot confirm the write.
    * @example
    * await game.newGame();
    * await game.saveSlot(10);
    * await game.load(10);
    */
-  saveSlot(slot = this.playback.slot ?? 1): Promise<GameState> {
-    return this.action('save ' + bounded(slot, 20));
+  saveSlot(slot?: number, options: SaveOptions = {}): Promise<GameState> {
+    if (
+      !options ||
+      typeof options !== 'object' ||
+      Array.isArray(options) ||
+      Object.keys(options).some((k) => k !== 'overwrite') ||
+      (options.overwrite !== undefined && typeof options.overwrite !== 'boolean')
+    )
+      throw TypeError('Expected { overwrite: true | false }');
+    const replace = Object.hasOwn(options, 'overwrite') && options.overwrite === true;
+    if (slot === undefined && replace) throw Error('Overwrite requires an explicit regular slot');
+    return this.action(
+      'save ' +
+        bounded(slot === undefined ? (this.playback.slot ?? 1) : slot, 20) +
+        (replace ? ' overwrite' : ''),
+    );
   }
   /** Advance 1–300 simulation ticks. Normal gameplay uses 40 ticks per second at either recording rate. */
   advance(frames = 1): Promise<GameState> {

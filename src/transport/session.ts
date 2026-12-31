@@ -18,6 +18,8 @@ export interface Session {
     attackIds?: boolean;
     combatCursor?: boolean;
     commandCards?: boolean;
+    saveSlots?: boolean;
+    debugOverlay?: boolean;
     localWaypoints?: boolean;
     localGeometry?: boolean;
     physicalMouse?: boolean;

@@ -47,7 +47,7 @@ function safeCommand(command: string | null) {
   if (/^sequence\s/i.test(command)) return 'sequence [plan]';
   // Free-form console/typing and arbitrary command card labels are not needed
   // to correlate the input event. Do not retain their text.
-  if (/^(?:type|text|console|commandcard|chat|say|eval|exec)\b/i.test(command))
+  if (/^(?:type|text|console|commandcard|overlay|chat|say|eval|exec)\b/i.test(command))
     return command.split(/\s/, 1)[0] + ' [redacted-text]';
   return redactText(command);
 }

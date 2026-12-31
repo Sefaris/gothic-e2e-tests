@@ -45,7 +45,10 @@ gothic-test send <name> passage [distance]
 gothic-test send <name> combat watch|state|off | combat retreat WP... | escape WP... | follow npc:ID [distance]
 gothic-test send <name> combat watch [radius=0..1500] [interrupt=on|off] [after=N]
 gothic-test send <name> access state | ranged shoot npc:ID | ranged state npc:ID
-gothic-test send <name> dialog choose SCRIPT snapshot=N | dialog verify | checkpoint save|load N | checkpoint status
+gothic-test send <name> dialog choose SCRIPT snapshot=N | dialog verify
+gothic-test send <name> checkpoint slots | checkpoint save N [overwrite=true] | checkpoint load N [receipt=ID] | checkpoint status
+gothic-test send <name> newgame | newgame status
+gothic-test send <name> overlay set ID [x=0 y=0 ttl=3000 color=FFFFFF] TEXT | overlay remove ID | overlay clear
 gothic-test send <name> actions | interact ID | dialog state | dialog choose ID | dialog skip [all]
 gothic-test send <name> inventory state|open|close|list | item pick ID | journal active
 gothic-test send <name> inventory press up|down|left|right tick=N | inventory press action INSTANCE tick=N

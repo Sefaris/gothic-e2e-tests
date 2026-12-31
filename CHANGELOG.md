@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.27 — 2026-12-31
+
+Pair with [GothicTest 0.1.25](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.25). Restart the test client after updating.
+
+- Use `game.saveSlots()` or `checkpoint slots` to inspect regular slots. Even previous test saves now require an explicit slot and opt-in to replace. Use `game.saveSlot(n, { overwrite: true })` or `checkpoint save N overwrite=true` only for disposable saves you intend to replace.
+- Live `newgame` starts the profile's initial world in the same process, releases input and checks the new generation. It discards unsaved progress. Check `newgame status` after a long transition.
+- Use `game.overlay` or Live `overlay` for independent named labels with position, color and lifetime. Command cards remain separate.
+
 ## 0.1.26 — 2026-12-30
 
 Pair with [GothicTest 0.1.24](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.24).

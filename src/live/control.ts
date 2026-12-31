@@ -1,6 +1,8 @@
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { saveSlots } from '../api/save-slots.ts';
+import { liveOverlay, overlayWrite } from '../api/overlay.ts';
 import { bounded, identifier } from '../api/arguments.ts';
 import { Exploration, pageOptions } from './exploration.ts';
 import { fairCommand, fairPassageLimit, fairRequest } from './fair.ts';
@@ -141,7 +143,79 @@ export class LiveControl {
     return this.tasks.status(id);
   }
 
-  private async checkpoint(op: 'save' | 'load', slot: number) {
+  private restartResult: object = { status: 'idle' };
+  get newGameStatus() {
+    return this.restartResult;
+  }
+  private async newGame() {
+    const previousGeneration = this.snapshot.stateGeneration;
+    if (!this.info.dialogReceipts || !previousGeneration || this.generationPending)
+      throw Error('Live newgame requires a confirmed native generation');
+    if (
+      this.snapshot.menuOpen &&
+      !this.snapshot.characterScreenOpen &&
+      !this.snapshot.journalScreen
+    )
+      throw Error('Resume gameplay before newgame');
+    const meta = { sessionId: this.info.id, pid: this.info.pid, previousGeneration };
+    const start = Date.now();
+    this.restartResult = { ...meta, status: 'loading' };
+    try {
+      await this.stop();
+      this.routes.clear();
+      await this.frame('newgame');
+      const { world, frame, stateGeneration, observationId, hero, sampledAt } = this.snapshot;
+      if (
+        !world ||
+        !stateGeneration ||
+        stateGeneration === previousGeneration ||
+        !observationId ||
+        frame < 3 ||
+        !(hero.hp > 0) ||
+        this.snapshot.menuOpen
+      )
+        throw Error('New game not confirmed. Inspect get_state before retry');
+      const stateHash = createHash('sha256')
+        .update(
+          JSON.stringify([
+            world,
+            stateGeneration,
+            frame,
+            hero.hp,
+            hero.xp,
+            hero.level,
+            hero.x,
+            hero.y,
+            hero.z,
+          ]),
+        )
+        .digest('hex');
+      return (this.restartResult = {
+        ...meta,
+        status: 'completed',
+        started: true,
+        elapsedMs: Date.now() - start,
+        stateGeneration,
+        observationId,
+        sampledAt,
+        stateHash,
+        world,
+        frame,
+        hp: hero.hp,
+        xp: hero.xp,
+      });
+    } catch (error) {
+      this.restartResult = {
+        ...meta,
+        status: 'failed',
+        elapsedMs: Date.now() - start,
+        reason: message(error),
+      };
+      throw error;
+    }
+  }
+
+  private async checkpoint(op: 'save' | 'load', slot: number, overwrite = false) {
     const started = Date.now();
     const meta = { slot, op, started };
     this.checkpointResult = { ...meta, status: 'pending' };
@@ -161,6 +235,8 @@ export class LiveControl {
         () => this.snapshot,
         this.request,
         (c) => this.frame(c),
+        !!this.info.saveSlots,
+        overwrite,
       );
       const { observationId, stateGeneration, world, frame, sampledAt } = this.snapshot;
       const response =
@@ -344,7 +420,7 @@ export class LiveControl {
     const sampledAt = Date.now();
     let sync = this.snapshot?.sync ?? null;
     let syncAt = this.snapshot?.syncAt ?? null;
-    if (this.symbols.length && (!syncAt || sampledAt - syncAt >= 250)) {
+    if (this.symbols.length && (this.generationPending || !syncAt || sampledAt - syncAt >= 250)) {
       sync = {};
       for (const symbol of this.symbols) {
         const value = await this.request('global ' + symbol);
@@ -898,6 +974,15 @@ export class LiveControl {
     }
     if (words[0] === 'skip') words.unshift('dialog');
     if (this.info.policy === 'fair') fairCommand(words);
+    if (words[0] === 'overlay') {
+      if (!this.info.debugOverlay) throw Error('Update GothicTest.dll for overlay labels');
+      return overlayWrite(liveOverlay(command.trim()), this.request);
+    }
+    if (words[0] === 'newgame') {
+      if (words.length === 2 && words[1] === 'status') return this.newGameStatus;
+      if (words.length !== 1) throw Error('Expected newgame or newgame status');
+      return this.newGame();
+    }
     if (words[0] === 'dialog') {
       if (words[1] === 'context' && words.length === 2)
         return this.receipts.context(this.info, this.snapshot, this.request);
@@ -1041,14 +1126,22 @@ export class LiveControl {
       };
     }
     if (op === 'checkpoint' && arg === 'status' && words.length === 2) return this.checkpointStatus;
+    if (op === 'checkpoint' && arg === 'slots' && words.length === 2) {
+      if (!this.info.saveSlots) throw Error('Update GothicTest.dll to 0.1.25 for slot metadata');
+      return saveSlots(this.request);
+    }
     if (
       op === 'checkpoint' &&
       ((words.length === 3 && ['save', 'load'].includes(arg)) ||
+        (arg === 'save' && words.length === 4 && /^overwrite=(true|false)$/.test(words[3]!)) ||
         (arg === 'load' && words.length === 4 && words[3]!.startsWith('receipt=')))
     ) {
       if (!this.info.maneuvers) throw Error('Update GothicTest.dll for Live checkpoints');
       const slot = number(value, 20);
-      if (words.length === 4) {
+      const overwrite = words[3] === 'overwrite=true';
+      if (overwrite && !this.info.saveSlots)
+        throw Error('Update GothicTest.dll to 0.1.25 for explicit overwrite');
+      if (words.length === 4 && arg === 'load') {
         this.decisions.requireCheckpoint(slot, words[3]!.slice(8));
         if (!this.snapshot.stateGeneration)
           throw Error('Update GothicTest.dll for generation-bound replay');
@@ -1056,7 +1149,7 @@ export class LiveControl {
       if (arg === 'load' && this.snapshot.inventoryOpen)
         throw Error('Close inventory or loot before checkpoint load');
       await this.stop();
-      return this.checkpoint(arg === 'save' ? 'save' : 'load', slot);
+      return this.checkpoint(arg === 'save' ? 'save' : 'load', slot, overwrite);
     }
     if (op === 'sequence' || op === 'escape' || (op === 'combat' && arg === 'retreat')) {
       if (!this.info.maneuvers) throw Error('Update GothicTest.dll for live maneuvers');

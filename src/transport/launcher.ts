@@ -333,6 +333,8 @@ async function start({
                 hello.playerActions === true && { playerActions: true }),
               ...('combatCursor' in hello && hello.combatCursor === true && { combatCursor: true }),
               ...('commandCards' in hello && hello.commandCards === true && { commandCards: true }),
+              ...('saveSlots' in hello && hello.saveSlots === true && { saveSlots: true }),
+              ...('debugOverlay' in hello && hello.debugOverlay === true && { debugOverlay: true }),
               ...('attackIds' in hello && hello.attackIds === true && { attackIds: true }),
               ...('combatEvents' in hello && hello.combatEvents === true && { combatEvents: true }),
               ...('passages' in hello && hello.passages === true && { passages: true }),
@@ -341,18 +343,21 @@ async function start({
           }
         : {}),
       request: (command) =>
-        connection.request(
-          command,
-          command === 'newgame' ||
-            command === 'menu ENTER' ||
-            command.startsWith('menu advance ') ||
-            command.startsWith('load ') ||
-            command.startsWith('loadframes ') ||
-            command.startsWith('save ') ||
-            command.startsWith('sense checkpoint ')
-            ? timeout
-            : 30000,
-        ),
+        // Legacy bridges silently replace saves with a matching test title.
+        /^(save |saveslots$)/.test(command) && !('saveSlots' in hello && hello.saveSlots === true)
+          ? Promise.reject(Error('Update GothicTest.dll to 0.1.25 for safe saveSlot support'))
+          : connection.request(
+              command,
+              command === 'newgame' ||
+                command === 'menu ENTER' ||
+                command.startsWith('menu advance ') ||
+                command.startsWith('load ') ||
+                command.startsWith('loadframes ') ||
+                command.startsWith('save ') ||
+                command.startsWith('sense checkpoint ')
+                ? timeout
+                : 30000,
+            ),
       close,
       play,
     };

@@ -130,8 +130,44 @@ export interface JournalTopic {
   readonly entries: readonly string[];
 }
 
+/** A regular save manager entry. Empty slots have no title or world. */
+export interface SaveSlot {
+  /** One-based regular slot number, excluding quicksave. */
+  readonly slot: number;
+  /** The game or the slot directory has data. */
+  readonly occupied: boolean;
+  /** False for a stale manager entry or incomplete files. Do not retry a write. */
+  readonly consistent: boolean;
+  /** Opaque file metadata stamp, not a content digest. Null if unavailable. */
+  readonly revision: string | null;
+  /** Save title from the game manager. */
+  readonly title?: string;
+  /** World stored by the game. */
+  readonly world?: string;
+  /** In-game day counter. */
+  readonly day?: number;
+  /** In-game hour. */
+  readonly hour?: number;
+  /** In-game minute. */
+  readonly minute?: number;
+  /** Save date in the game's local format. */
+  readonly savedAt?: string;
+  /** Play time recorded by the game, in seconds. */
+  readonly playTimeSeconds?: number;
+  /** False when the game marks the save as incompatible. */
+  readonly compatible?: boolean;
+}
+
+/** Replacement policy for a numbered save. */
+export interface SaveOptions {
+  /** Only true permits replacing an occupied regular slot. */
+  overwrite?: boolean;
+}
+
 /** Snapshot after one game command. Use a locator to track values over time. */
 export interface GameState {
+  /** Native metadata, only on the frame returned by a successful save. */
+  readonly savedSlot?: SaveSlot;
   /** Live only. Session-local epoch changed by native loads and world transitions. */
   readonly stateGeneration?: number;
   /** Native journal currently serviced inside a synchronous gameplay key dispatch. */

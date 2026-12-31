@@ -230,6 +230,7 @@ export async function execute(
       if (
         result.reused &&
         !game.current &&
+        command !== 'saveslots' &&
         command !== 'newgame' &&
         !command.startsWith('load ') &&
         !command.startsWith('loadframes ')
@@ -306,7 +307,7 @@ export async function execute(
             });
           if (command.startsWith('vob '))
             throw Error('Update GothicTest.dll to a build with VOB support', { cause: error });
-          if (command.startsWith('save '))
+          if (command === 'saveslots' || command.startsWith('save '))
             throw Error('Update GothicTest.dll to a build with saveSlot support', { cause: error });
         }
         throw error;

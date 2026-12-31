@@ -793,11 +793,48 @@ console.log(first.skippedLines, rest.skippedLines, rest.choices);
 
 By default, `talk` and `choose` already wait for the next decision, trade or dialogue end. Pass `{ wait: false }` as their second argument to return after the initial command and control playback yourself. If an NPC is still turning or approaching, wait for the dialogue before skipping.
 
+## Gameplay labels
+
+Use runner 0.1.27 with [GothicTest 0.1.25](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.25). Labels belong to one game session. They use the current game font and do not require `--show-commands`, focus or desktop input.
+
+```ts
+await game.overlay.set('alias', 'Łowca', { x: 100, y: 0, ttl: 0 });
+await game.overlay.set('action', 'Szukam mostu', { x: 100, y: 6, color: 'FFE084' });
+await game.advance();
+await game.screenshot('Labels');
+await game.overlay.remove('action');
+await game.overlay.clear();
+```
+
+```sh
+gothic-test send bot overlay set alias x=100 y=0 ttl=0 "Łowca"
+gothic-test send bot overlay set action x=100 y=6 ttl=2500 color=FFE084 "Szukam mostu"
+gothic-test send bot overlay remove action
+gothic-test send bot overlay clear
+```
+
+Set the same ID again to replace its text, position and expiry. Use up to eight IDs of 1–16 ASCII letters, digits, underscores or hyphens. X and Y are integer percentages of available space. The default is top left. The bottom right is (100, 100). TTL is 0–600000 milliseconds of wall time, default 3000. Zero keeps a label across world changes until removal or disconnect. A label may shift vertically to avoid another label or a command card. An acknowledgment confirms the update. Verify visibility on a subsequent gameplay render. A label too large for the screen is omitted.
+
+Use public display text only. It can appear on screenshots and in reports. The limit is 64 printable UTF-8 bytes, converted to the configured game code page. For Polish use `--game-encoding windows-1250` with compatible game fonts. In Live, use `--` before text beginning with an option such as `x=1`. Pass arguments literally, without evaluating shell input.
+
 ## Save and reload a checkpoint
 
 GothicTest 0.1.22 closes active dialogue, trade and inventory before `game.load()` and `game.newGame()`, including a second load inside the same test. A mod that prevents closing can cause the operation to fail before the world changes. Inspect the current state before retrying. Saving still requires a closed interface.
 
-Use a separate game copy and a GothicTest.dll build with `saveSlot` support. Start a world first. Close the inventory and finish any conversation. The hero must be alive and conscious. Use an empty slot from 1 to 15 in Gothic I or 1 to 20 in Gothic II. The bridge can replace a save titled `GothicTest slot N` in the matching slot. It refuses to overwrite a regular save. With no argument, both methods use the project slot (default 1).
+Use runner 0.1.27 and GothicTest 0.1.25 together on a dedicated test copy. Close inventory, menus and dialogue before saving. The hero must be alive and conscious. Use `await game.saveSlots()` or `checkpoint slots` to see regular slots 1–15 in Gothic I or 1–20 in Gothic II. Quicksave is excluded. A previous test save also counts as occupied. With no argument, `saveSlot()` and `load()` use the project slot (default 1). The new runner refuses classic saves against older bridges that silently replace matching test titles.
+
+**Replacement destroys the previous save.** Check the session, PID and slot before using `await game.saveSlot(10, { overwrite: true })` or `checkpoint save 10 overwrite=true`. Reserve the slot exclusively for this copy, outside any rotating saves. Never move files during play. A stale manager or incomplete save blocks writes. Reopen the profile to rescan. The reply includes `savedSlot` in classic tests and `metadata` in Live. Compare its revision with a fresh listing. A revision tracks file timestamps and sizes. Verify actual progress by loading and checking game state. A failed verification can follow a partial write.
+
+```sh
+gothic-test send bot checkpoint slots
+gothic-test send bot checkpoint save 10
+gothic-test send bot checkpoint status
+gothic-test send bot checkpoint load 10 receipt=UUID
+```
+
+Replace UUID with the returned `checkpointId`. Only checkpoints created in this Live session can be replayed. A replacement retires the previous receipt. A changed revision prevents replay. After loading check `restored`, `generationChanged` and the observed state.
+
+**Live restart** discards unsaved progress. Run `gothic-test send bot newgame` to release inputs, end actions and enter the initial world in the same process, including after death. It uses the classic native reset and skips custom title selections. Resume from a blocking menu first. During loading poll `gothic-test send bot newgame status` instead of resending. Check the session ID, PID, changed generation, new frame, HP and world. The returned SHA-256 `stateHash` covers the ordered JSON array of world, generation, frame, HP, XP, level and XYZ. It identifies the observed sample, not the contents of a save file. No checkpoint is written.
 
 This example starts with a playable save in slot 1 and uses slot 10 for the checkpoint. The extra item is a test fixture.
 

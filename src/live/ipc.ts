@@ -22,6 +22,8 @@ export interface LiveInfo {
   attackIds?: boolean;
   combatCursor?: boolean;
   commandCards?: boolean;
+  saveSlots?: boolean;
+  debugOverlay?: boolean;
   localWaypoints?: boolean;
   localGeometry?: boolean;
   fairMotor?: boolean;
@@ -163,7 +165,7 @@ export async function publish(
       }
       // A load may legitimately spend more than ten seconds inside ZenGin.
       // Keep the accepted request alive for the client's full checkpoint budget.
-      if (/^checkpoint\s/i.test(body.trim())) res.setTimeout(125000);
+      if (/^(?:checkpoint\s|newgame$)/i.test(body.trim())) res.setTimeout(125000);
       const result = await handle(body);
       if (attached && startsAction(body)) {
         const id = (result as { actionId?: string })?.actionId;
@@ -219,7 +221,10 @@ export async function connectLive(name: string, attached = false) {
   // Pin a connection to one launch. A replacement with the same name must
   // never receive a pending command, including a delayed quit or follow.
   const agent = attached ? new Agent({ keepAlive: true, maxSockets: 1 }) : undefined;
-  const send = (command: string, timeout = /^checkpoint\s/i.test(command) ? 120000 : 5000) =>
+  const send = (
+    command: string,
+    timeout = /^(?:checkpoint\s|newgame$)/i.test(command.trim()) ? 120000 : 5000,
+  ) =>
     new Promise<unknown>((resolve, reject) => {
       const req = request(
         {

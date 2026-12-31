@@ -19,6 +19,7 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
     frame = 0,
     generation = 8;
   const calls = [];
+  const slots = [1, 2].map((slot) => ({ slot, occupied: false, consistent: true, revision: null }));
   const main = runLive(
     'owner',
     {
@@ -49,6 +50,8 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
           combatEvents: true,
           physicalMouse: true,
           dialogReceipts: true,
+          debugOverlay: true,
+          saveSlots: true,
           localGeometry: true,
           perception: true,
         },
@@ -56,6 +59,8 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
           opts.transportTrace.run('bridge', c, async () => {
             calls.push(c);
             if (c === 'releasekeys') return true;
+            if (c === 'saveslots') return slots;
+            if (c === 'overlay set tag 100 0 0 FFFFFF Łuk') return true;
             if (c === 'sense geometry 150')
               return {
                 range: 150,
@@ -79,9 +84,16 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
               return { physicalMouseActive: active };
             }
             if (c === 'sense journal all') return [];
-            if (c === 'load 2') generation++;
-            else assert(['newgame', 'advance 1', 'sense checkpoint 2'].includes(c), c);
+            if (c === 'load 2' || c === 'newgame') generation++;
+            else if (c.startsWith('sense checkpoint 2')) {
+              assert.equal(
+                c,
+                slots[1].occupied ? 'sense checkpoint 2 overwrite' : 'sense checkpoint 2',
+              );
+              slots[1] = { slot: 2, occupied: true, consistent: true, revision: String(frame) };
+            } else assert.equal(c, 'advance 1');
             return {
+              ...(c.startsWith('sense checkpoint') && { savedSlot: slots[1] }),
               world: 'WORLD',
               frame: ++frame,
               stateGeneration: generation,
@@ -125,12 +137,18 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
   assert.equal(take.physicalMouseActive, true);
   assert.equal((await send('get_state')).mouseHandoff, 'active');
   await send('mouse', 'physical', 'off');
-  const saved = await send('checkpoint', 'save', '2');
+  await send('checkpoint', 'save', '2');
+  assert.equal((await send('checkpoint', 'slots'))[1].occupied, true);
+  const saved = await send('checkpoint', 'save', '2', 'overwrite=true');
   const replay = await send('checkpoint', 'load', '2', 'receipt=' + saved.checkpointId);
   assert.equal(replay.observation.sessionId, info.id);
   assert.equal(replay.generationChanged, true);
   assert.equal(replay.restored, true);
   assert.equal((await send('checkpoint', 'status')).replayId, replay.replayId);
+  assert.equal(await send('overlay', 'set', 'tag', 'x=100', 'ttl=0', 'Łuk'), true);
+  const fresh = await send('newgame');
+  assert.equal(fresh.sessionId, info.id);
+  assert.equal((await send('newgame', 'status')).stateHash, fresh.stateHash);
   await send('quit');
   await main;
   assert.equal(active, false);
@@ -138,5 +156,6 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
   assert(!calls.some((c) => /^(face |goto |sense (?:graph|route|replan) |setglobal )/.test(c)));
   const trace = await readFile(info.traceFile, 'utf8');
   assert(!trace.includes('UNSEEN_GARDEN'));
+  assert(!trace.includes('Łuk'));
   assert(trace.includes('sense geometry 150'));
 });
