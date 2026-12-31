@@ -334,6 +334,10 @@ async function start({
               ...('combatCursor' in hello && hello.combatCursor === true && { combatCursor: true }),
               ...('commandCards' in hello && hello.commandCards === true && { commandCards: true }),
               ...('saveSlots' in hello && hello.saveSlots === true && { saveSlots: true }),
+              ...('mobInteraction' in hello &&
+                hello.mobInteraction === true && { mobInteraction: true }),
+              ...('documentModal' in hello &&
+                hello.documentModal === true && { documentModal: true }),
               ...('debugOverlay' in hello && hello.debugOverlay === true && { debugOverlay: true }),
               ...('attackIds' in hello && hello.attackIds === true && { attackIds: true }),
               ...('combatEvents' in hello && hello.combatEvents === true && { combatEvents: true }),

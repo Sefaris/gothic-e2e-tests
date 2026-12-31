@@ -1,4 +1,7 @@
+import { readHeroMob, assertMobSave, releaseHeroMob } from './mob-interaction.ts';
+import { readDocument, closeDocument, knownDocumentOpen } from './document.ts';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { saveSlots } from '../api/save-slots.ts';
@@ -229,6 +232,10 @@ export class LiveControl {
         this.map.enter(this.snapshot.world);
         this.routes.clear();
       }
+      if (op === 'save' && knownDocumentOpen(this.snapshot))
+        throw Error('Close the document before saving');
+      if (op === 'save' && this.info.policy === 'assisted' && this.info.mobInteraction)
+        assertMobSave(await readHeroMob(this.request, this.snapshot));
       const result = await this.decisions.checkpoint(
         op,
         slot,
@@ -977,6 +984,93 @@ export class LiveControl {
     if (words[0] === 'overlay') {
       if (!this.info.debugOverlay) throw Error('Update GothicTest.dll for overlay labels');
       return overlayWrite(liveOverlay(command.trim()), this.request);
+    }
+    if (words[0] === 'document') {
+      if (this.info.policy !== 'assisted') throw Error('Requires assisted Live');
+      if (!this.info.documentModal) throw Error('Update GothicTest.dll for document modality');
+      if (words[1] === 'state' && words.length === 2)
+        return { ...(await readDocument(this.request, this.snapshot)), sessionId: this.info.id };
+      if (
+        words[1] !== 'close' ||
+        words.length !== 5 ||
+        !/^revision=[1-9]\d*$/.test(words[2]!) ||
+        !/^generation=[1-9]\d*$/.test(words[3]!) ||
+        !this.info.id ||
+        words[4] !== 'session=' + this.info.id
+      )
+        throw Error(
+          'Expected document close revision=N generation=N session=ID from document state',
+        );
+      if (
+        this.tasks.running ||
+        this.held ||
+        this.following ||
+        this.manualKeys.size ||
+        this.handoff.status === 'active'
+      )
+        throw Error('Stop active input before document close');
+      return closeDocument(
+        this.request,
+        () => this.snapshot,
+        (command) => this.frame(command),
+        number(words[2]!.slice(9), 2147483647),
+        number(words[3]!.slice(11), 2147483647),
+      );
+    }
+    if (words[0] === 'mob') {
+      if (this.info.policy !== 'assisted') throw Error('Requires assisted Live');
+      if (!this.info.mobInteraction) throw Error('Update GothicTest.dll for own MOB state');
+      if (words[1] === 'state' && words.length === 2)
+        return readHeroMob(this.request, this.snapshot);
+      if (
+        words[1] !== 'release' ||
+        words.length !== 4 ||
+        !/^mob:[1-9]\d*$/.test(words[2]!) ||
+        !/^generation=[1-9]\d*$/.test(words[3]!)
+      )
+        throw Error('Expected mob state or mob release mob:ID generation=N');
+      if (
+        this.tasks.running ||
+        this.held ||
+        this.following ||
+        this.manualKeys.size ||
+        this.handoff.status === 'active'
+      )
+        throw Error('Stop active input before MOB release');
+      if (knownDocumentOpen(this.snapshot)) throw Error('Close the document before MOB release');
+      const hp = this.snapshot.hero.hp;
+      return releaseHeroMob(
+        {
+          sample: () => readHeroMob(this.request, this.snapshot),
+          safe: async () => {
+            const s = this.snapshot;
+            return (
+              hp > 0 &&
+              s.hero.hp === hp &&
+              s.hero.weaponMode === 0 &&
+              !s.dialog &&
+              !s.trade &&
+              !s.menuOpen &&
+              !s.inventoryOpen &&
+              !s.consoleOpen &&
+              !s.characterScreenOpen &&
+              !knownDocumentOpen(s) &&
+              this.info.maneuvers === true &&
+              (await this.watch(true, true)).safe === true
+            );
+          },
+          press: () => this.frame('keydown ACTION_BACK'),
+          advance: () => this.frame('advance 1'),
+          now: () => performance.now(),
+          wait: (ms) => delay(ms),
+          release: async () => {
+            await this.releaseInputs(true);
+            await this.frame('state');
+          },
+        },
+        words[2]!,
+        number(words[3]!.slice(11), 2147483647),
+      );
     }
     if (words[0] === 'newgame') {
       if (words.length === 2 && words[1] === 'status') return this.newGameStatus;

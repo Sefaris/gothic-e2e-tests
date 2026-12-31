@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.28 - 2026-12-31
+
+Pair with GothicTest 0.1.26. Assisted Live adds `document state`, `document close revision=N generation=N session=ID`, `mob state` and `mob release mob:ID generation=N`. Checkpoint saves refuse known document and active MOB interactions; unsupported state remains explicit. Closing a document uses one ordinary ENTER; release uses bounded ordinary BACK and observes the transition. A successful unlock is not itself proof of MOB release. Fair Live retains ordinary manual key input. Verified in isolated English Gothic II NotR; Gothic I native build passed offline.
+
 ## 0.1.27 — 2026-12-31
 
 Pair with [GothicTest 0.1.25](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.25). Restart the test client after updating.

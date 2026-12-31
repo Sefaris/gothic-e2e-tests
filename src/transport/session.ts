@@ -19,6 +19,8 @@ export interface Session {
     combatCursor?: boolean;
     commandCards?: boolean;
     saveSlots?: boolean;
+    mobInteraction?: boolean;
+    documentModal?: boolean;
     debugOverlay?: boolean;
     localWaypoints?: boolean;
     localGeometry?: boolean;

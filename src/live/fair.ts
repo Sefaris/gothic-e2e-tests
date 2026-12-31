@@ -39,6 +39,8 @@ export function fairCommand(words: string[]) {
     (op === 'inventory' && arg === 'select') ||
     (op === 'item' && ['equip', 'use'].includes(arg)) ||
     op === 'trade' ||
+    op === 'mob' ||
+    op === 'document' ||
     (['press', 'down', 'up'].includes(op!) &&
       !arg
         .split('+')

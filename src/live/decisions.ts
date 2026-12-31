@@ -1,3 +1,5 @@
+import { mobBodyBlocked } from './mob-interaction.ts';
+import { knownDocumentOpen } from './document.ts';
 import type { GameState, Request } from '../api/types.ts';
 import { randomUUID } from 'node:crypto';
 import { saveSlots } from '../api/save-slots.ts';
@@ -111,6 +113,9 @@ export class Decisions {
         current.hero.hp <= 0
       )
         throw Error('Checkpoint save requires a living hero outside menus and dialogue');
+      if (knownDocumentOpen(current)) throw Error('Close the document before saving');
+      if (mobBodyBlocked(current.hero.bodyState))
+        throw Error('Checkpoint save requires the hero to finish MOB interaction');
       if (overwrite && !verifyFiles) throw Error('Update GothicTest.dll for explicit overwrite');
       await frame('sense checkpoint ' + slot + (overwrite ? ' overwrite' : ''));
       // A new write retires the old receipt even if the following read fails.

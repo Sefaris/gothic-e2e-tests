@@ -164,6 +164,27 @@ export interface SaveOptions {
   overwrite?: boolean;
 }
 
+/** Native document modality; content and addresses are never exposed. */
+export interface DocumentModalState {
+  /** Whether the engine identity can be recognized safely. */
+  readonly supported: boolean;
+  /** Known document open, or null when unsupported. */
+  readonly open: boolean | null;
+  /** Whether that document owns the top native callback. */
+  readonly top: boolean | null;
+  /** True only when a distinct current document can receive normal close input. */
+  readonly closeable: boolean;
+  /** Native document UI family, or null if absent/unknown. */
+  readonly kind: 'manager' | 'legacy' | null;
+  /** Opaque current document revision (not its address). */
+  readonly revision: number | null;
+  /** Current native world generation. */
+  readonly stateGeneration: number;
+  /** Current observed native tick. */
+  readonly tick: number;
+  /** Observed movement lock, never mutated by this API. */
+  readonly movementLocked: boolean | null;
+}
 /** Snapshot after one game command. Use a locator to track values over time. */
 export interface GameState {
   /** Native metadata, only on the frame returned by a successful save. */
@@ -220,6 +241,8 @@ export interface GameState {
   readonly characterScreenOpen: boolean | null;
   /** A native menu is currently handling game input, when reported by the bridge. */
   readonly menuOpen?: boolean;
+  /** Native document modal when the installed engine identity is recognized. Unknown is null. */
+  readonly document?: DocumentModalState;
   /** Raw oCGame::game_testmode value. Null on older bridges. */
   readonly game_testmode: number | null;
   /** Whether the engine's test mode is enabled. Null on older bridges. */
