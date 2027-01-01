@@ -20,7 +20,8 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
     generation = 8;
   const calls = [];
   const stack = { instance: 'APPLE', amount: 2 };
-  let taken = false;
+  let taken = false,
+    generic = false;
   const slots = [1, 2].map((slot) => ({ slot, occupied: false, consistent: true, revision: null }));
   const main = runLive(
     'owner',
@@ -53,6 +54,7 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
           physicalMouse: true,
           playerActions: true,
           lootSource: 1,
+          worldView: 1,
           dialogReceipts: true,
           debugOverlay: true,
           saveSlots: true,
@@ -68,17 +70,19 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
               return {
                 tick: frame,
                 stateGeneration: generation,
+                paneRevision: generic ? 2 : 1,
                 ...(taken
                   ? { kind: 'closed', source: null }
                   : {
                       kind: 'container',
-                      source: { type: 'container', runtimeId: 'mob:3' },
+                      source: generic ? null : { type: 'container', runtimeId: 'mob:3' },
                       active: true,
                       selected: 'APPLE',
                       items: [stack],
                     }),
               };
-            if (c === 'sense inventory') return taken ? [stack] : [];
+            if (c === 'sense inventory')
+              return Array.from({ length: Number(taken) + Number(generic) }, () => stack);
             if (c === 'overlay set tag 100 0 0 FFFFFF Łuk') return true;
             if (c === 'sense geometry 150')
               return {
@@ -118,6 +122,7 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
               frame: ++frame,
               stateGeneration: generation,
               physicalMouseActive: active,
+              worldView: { paused: false, showPlayerStatus: true },
               hero: { hp: 30, guild: 2, xp: 4, level: 1, x: 0, y: 0, z: 0, animations: [] },
             };
           }),
@@ -151,6 +156,7 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
   for (const key of ['fairMotor', 'combatPreContact', 'localGeometry', 'physicalMouse'])
     assert.equal(capabilities[key], true, key);
   assert.equal(capabilities.lootSource, 1);
+  assert.equal(capabilities.worldView, 1);
   const pane = await send('loot', 'state');
   assert.equal(pane.source.runtimeId, 'mob:3');
   const receipt = await send(
@@ -163,6 +169,18 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
   assert.equal(receipt.sourceVerified, true);
   assert.equal(receipt.evidence, 'last-stack-closed');
   assert.ok(receipt.tick > receipt.beforeTick);
+  generic = true;
+  taken = false;
+  const plain = await send('loot', 'take', 'APPLE');
+  assert.deepEqual(
+    [plain.source, plain.afterSource, plain.sourceVerified, plain.confirmed],
+    [null, null, false, true],
+  );
+  assert.deepEqual(
+    [plain.inventoryBefore, plain.inventoryAfter, plain.paneBefore, plain.paneAfter],
+    [2, 4, 2, null],
+  );
+  assert.equal(plain.evidence, 'last-stack-closed');
   const scan = await send('geometry', '150');
   assert.equal(scan.directions.length, 12);
   assert(!JSON.stringify(scan).includes('UNSEEN_GARDEN'));

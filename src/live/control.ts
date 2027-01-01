@@ -31,7 +31,7 @@ import { measuredPassage, RouteMemory, type Route } from './passages.ts';
 import { LiveTasks } from './tasks.ts';
 import { SteeringContinuity } from './steering-continuity.ts';
 import { storyQuery } from './story.ts';
-import { entityId, query, type Dialog, WitnessedNames } from './perception.ts';
+import { entityId, query, type Dialog, uncertainWorldView, WitnessedNames } from './perception.ts';
 import { keyboardKey, buttonCode, type MouseButton } from '../api/keys.ts';
 import { gameplay } from '../api/character.ts';
 import type { GameState, Request } from '../api/types.ts';
@@ -440,8 +440,15 @@ export class LiveControl {
     }
     this.info.world = raw.world;
     const view = gameplay(raw);
+    const surface = raw.worldView;
     this.snapshot = {
       ...view,
+      ...(this.info.worldView === 1 && {
+        worldView:
+          typeof surface?.paused === 'boolean' && typeof surface.showPlayerStatus === 'boolean'
+            ? { paused: surface.paused, showPlayerStatus: surface.showPlayerStatus }
+            : null,
+      }),
       ...(this.info.policy === 'fair' && {
         focus: null,
         dialogInfo: null,
@@ -468,6 +475,7 @@ export class LiveControl {
     if (this.snapshot.menuOpen) return 'menu';
     if (this.snapshot.consoleOpen) return 'console';
     if (this.snapshot.hero.hp <= 0) return 'dead';
+    if (uncertainWorldView(this.snapshot)) return 'unknown-screen';
     return null;
   }
 
@@ -920,7 +928,12 @@ export class LiveControl {
       if (this.info.policy === 'fair' && !current.available) return current;
       return this.routes.preview(this.request, current, words[3]!);
     }
-    if (op === 'observe' && (this.snapshot.characterScreenOpen || this.snapshot.menuOpen)) {
+    if (
+      op === 'observe' &&
+      (this.snapshot.characterScreenOpen ||
+        this.snapshot.menuOpen ||
+        this.watchPause === 'unknown-screen')
+    ) {
       return {
         paused: true,
         reason: this.watchPause,

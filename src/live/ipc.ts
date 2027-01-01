@@ -29,6 +29,7 @@ export interface LiveInfo {
   mobInteraction?: boolean;
   documentModal?: boolean;
   lootSource?: 1;
+  worldView?: 1;
   debugOverlay?: boolean;
   localWaypoints?: boolean;
   localGeometry?: boolean;

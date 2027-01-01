@@ -24,7 +24,20 @@ interface Pane {
   items: Stack[];
 }
 function amount(items: Stack[], instance: string) {
-  return items.reduce((n, i) => n + (i.instance === instance ? i.amount : 0), 0);
+  if (!Array.isArray(items)) throw Error('Invalid loot stacks');
+  let total = 0;
+  for (const item of items) {
+    if (
+      !item ||
+      typeof item.instance !== 'string' ||
+      !Number.isSafeInteger(item.amount) ||
+      item.amount < 0
+    )
+      throw Error('Invalid loot stack');
+    if (item.instance === instance) total += item.amount;
+  }
+  if (!Number.isSafeInteger(total)) throw Error('Invalid loot total');
+  return total;
 }
 
 export class Cast implements Operation {
@@ -76,6 +89,7 @@ interface LootSource {
   type: 'npc' | 'container';
 }
 interface Stamp {
+  paneRevision?: number;
   tick: number;
   stateGeneration: number;
 }
@@ -91,6 +105,7 @@ export interface LootContext {
 function validSource(sample: Sample) {
   const { source, kind } = sample;
   if (source === null) return true;
+  if (typeof source?.runtimeId !== 'string') return false;
   return kind === 'container'
     ? source?.type === 'container' && /^mob:[1-9]\d{0,9}$/.test(source.runtimeId)
     : kind === 'corpse' && source?.type === 'npc' && /^npc:[1-9]\d{0,9}$/.test(source.runtimeId);
@@ -106,7 +121,7 @@ export async function loot(
 ) {
   if (target && !context) throw Error('Update GothicTest.dll for verified loot sources');
   const start = context?.state();
-  let tick = -1;
+  const stamp: { tick: number; revision: number | null } = { tick: -1, revision: null };
   const read = async () => {
     if (!context) {
       const pane = (await request('sense loot')) as Pane | null;
@@ -117,7 +132,7 @@ export async function loot(
     if (
       !sample ||
       !Number.isSafeInteger(sample.tick) ||
-      sample.tick <= tick ||
+      sample.tick <= stamp.tick ||
       sample.tick !== state.frame ||
       !Number.isSafeInteger(sample.stateGeneration) ||
       sample.stateGeneration <= 0 ||
@@ -126,9 +141,16 @@ export async function loot(
       state.world !== start.world
     )
       throw Error('Stale loot sample or generation changed');
-    tick = sample.tick;
+    stamp.tick = sample.tick;
     if (sample.kind === 'unknown' || !validSource(sample))
       throw Error('Unknown loot pane or source');
+    if (
+      sample.paneRevision !== undefined &&
+      (!Number.isSafeInteger(sample.paneRevision) ||
+        sample.paneRevision < (sample.kind === 'closed' ? 0 : 1))
+    )
+      throw Error('Invalid loot pane revision');
+    stamp.revision = sample.paneRevision ?? null;
     if (sample.kind === 'closed') return null;
     if (sample.kind !== 'container' && sample.kind !== 'corpse') throw Error('Invalid loot pane');
     return sample;
@@ -166,16 +188,15 @@ export async function loot(
     // Legacy opened describes the UI only. It never authenticates the target.
     return { opened: !context || sourceVerified, sourceVerified, pending, pane };
   }
-  if (!before?.active || !before.selected || before.selected !== id)
+  if (before?.active !== true || !before.selected || before.selected !== id)
     throw Error('Select this item in the open loot pane first');
   const expected = target ?? context?.expected;
   if (
     context &&
-    (!before.source ||
-      (expected &&
-        (before.source.runtimeId !== expected.id ||
-          before.stateGeneration !== expected.generation ||
-          (!target && context.expected?.world !== start?.world))))
+    expected &&
+    (before.source?.runtimeId !== expected.id ||
+      before.stateGeneration !== expected.generation ||
+      (!target && context.expected?.world !== start?.world))
   )
     throw Error('Loot source unknown, changed or expired');
   if (
@@ -185,7 +206,9 @@ export async function loot(
       !(before.transfer === 'action-right' && before.kind === 'corpse'))
   )
     throw Error('Unexpected loot transfer');
-  if (amount(before.items, id) <= 0) throw Error('Missing selected loot stack');
+  const beforeRevision = stamp.revision;
+  const beforeAmount = amount(before.items, id);
+  if (beforeAmount <= 0) throw Error('Missing selected loot stack');
   const owned = async () => amount((await request('sense inventory')) as Stack[], id);
   const old = await owned();
   // Keep the same constraint for a subsequent take, even if the pane switches mid-input.
@@ -197,14 +220,21 @@ export async function loot(
     };
   await frame(before.transfer === 'action-right' ? 'key ACTION_USE+RIGHT 1' : 'key ACTION_USE 1');
   const after = await read();
-  const gained = (await owned()) - old;
+  const { tick, revision } = stamp;
+  const inventoryAfter = await owned();
+  const gained = inventoryAfter - old;
+  const afterAmount = after ? amount(after.items, id) : null;
+  // A generic receipt accounts only for this item. Neither two null owners
+  // nor equality of the opaque pane revision authenticates an NPC or chest.
   const same =
+    beforeRevision === revision &&
     after?.kind === before.kind &&
     (!context ||
       (after.source?.runtimeId === before.source?.runtimeId &&
         after.source?.type === before.source?.type));
-  const removed = same ? amount(before.items, id) - amount(after.items, id) : null;
+  const removed = same && afterAmount !== null ? beforeAmount - afterAmount : null;
   const emptied =
+    beforeRevision === revision &&
     after === null &&
     before.items.length === 1 &&
     before.items[0]?.instance === id &&
@@ -216,7 +246,13 @@ export async function loot(
     gained,
     removed,
     confirmed,
-    sourceVerified: !!context && (same || emptied),
+    sourceVerified: !!before.source && (same || emptied),
+    inventoryBefore: old,
+    inventoryAfter,
+    paneBefore: beforeAmount,
+    paneAfter: afterAmount,
+    beforeRevision,
+    paneRevision: revision,
     source: before.source,
     afterSource: after?.source ?? null,
     tick: context ? tick : null,

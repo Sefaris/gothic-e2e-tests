@@ -197,6 +197,12 @@ export function subscription(command: string) {
   return { query: query.join(' '), interval: 1000 / rate };
 }
 
+/** A mod may replace a native screen and hide the HUD without owning a native menu. */
+export function uncertainWorldView(state: GameState) {
+  const view = state.worldView;
+  return view !== undefined && (view?.paused !== false || view.showPlayerStatus !== true);
+}
+
 interface HintContext {
   info?: LiveInfo;
   busy?: boolean;
@@ -245,6 +251,7 @@ function modalActions(state: GameState, { info, busy, pending }: HintContext) {
     ];
   }
   if (state.trade) return info?.policy === 'assisted' ? ['trade stock', 'trade close'] : read;
+  if (!state.dialog && !state.inventoryOpen && uncertainWorldView(state)) return read;
 }
 
 function actions(view: Observation, state: GameState) {

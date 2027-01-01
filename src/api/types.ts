@@ -241,6 +241,14 @@ export interface GameState {
   readonly inventoryOpen: boolean;
   /** True while the native character screen owns input. Null on older bridges. */
   readonly characterScreenOpen: boolean | null;
+  /** Same-frame Live engine indicators. Null for a missing or invalid negotiated
+   * sample. Neither a panel identity nor proof that movement is safe. */
+  readonly worldView?: {
+    /** Whether the engine reports a pause at this sample. */
+    readonly paused: boolean;
+    /** Whether the game requests the player status HUD. */
+    readonly showPlayerStatus: boolean;
+  } | null;
   /** A native menu is currently handling game input, when reported by the bridge. */
   readonly menuOpen?: boolean;
   /** Native document modal when the installed engine identity is recognized. Unknown is null. */

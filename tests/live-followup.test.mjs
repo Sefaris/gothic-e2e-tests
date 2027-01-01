@@ -72,7 +72,7 @@ async function session(policy = 'fair', saved, features = {}) {
     if (c === 'sense contacts 0 1') return { cursor: 1, gap: false, events: ui.events };
     if (c.startsWith('sense localwp ') || c === 'sense graph 0 50')
       return structuredClone({ world: state.world, tick: state.frame, points, next: null });
-    if (c.startsWith('sense forward '))
+    if (c.startsWith('sense forward ') || c.startsWith('sense scan '))
       return structuredClone({
         world: state.world,
         tick: state.frame,
@@ -302,6 +302,167 @@ async function plunder(chest = false) {
   const open = 'loot open ' + id;
   return { ...mock, pane, id, other, take, open };
 }
+
+test('an active unscoped pane accounts for items without authenticating an owner', async () => {
+  for (const chest of [false, true])
+    for (const revision of [undefined, 7])
+      for (const close of [false, true]) {
+        const { ui, pane, send, calls, state, take } = await plunder(chest);
+        const stamp = revision ? { paneRevision: revision } : {};
+        ui.loot = { ...pane(null, 2), ...stamp, ...(!chest && { transfer: 'action-right' }) };
+        ui.inventory = [{ instance: 'APPLE', amount: 4 }];
+        const before = state.frame;
+        await assert.rejects(send(take), /source/);
+        ui.onKey = () => {
+          ui.inventory = [{ instance: 'APPLE', amount: close ? 6 : 5 }];
+          ui.loot = { ...(close ? { kind: 'closed' } : pane(null)), ...stamp };
+        };
+        const receipt = await send('loot take APPLE');
+        assert.equal(receipt.confirmed, true);
+        assert.equal(receipt.sourceVerified, false);
+        assert.deepEqual([receipt.source, receipt.afterSource], [null, null]);
+        assert.deepEqual(
+          [receipt.inventoryBefore, receipt.inventoryAfter, receipt.gained],
+          [4, close ? 6 : 5, close ? 2 : 1],
+        );
+        assert.deepEqual(
+          [receipt.paneBefore, receipt.paneAfter, receipt.removed],
+          [2, close ? null : 1, close ? null : 1],
+        );
+        assert.deepEqual(
+          [receipt.beforeTick, receipt.tick, receipt.stateGeneration],
+          [before, state.frame, 3],
+        );
+        assert.ok(receipt.tick > before);
+        assert.deepEqual(
+          [receipt.beforeRevision, receipt.paneRevision],
+          [revision ?? null, revision ?? null],
+        );
+        assert.equal(receipt.evidence, close ? 'last-stack-closed' : 'matching-deltas');
+        assert.deepEqual(
+          calls.filter((c) => c.startsWith('key ')),
+          [chest ? 'key ACTION_USE 1' : 'key ACTION_USE+RIGHT 1'],
+        );
+      }
+});
+
+test('generic take requires a classified active pane and the actual selected stack before input', async () => {
+  const { ui, pane, send, calls } = await plunder();
+  for (const bad of [
+    { kind: 'unknown' },
+    { kind: 'closed' },
+    { active: false },
+    { active: 'true' },
+    { selected: 'BEER' },
+    { items: [] },
+    { items: [{ instance: 'APPLE', amount: 0 }] },
+    { items: [{ instance: 'APPLE', amount: 1.5 }] },
+    { paneRevision: 0 },
+    { source: undefined },
+    { tick: 0 },
+  ]) {
+    ui.loot = { ...pane(null), ...bad };
+    await assert.rejects(send('loot take APPLE'));
+  }
+  assert.deepEqual(
+    calls.filter((c) => c.startsWith('key ')),
+    [],
+  );
+});
+
+test('a change in pane, kind, owner evidence or quantity cannot confirm generic take', async () => {
+  for (const change of [
+    'swap',
+    'lost-revision',
+    'swap-close',
+    'kind',
+    'owner',
+    'gain',
+    'short',
+    'extra',
+    'stale',
+    'reload',
+  ]) {
+    const { ui, pane, send, state, calls } = await plunder();
+    ui.loot = { ...pane(null, 2), paneRevision: 5 };
+    if (change === 'extra') ui.loot.items.push({ instance: 'BEER', amount: 1 });
+    ui.onKey = () => {
+      ui.inventory = [
+        { instance: 'APPLE', amount: ['gain', 'extra', 'swap-close'].includes(change) ? 2 : 1 },
+      ];
+      ui.loot = { ...pane(change === 'owner' ? undefined : null), paneRevision: 5 };
+      if (['short', 'extra', 'swap-close'].includes(change))
+        ui.loot = { kind: 'closed', paneRevision: 5 };
+      if (change.startsWith('swap')) ui.loot.paneRevision++;
+      if (change === 'lost-revision') delete ui.loot.paneRevision;
+      if (change === 'kind') ui.loot.kind = 'container';
+      if (change === 'stale') ui.loot.tick = state.frame;
+      if (change === 'reload') state.stateGeneration++;
+    };
+    const transfer = send('loot take APPLE');
+    if (change === 'stale' || change === 'reload') await assert.rejects(transfer, /Stale/);
+    else {
+      const r = await transfer;
+      assert.deepEqual(
+        [r.confirmed, r.sourceVerified, r.evidence, r.source],
+        [false, false, null, null],
+      );
+      if (change !== 'gain') assert.equal(r.removed, null);
+    }
+    assert.equal(calls.filter((c) => c.startsWith('key ')).length, 1);
+  }
+});
+
+test('a replacement before final closure invalidates even a scoped receipt', async () => {
+  const { ui, pane, send, take } = await plunder(true);
+  ui.loot = { ...pane(), paneRevision: 9 };
+  ui.onKey = () => {
+    ui.inventory = [{ instance: 'APPLE', amount: 1 }];
+    ui.loot = { kind: 'closed', paneRevision: 10 };
+  };
+  const r = await send(take);
+  assert.deepEqual([r.confirmed, r.sourceVerified, r.evidence], [false, false, null]);
+});
+
+test('a hidden HUD or pause without a recognized menu offers no world actions and no safety verdict', async () => {
+  for (const policy of ['fair', 'assisted']) {
+    const { state, send, host, calls } = await session(policy, undefined, { worldView: 1 });
+    state.characterScreenOpen = false;
+    state.menuOpen = false;
+    for (const view of [
+      undefined,
+      null,
+      { paused: false },
+      { paused: false, showPlayerStatus: 1 },
+      { paused: true, showPlayerStatus: true },
+      { paused: true, showPlayerStatus: false },
+      { paused: false, showPlayerStatus: false },
+    ]) {
+      state.worldView = view;
+      await host.frame('advance 1');
+      const count = calls.length;
+      assert.deepEqual(await send('actions'), ['get_state']);
+      const observed = await send('observe');
+      assert.equal(observed.reason, 'unknown-screen');
+      const scan = await send('combat state');
+      assert.deepEqual([scan.safe, scan.paused, scan.reason], [null, true, 'unknown-screen']);
+      assert.equal((await send('combat watch')).risk, 'unknown');
+      assert.equal(calls.length, count);
+    }
+    assert.equal(host.state.characterScreenOpen, false);
+    await send('press esc');
+    assert.equal(calls.filter((c) => c === 'key ESCAPE 1').length, 1);
+    state.menuOpen = true;
+    assert.deepEqual(await send('actions'), ['get_state']);
+    await host.frame('advance 1');
+    assert.deepEqual(await send('actions'), ['get_state', 'press esc']);
+    state.menuOpen = false;
+    state.worldView = { paused: false, showPlayerStatus: true };
+    await host.frame('advance 1');
+    assert.ok((await send('actions')).includes('move forward 250'));
+    assert.equal(host.state.combatWatch, 'active');
+  }
+});
 
 test('open never verifies another focused corpse or chest of the same kind or a generic panel', async () => {
   for (const chest of [true, false])
