@@ -1,4 +1,5 @@
 export { Trade } from './api/trade.ts';
+export type { TestFixtureReceipt } from './api/test-fixture.ts';
 export type { BridgeInfo, NpcFrame, ObservedNpc, ObservedMob } from './api/npc-frame.ts';
 export { Game } from './api/game.ts';
 export type { OverlayOptions } from './api/overlay.ts';

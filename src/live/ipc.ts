@@ -37,6 +37,8 @@ export interface LiveInfo {
   localGeometry?: boolean;
   fairMotor?: boolean;
   physicalMouse?: boolean;
+  virtualPointer?: 1;
+  testFixture?: 1;
   navigationCards?: boolean;
   dialogHistory?: boolean;
   dialogReceipts?: boolean;
@@ -217,7 +219,7 @@ export async function publish(
 }
 
 export function startsAction(command: string) {
-  return /^(?:sequence|inventory\s+(?:open|close|press)|journal\s+(?:open|close)|draw\s+(?:melee|ranged|spell)|spell\s+(?:select|cycle|cast)|loot\s+(?:open|take)|ranged\s+shoot|combat\s+retreat|escape|navigate|move|turn|attack|block|follow|down|mouse\s+down)\b|^(?:interact\s+\S|item\s+pick\b|(?:dialog\s+)?skip\s+all\b)/i.test(
+  return /^(?:virtualmouse|testfixture|sequence|inventory\s+(?:open|close|press)|journal\s+(?:open|close)|draw\s+(?:melee|ranged|spell)|spell\s+(?:select|cycle|cast)|loot\s+(?:open|take)|ranged\s+shoot|combat\s+retreat|escape|navigate|move|turn|attack|block|follow|down|mouse\s+down)\b|^(?:interact\s+\S|item\s+pick\b|(?:dialog\s+)?skip\s+all\b)/i.test(
     command.trim(),
   );
 }
@@ -232,7 +234,11 @@ export async function connectLive(name: string, attached = false) {
   const agent = attached ? new Agent({ keepAlive: true, maxSockets: 1 }) : undefined;
   const send = (
     command: string,
-    timeout = /^(?:checkpoint\s|newgame$)/i.test(command.trim()) ? 120000 : 5000,
+    timeout = /^(?:checkpoint\s|newgame$)/i.test(command.trim())
+      ? 120000
+      : /^(?:virtualmouse|testfixture)\s/i.test(command.trim())
+        ? 10000
+        : 5000,
   ) =>
     new Promise<unknown>((resolve, reject) => {
       const req = request(

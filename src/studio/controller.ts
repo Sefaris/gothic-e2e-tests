@@ -26,6 +26,7 @@ import {
 
 interface Options extends ReturnType<typeof runtime> {
   minidump?: boolean;
+  allowTestFixtures?: boolean;
   config: string;
   settings: ProjectSettings;
   input: string;

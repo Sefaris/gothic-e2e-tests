@@ -99,6 +99,8 @@ export function fairCommand(words: string[]) {
     op === 'trade' ||
     op === 'mob' ||
     op === 'document' ||
+    op === 'virtualmouse' ||
+    op === 'testfixture' ||
     (['press', 'down', 'up'].includes(op!) &&
       !arg
         .split('+')

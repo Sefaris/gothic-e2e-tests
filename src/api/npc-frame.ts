@@ -12,6 +12,8 @@ export interface BridgeInfo {
   readonly npcFrame: 1 | null;
   /** Visible NPC equipment schema, null if unavailable. */
   readonly appearance: 1 | null;
+  /** Explicitly opted-in test fixture ABI, absent on ordinary sessions. */
+  readonly testFixture?: 1;
   /** Public runner-generated process identity, independent of the private pipe name. */
   readonly sessionId: string;
 }

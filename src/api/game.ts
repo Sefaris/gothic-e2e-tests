@@ -1,5 +1,6 @@
 import { readNpcFrame, type BridgeInfo, type NpcFrame } from './npc-frame.ts';
 import { Trade } from './trade.ts';
+import { fixtureName, fixtureReceipt, type TestFixtureReceipt } from './test-fixture.ts';
 import { saveSlots } from './save-slots.ts';
 import { overlaySet, overlayRemove, overlayWrite, type OverlayOptions } from './overlay.ts';
 import {
@@ -917,6 +918,27 @@ export class Game {
   /** Current native transport metadata. Older custom transports can omit it. */
   get bridge(): BridgeInfo | undefined {
     return this.playback.bridge?.();
+  }
+  /** Prepare a named mod-provided test fixture in one render. Assert the real postcondition independently. */
+  async testFixture(name: string): Promise<TestFixtureReceipt> {
+    name = fixtureName(name);
+    return this.step('testfixture ' + name, async () => {
+      if (this.bridge?.testFixture !== 1)
+        throw Error('Start with --allow-test-fixtures and a compatible DLL');
+      if (!this.current?.stateGeneration || this.menuState) throw Error('Load idle game first');
+      const generation = this.current.stateGeneration,
+        frame = this.current.frame + 1;
+      const receipt = fixtureReceipt(
+        await this.request('testfixture ' + name),
+        name,
+        generation,
+        frame,
+      );
+      const state = await this.update('state');
+      if (state.frame !== frame || state.stateGeneration !== generation)
+        throw Error('Fixture state changed');
+      return receipt;
+    });
   }
   /** Read all matches in one native frame without advancing simulation. Classic tests only. */
   npcFrame(...instances: string[]): Promise<NpcFrame> {

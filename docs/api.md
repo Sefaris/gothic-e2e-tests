@@ -186,3 +186,7 @@ await expect(game.item('ITKELOCKPICK')).toBe(before + 2);
 ```
 
 In a barter snapshot, `requested` contains the merchant's proposed goods and `offered` contains the hero's payment. Each stack has `instance`, `amount` and `value`. A gold snapshot has only `mode` and `stock`.
+
+## Opt-in test fixtures
+
+See [owned Live cursor and named test fixtures](live-pointer-fixtures.md) for the TestFixtureReceipt, scope and independent gameplay evidence requirements.

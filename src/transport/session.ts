@@ -35,6 +35,8 @@ export interface Session {
     localWaypoints?: boolean;
     localGeometry?: boolean;
     physicalMouse?: boolean;
+    virtualPointer?: 1;
+    testFixture?: 1;
     navigationCards?: boolean;
     dialogHistory?: boolean;
     dialogReceipts?: boolean;
@@ -51,6 +53,8 @@ export interface LaunchOptions {
   live?: boolean;
   transportTrace?: TransportTrace;
   allowPhysicalMouse?: boolean;
+  virtualPointer?: boolean;
+  allowTestFixtures?: boolean;
   game: string;
   folder?: string;
   engine?: EngineSetting;

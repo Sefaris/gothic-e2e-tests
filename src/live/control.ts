@@ -1,4 +1,6 @@
 import { readHeroMob, assertMobSave, releaseHeroMob } from './mob-interaction.ts';
+import { pointerCommand, pointerReply, type PointerDelta } from '../api/virtual-mouse.ts';
+import { fixtureName, fixtureReceipt } from '../api/test-fixture.ts';
 import { readDocument, closeDocument, knownDocumentOpen } from './document.ts';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -138,6 +140,7 @@ export class LiveControl {
   private generationPending = false;
   private readonly lootContext: LootContext = { state: () => this.snapshot };
   private readonly manualKeys = new Set<string>();
+  private lastPointerId = 0;
   private checkpointResult: object = { status: 'idle' };
 
   get checkpointStatus() {
@@ -1016,6 +1019,62 @@ export class LiveControl {
     }
     if (words[0] === 'skip') words.unshift('dialog');
     if (this.info.policy === 'fair') fairCommand(words);
+    if (words[0] === 'virtualmouse') {
+      if (this.info.policy !== 'assisted' || this.info.virtualPointer !== 1)
+        throw Error('Start assisted Live with --virtual-pointer and a compatible DLL');
+      if (this.documentInputBusy) throw Error('Stop active input before virtual pointer');
+      const [, surface, gesture, ...rawDeltas] = words;
+      if (
+        (surface !== 'world' && surface !== 'paused') ||
+        (gesture !== 'move' && gesture !== 'drag' && gesture !== 'click') ||
+        rawDeltas.length % 2
+      )
+        throw Error('Expected virtualmouse world|paused move|drag|click [DX DY ...]');
+      const moves: PointerDelta[] = [];
+      for (let i = 0; i < rawDeltas.length; i += 2)
+        moves.push([
+          number(rawDeltas[i]!, 32767, -32768),
+          number(rawDeltas[i + 1]!, 32767, -32768),
+        ]);
+      const plan = pointerCommand(surface, gesture, moves);
+      const before = this.snapshot;
+      const receipt = pointerReply(
+        await this.request(plan.command),
+        plan,
+        this.lastPointerId,
+        true,
+      );
+      const state = receipt.state as unknown as GameState;
+      if (
+        !before.stateGeneration ||
+        state.stateGeneration !== before.stateGeneration ||
+        state.world !== before.world ||
+        state.frame !== before.frame + receipt.polls.length
+      )
+        throw Error('Virtual pointer state changed or did not advance');
+      this.lastPointerId = receipt.polls.at(-1)!.id;
+      await this.update(state);
+      return { ...receipt, state: this.snapshot };
+    }
+    if (words[0] === 'testfixture') {
+      if (this.info.policy !== 'assisted' || this.info.testFixture !== 1)
+        throw Error('Start assisted Live with --allow-test-fixtures and a compatible DLL');
+      if (words.length !== 2 || this.documentInputBusy || !this.snapshot.stateGeneration)
+        throw Error('Expected idle gameplay and testfixture NAME');
+      const name = fixtureName(raw[1]!);
+      const generation = this.snapshot.stateGeneration,
+        frame = this.snapshot.frame + 1;
+      const receipt = fixtureReceipt(
+        await this.request('testfixture ' + name),
+        name,
+        generation,
+        frame,
+      );
+      await this.frame('state');
+      if (this.snapshot.stateGeneration !== generation || this.snapshot.frame !== frame)
+        throw Error('Fixture state changed');
+      return receipt;
+    }
     if (words[0] === 'overlay') {
       if (!this.info.debugOverlay) throw Error('Update GothicTest.dll for overlay labels');
       return overlayWrite(liveOverlay(command.trim()), this.request);

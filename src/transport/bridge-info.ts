@@ -10,6 +10,7 @@ export function bridgeInfo(hello: unknown, live: boolean): BridgeInfo {
     bridgeVersion: typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : null,
     npcFrame: !live && 'npcFrame' in hello && hello.npcFrame === 1 ? 1 : null,
     appearance: 'appearance' in hello && hello.appearance === 1 ? 1 : null,
+    ...('testFixture' in hello && hello.testFixture === 1 && { testFixture: 1 as const }),
     sessionId: randomUUID(),
   };
 }

@@ -42,6 +42,8 @@ export async function runLive(
   name = sessionName(name);
   const policy = options.policy ?? 'fair';
   if (options.fairMotor && policy !== 'fair') throw Error('--fair-motor requires fair Live');
+  if ((options.virtualPointer || options.allowTestFixtures) && policy !== 'assisted')
+    throw Error('Virtual pointer and test fixtures require assisted Live');
   if (options.allowPhysicalMouse && !options.headed)
     throw Error('--allow-physical-mouse requires --headed');
   if (policy === 'fair' && options.sync.trim()) throw Error('--sync requires --assisted');
@@ -163,6 +165,10 @@ export async function runLive(
       )
     )
       throw Error('Update GothicTest.dll for --fair-motor');
+    if (options.virtualPointer && session.live.virtualPointer !== 1)
+      throw Error('Update GothicTest.dll for --virtual-pointer');
+    if (options.allowTestFixtures && session.live.testFixture !== 1)
+      throw Error('Update GothicTest.dll for --allow-test-fixtures');
     if (options.allowPhysicalMouse && !session.live.physicalMouse)
       throw Error('Update GothicTest.dll for --allow-physical-mouse');
     if (options.showCommands && !session.live.commandCards)

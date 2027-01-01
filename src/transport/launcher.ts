@@ -27,6 +27,8 @@ import { hasFlag } from '../errors.ts';
 async function start({
   live = false,
   allowPhysicalMouse = false,
+  virtualPointer = false,
+  allowTestFixtures = false,
   transportTrace,
   game,
   folder,
@@ -161,6 +163,8 @@ async function start({
         GOTHIC_TEST_NPC_FRAME: live ? '0' : '1',
         GOTHIC_TEST_LIVE: live ? '1' : '0',
         GOTHIC_TEST_PHYSICAL_MOUSE: live && headed && allowPhysicalMouse ? '1' : '0',
+        GOTHIC_TEST_LIVE_VIRTUAL_MOUSE: live && virtualPointer ? '1' : '0',
+        GOTHIC_TEST_FIXTURES: allowTestFixtures ? '1' : '0',
         GOTHIC_TEST_HEADLESS_AUDIO: headlessAudio ? '1' : '0',
         GOTHIC_TEST_ALT_RENDERER: alt ? '1' : '0',
         GOTHIC_TEST_WINDOWED: windows && !headed && (renderer === 'no-dx11' || alt) ? '1' : '0',
@@ -297,6 +301,8 @@ async function start({
     const hello = await connection.request(null, timeout);
     const bridge = bridgeInfo(hello, live);
     if (!hello || typeof hello !== 'object') throw Error('Incompatible GothicTest.dll');
+    if (allowTestFixtures && bridge.testFixture !== 1)
+      throw Error('Update GothicTest.dll for --allow-test-fixtures');
     if (multiProcess && 'multiProcess' in hello && hello.multiProcess !== true)
       throw Error(messages(language).multiMissing);
     // DirectDraw is loaded. Treat a failed restore as a failed startup so
@@ -315,6 +321,10 @@ async function start({
               protocol: bridge.protocol,
               bridgeVersion: bridge.bridgeVersion,
               appearance: bridge.appearance,
+              ...(virtualPointer &&
+                'virtualPointer' in hello &&
+                hello.virtualPointer === 1 && { virtualPointer: 1 as const }),
+              ...(allowTestFixtures && bridge.testFixture === 1 && { testFixture: 1 as const }),
               pid: hello.pid,
               window: hello.window,
               gameActions: 'gameActions' in hello && hello.gameActions === true,

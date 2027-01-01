@@ -1110,3 +1110,7 @@ In fair mode both trace levels withhold unfiltered bridge replies, even with `--
 With GothicTest 0.1.26 and runner 0.1.28, call `document state` to inspect native modality. It returns `supported`, `open` (null when unknown), `top`, `closeable`, `revision`, `stateGeneration`, `tick`, `movementLocked` and `sessionId`. For a supported, open, current top document, call `document close revision=N generation=N session=ID` using the returned identifiers. The action sends ordinary ENTER once. Stop on unverified closure. Successful closure requires the document to be absent and movement unlocked; it does not prove that the hero has left the MOB.
 
 Call `mob state` again, then `mob release mob:ID generation=N` using the fresh own MOB identity. It uses bounded ordinary BACK in supported Gothic II NotR. Never repeat an unverified action automatically. Read fresh state until the pointer is absent and the hero is neutral standing, then save an empty checkpoint. Known open documents and active hero MOBs block checkpoint writes. Fair Live still supports ordinary manual key input, not these assisted commands. Older bridges retain their known capabilities; unknown document state is not a claim that the document is closed.
+
+## Explicitly opted-in Live virtual cursor and mod fixtures
+
+See [owned Live cursor and named fixtures](live-pointer-fixtures.md).

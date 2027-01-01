@@ -24,8 +24,11 @@ function usage(t: ReturnType<typeof messages>) {
   return `gothic-test init [--no-install]
 gothic-test install-skill
 gothic-test update-agent [--check]
-gothic-test live <name> [--slot N | --new-game] [--fair [--fair-motor] | --assisted] [--learned-map FILE] [--sync VAR1,VAR2] [--show-commands] [--trace | --trace-raw] [--headless | --headed [--allow-physical-mouse]]
+gothic-test test [file|directory] [--allow-test-fixtures]
+gothic-test live <name> [--slot N | --new-game] [--fair [--fair-motor] | --assisted] [--learned-map FILE] [--sync VAR1,VAR2] [--show-commands] [--trace | --trace-raw] [--headless | --headed [--allow-physical-mouse]] [--virtual-pointer --allow-test-fixtures]
 gothic-test send <name> mouse physical on|off|status
+gothic-test send <name> virtualmouse world|paused move|drag|click [DX DY ...]
+gothic-test send <name> testfixture NAME
 gothic-test sessions
 gothic-test attach <name>
 gothic-test send <name> get_state|move forward 2000|turn left 250|interact|follow NAME|compare NAME|stop|quit
@@ -145,6 +148,8 @@ export async function runCli(
       'show-commands': { type: 'boolean' },
       'fair-motor': { type: 'boolean' },
       'allow-physical-mouse': { type: 'boolean' },
+      'virtual-pointer': { type: 'boolean' },
+      'allow-test-fixtures': { type: 'boolean' },
       fair: { type: 'boolean' },
       assisted: { type: 'boolean' },
       'learned-map': { type: 'string' },
@@ -231,6 +236,7 @@ export async function runCli(
         values['show-commands'] ||
         values['fair-motor'] ||
         values['allow-physical-mouse'] ||
+        values['virtual-pointer'] ||
         values['trace-raw'] ||
         values.sync !== undefined ||
         values.fair ||
@@ -238,6 +244,9 @@ export async function runCli(
         values['learned-map'])) ||
     (values.assisted && (values.fair || values['fair-motor'])) ||
     (values['allow-physical-mouse'] && !values.headed) ||
+    (command === 'live' &&
+      (values['virtual-pointer'] || values['allow-test-fixtures']) &&
+      !values.assisted) ||
     (values.live && (command !== 'studio' || positionals.length > 0)) ||
     (values['skip-dialogs'] && values['full-dialogs']) ||
     (values.dx11 && (values['no-dx11'] || values['alt-renderer'] || values.renderer)) ||
@@ -327,7 +336,10 @@ export async function runCli(
     multiProcess,
     screenshots: values.screenshots ?? (values.trace ? 'all' : saved.screenshots),
   });
-  const options = runtime(config, settings);
+  const options = {
+    ...runtime(config, settings),
+    ...(values['allow-test-fixtures'] && { allowTestFixtures: true }),
+  };
   if (command === 'live') {
     try {
       await liveServer(input, {
@@ -336,6 +348,7 @@ export async function runCli(
         showCommands: !!values['show-commands'],
         ...(values['fair-motor'] && { fairMotor: true }),
         ...(values['allow-physical-mouse'] && { allowPhysicalMouse: true }),
+        ...(values['virtual-pointer'] && { virtualPointer: true }),
         ...(values['trace-raw']
           ? { traceMode: 'raw' as const }
           : values.trace

@@ -25,8 +25,8 @@ export interface PointerPoll {
   readonly inputUpdates: number;
   /** True when a render consumer read the offered position. */
   readonly positionRead: boolean;
-  /** Foreground was required throughout the sample. */
-  readonly focused: true;
+  /** Foreground was actually observed at the sample boundaries and getter reads. */
+  readonly focused: boolean;
   /** The physical mouse was disabled at the sample boundaries. */
   readonly isolated: true;
   /** The normal input pump returned before arming this sample. */
@@ -37,6 +37,8 @@ export interface PointerPoll {
 export interface PointerReceipt {
   /** Renderer requested by the caller. */
   readonly surface: PointerSurface;
+  /** Classic foreground ownership or explicitly scoped Live window ownership. */
+  readonly scope: 'foreground-classic' | 'owned-live';
   /** Observed after the last render. Null at the title screen. */
   readonly paused: boolean | null;
   /** Physical mouse enable state before this gesture. */
@@ -103,10 +105,14 @@ export function pointerReply(
   response: unknown,
   plan: ReturnType<typeof pointerCommand>,
   previous: number,
+  ownedLive = false,
 ) {
   const { surface, button, moves } = plan;
   if (
     !record(response) ||
+    (ownedLive
+      ? response.scope !== 'owned-live' || response.sessionOwned !== true
+      : response.scope !== undefined && response.scope !== 'foreground-classic') ||
     response.surface !== surface ||
     (surface === 'menu'
       ? response.paused !== true && response.paused !== null
@@ -133,7 +139,7 @@ export function pointerReply(
     const [dx, dy] = pair;
     if (
       !record(raw) ||
-      raw.focused !== true ||
+      (ownedLive ? typeof raw.focused !== 'boolean' : raw.focused !== true) ||
       raw.isolated !== true ||
       raw.inputProcessed !== true ||
       raw.dx !== dx ||
@@ -158,7 +164,7 @@ export function pointerReply(
       leftReads,
       deviceReads: integer(raw.deviceReads),
       inputUpdates: integer(raw.inputUpdates),
-      focused: true,
+      focused: raw.focused as boolean,
       isolated: true,
       inputProcessed: true,
     });
@@ -167,6 +173,7 @@ export function pointerReply(
     throw Error('Incomplete virtual mouse gesture');
   return {
     surface,
+    scope: ownedLive ? ('owned-live' as const) : ('foreground-classic' as const),
     paused: response.paused as boolean | null,
     physicalBefore: response.physicalBefore,
     restored: true as const,
