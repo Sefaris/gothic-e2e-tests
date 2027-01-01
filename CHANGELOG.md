@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Add typed classic `game.npcFrame`, negotiated bridge metadata and optional profile-specific `requiredFiles`. Keep the hero's belt and visible NPC model evidence in scope. Suppress gameplay suggestions inside known native document and menu screens.
+Add typed classic `game.npcFrame`, negotiated bridge metadata and optional profile-specific `requiredFiles`. Keep the hero's belt and visible NPC model evidence in scope. Suggest existing exits on confirmed modal screens. Add optional Live `lootSource: 1` support, including scoped transfers and verified last-stack receipts.
 
 ## 0.1.28 - 2026-12-31
 

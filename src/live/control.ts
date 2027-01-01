@@ -10,7 +10,7 @@ import { bounded, identifier } from '../api/arguments.ts';
 import { Exploration, pageOptions } from './exploration.ts';
 import { fairCommand, fairPassageLimit, fairRequest } from './fair.ts';
 import { DrawSlot } from './draw-slot.ts';
-import { Cast, loot } from './player-actions.ts';
+import { Cast, loot, type LootContext } from './player-actions.ts';
 import { SpellGesture } from './spell-gesture.ts';
 import { Decisions } from './decisions.ts';
 import type { TransportTrace } from '../transport/trace.ts';
@@ -136,6 +136,7 @@ export class LiveControl {
   private readonly navLog: NavigationLog;
   private readonly receipts = new DialogReceipts();
   private generationPending = false;
+  private readonly lootContext: LootContext = { state: () => this.snapshot };
   private readonly manualKeys = new Set<string>();
   private checkpointResult: object = { status: 'idle' };
 
@@ -829,6 +830,16 @@ export class LiveControl {
     if (reason) throw Error(reason);
   }
 
+  private get documentInputBusy() {
+    return !!(
+      this.tasks.running ||
+      this.held ||
+      this.following ||
+      this.manualKeys.size ||
+      this.handoff.status === 'active'
+    );
+  }
+
   private async world(words: string[]) {
     if (!this.info.perception)
       throw Error('Update GothicTest.dll to 0.1.14 or later for live world commands');
@@ -919,7 +930,11 @@ export class LiveControl {
         nearby: [],
       };
     }
-    const result = await query(words, this.request, this.snapshot, this.names);
+    const result = await query(words, this.request, this.snapshot, this.names, {
+      info: this.info,
+      busy: this.documentInputBusy,
+      pending: this.generationPending,
+    });
     if (op === 'actions' && this.info.policy === 'fair' && Array.isArray(result))
       return result.filter((action: string) => !action.startsWith('trade '));
     if (op === 'route' && this.info.passages)
@@ -1001,14 +1016,7 @@ export class LiveControl {
         throw Error(
           'Expected document close revision=N generation=N session=ID from document state',
         );
-      if (
-        this.tasks.running ||
-        this.held ||
-        this.following ||
-        this.manualKeys.size ||
-        this.handoff.status === 'active'
-      )
-        throw Error('Stop active input before document close');
+      if (this.documentInputBusy) throw Error('Stop active input before document close');
       return closeDocument(
         this.request,
         () => this.snapshot,
@@ -1180,12 +1188,24 @@ export class LiveControl {
         return this.tasks.start(words.join(' '), this.snapshot, { operation: new Cast(target) });
       }
       const op = words[1];
-      if (op === 'state' && words.length === 2) return this.request('sense loot');
-      if ((op !== 'open' && op !== 'take') || words.length !== 3)
-        throw Error('Expected loot state|open ID|take INSTANCE');
+      const context = this.info.lootSource === 1 ? this.lootContext : undefined;
+      if (context && this.generationPending) throw Error('Loot generation unavailable');
+      const frame = (c: string) => this.frame(c);
+      if (op === 'state' && words.length === 2) return loot(this.request, frame, op, '', context);
+      const scoped =
+        op === 'take' &&
+        words.length === 5 &&
+        /^source=(npc|mob):[1-9]\d{0,9}$/.test(words[3]!) &&
+        /^generation=[1-9]\d*$/.test(words[4]!);
+      if (!scoped && ((op !== 'open' && op !== 'take') || words.length !== 3))
+        throw Error('Expected loot state|open ID|take INSTANCE [source=ID generation=N]');
       const target = op === 'open' ? entityId(words[2]!) : identifier(words[2]!);
+      const expected = scoped
+        ? { id: words[3]!.slice(7), generation: number(words[4]!.slice(11), 2147483647) }
+        : undefined;
+      if (expected && !context) throw Error('Update GothicTest.dll for verified loot sources');
       await this.stop();
-      return loot(this.request, (c) => this.frame(c), op, target);
+      return loot(this.request, frame, op!, target, context, expected);
     }
     const [op = '', arg = '', value = ''] = words;
     if (

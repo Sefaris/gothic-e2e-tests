@@ -27,6 +27,7 @@ export interface Session {
     saveSlots?: boolean;
     mobInteraction?: boolean;
     documentModal?: boolean;
+    lootSource?: 1;
     debugOverlay?: boolean;
     localWaypoints?: boolean;
     localGeometry?: boolean;

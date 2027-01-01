@@ -146,6 +146,63 @@ test('known document denies standalone save before write, unknown or closed pres
   );
   assert.equal(writes, 0);
 });
+test('modal hints read the current screen without sending keys or hidden actions', async () => {
+  async function modal(sample, features = {}) {
+    const calls = [];
+    const control = new LiveControl(
+      {
+        id: 's',
+        policy: 'fair',
+        perception: true,
+        gameActions: true,
+        documentModal: true,
+        ...features,
+      },
+      async (c) => {
+        calls.push(c);
+        return { ...frame, document: closed, ...sample };
+      },
+      '.',
+      [],
+    );
+    await control.frame('advance 1');
+    const hints = await control.execute('actions');
+    assert.deepEqual(calls, ['advance 1']);
+    return { control, calls, hints };
+  }
+  for (const sample of [
+    { menuOpen: true },
+    { characterScreenOpen: true, menuOpen: true },
+    { characterScreenOpen: true },
+  ]) {
+    const { control, calls, hints } = await modal(sample);
+    assert.deepEqual(hints, ['get_state', 'press esc']);
+    await control.execute(hints[1]);
+    assert.ok(calls.includes('key ESCAPE 1'));
+  }
+  const log = { menuOpen: true, journalScreen: { name: 'MENU_LOG', journal: {} } };
+  assert.deepEqual((await modal(log, { liveJournal: true })).hints, ['get_state', 'journal close']);
+  for (const [sample, features] of [
+    [{ document: open }, {}],
+    [{ document: { ...closed, tick: 9 } }, {}],
+    [{ document: undefined }, {}],
+    [{ document: open }, { policy: 'assisted', documentModal: false }],
+    [{ document: open, menuOpen: true }, { policy: 'assisted' }],
+    ...[
+      { tick: 9 },
+      { stateGeneration: 8 },
+      { top: false },
+      { closeable: false },
+      { revision: null },
+    ].map((change) => [{ document: { ...open, ...change } }, { policy: 'assisted' }]),
+  ])
+    assert.deepEqual((await modal(sample, features)).hints, ['get_state']);
+  assert.deepEqual((await modal({ trade: 'gold' }, { policy: 'assisted' })).hints, [
+    'trade stock',
+    'trade close',
+  ]);
+});
+
 test('actual LiveControl closes verified bookstand doc with one native close, then releases MOB and saves only when standing', async () => {
   const commands = [];
   let doc = open,
@@ -199,6 +256,7 @@ test('actual LiveControl closes verified bookstand doc with one native close, th
   const control = new LiveControl(
     {
       id: 'session-en',
+      perception: true,
       policy: 'assisted',
       maneuvers: true,
       mobInteraction: true,
@@ -221,7 +279,14 @@ test('actual LiveControl closes verified bookstand doc with one native close, th
   assert.equal(commands.filter((c) => c.startsWith('sense documentclose')).length, 0);
   const d = await control.execute('document state');
   assert.equal(d.sessionId, 'session-en');
-  const result = await control.execute('document close revision=2 generation=7 session=session-en');
+  const count = commands.length;
+  const hints = await control.execute('actions');
+  assert.deepEqual(hints, [
+    'get_state',
+    'document close revision=2 generation=7 session=session-en',
+  ]);
+  assert.equal(commands.length, count);
+  const result = await control.execute(hints[1]);
   assert.equal(result.proof, true);
   assert.equal(result.after.movementLocked, false);
   await assert.rejects(control.execute('checkpoint save 3'), /MOB/);

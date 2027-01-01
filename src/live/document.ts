@@ -8,7 +8,11 @@ export async function readDocument(
   frame: GameState,
 ): Promise<DocumentModalState> {
   const d = (await request('sense document')) as DocumentModalState;
-  if (
+  if (!currentDocument(d, frame)) throw Error('Invalid or stale document state');
+  return d;
+}
+export function currentDocument(d: DocumentModalState, frame: GameState) {
+  return !(
     !d ||
     d.stateGeneration !== frame.stateGeneration ||
     !Number.isSafeInteger(d.stateGeneration) ||
@@ -27,9 +31,7 @@ export async function readDocument(
         d.revision! <= 0
       : d.kind !== null || d.revision !== null || d.top === true || d.closeable) ||
     (d.closeable && d.top !== true)
-  )
-    throw Error('Invalid or stale document state');
-  return d;
+  );
 }
 export async function closeDocument(
   request: Request,

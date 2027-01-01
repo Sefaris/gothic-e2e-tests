@@ -71,44 +71,113 @@ export class Cast implements Operation {
   }
 }
 
+interface LootSource {
+  runtimeId: string;
+  type: 'npc' | 'container';
+}
+interface Stamp {
+  tick: number;
+  stateGeneration: number;
+}
+type Sample = Stamp &
+  ((Pane & { source: LootSource | null }) | { kind: 'closed' | 'unknown'; source: null });
+
+export interface LootContext {
+  state: () => { frame: number; stateGeneration?: number; world: string };
+  // A constraint only. Never copy a requested or remembered ID into a sample.
+  expected?: { id: string; generation: number; world: string };
+}
+
+function validSource(sample: Sample) {
+  const { source, kind } = sample;
+  if (source === null) return true;
+  return kind === 'container'
+    ? source?.type === 'container' && /^mob:[1-9]\d{0,9}$/.test(source.runtimeId)
+    : kind === 'corpse' && source?.type === 'npc' && /^npc:[1-9]\d{0,9}$/.test(source.runtimeId);
+}
+
 export async function loot(
   request: Request,
   frame: (command: string) => Promise<void>,
   op: string,
   id: string,
+  context?: LootContext,
+  target?: { id: string; generation: number },
 ) {
-  const read = async () => (await request('sense loot')) as Pane | null;
+  if (target && !context) throw Error('Update GothicTest.dll for verified loot sources');
+  const start = context?.state();
+  let tick = -1;
+  const read = async () => {
+    if (!context) {
+      const pane = (await request('sense loot')) as Pane | null;
+      return pane && { ...pane, source: null, tick: null, stateGeneration: null };
+    }
+    const sample = (await request('sense loot 1')) as Sample;
+    const state = context.state();
+    if (
+      !sample ||
+      !Number.isSafeInteger(sample.tick) ||
+      sample.tick <= tick ||
+      sample.tick !== state.frame ||
+      !Number.isSafeInteger(sample.stateGeneration) ||
+      sample.stateGeneration <= 0 ||
+      sample.stateGeneration !== state.stateGeneration ||
+      state.stateGeneration !== start?.stateGeneration ||
+      state.world !== start.world
+    )
+      throw Error('Stale loot sample or generation changed');
+    tick = sample.tick;
+    if (sample.kind === 'unknown' || !validSource(sample))
+      throw Error('Unknown loot pane or source');
+    if (sample.kind === 'closed') return null;
+    if (sample.kind !== 'container' && sample.kind !== 'corpse') throw Error('Invalid loot pane');
+    return sample;
+  };
   const before = await read();
   if (op === 'state') return before;
   if (op === 'open') {
     if (before) throw Error('Loot already open');
-    const target = (await request('sense inspect ' + id)) as Entity;
+    const entity = (await request('sense inspect ' + id)) as Entity;
     if (
-      !target.visible ||
-      !target.focused ||
+      (context && entity.id !== id) ||
+      !entity.visible ||
+      !entity.focused ||
       !(
-        target.type === 'container' ||
-        (target.type === 'npc' && target.dead === true && !target.knockout)
+        entity.type === 'container' ||
+        (entity.type === 'npc' && entity.dead === true && !entity.knockout)
       )
     )
       throw Error('Focus a corpse or container first');
+    if (context)
+      context.expected = { id, generation: start!.stateGeneration!, world: start!.world };
     await frame('key ACTION_INTERACT 1');
     let pane = await read();
-    // Opening a corpse or chest can first start an interaction animation.
+    // Interaction can start an animation. Poll without pressing the key twice.
     for (let i = 0; !pane && i < 8; i++) {
       await frame('advance 1');
       pane = await read();
     }
-    // A chest can take several seconds to open. Let Live keep ticking while
-    // clients poll the pane, without pressing the interact key again.
     const pending =
-      !pane && target.type === 'container' && (await request('sense interacting ' + id)) === true;
-    if (pane && pane.kind !== (target.type === 'npc' ? 'corpse' : 'container'))
+      !pane && entity.type === 'container' && (await request('sense interacting ' + id)) === true;
+    if (!pane) return { opened: false, pending, pane };
+    if (pane.kind !== (entity.type === 'npc' ? 'corpse' : 'container'))
       throw Error('Unexpected loot pane');
-    return { opened: !!pane, pending, pane };
+    const sourceVerified = pane.source?.runtimeId === id && pane.source.type === entity.type;
+    // Legacy opened describes the UI only. It never authenticates the target.
+    return { opened: !context || sourceVerified, sourceVerified, pending, pane };
   }
   if (!before?.active || !before.selected || before.selected !== id)
     throw Error('Select this item in the open loot pane first');
+  const expected = target ?? context?.expected;
+  if (
+    context &&
+    (!before.source ||
+      (expected &&
+        (before.source.runtimeId !== expected.id ||
+          before.stateGeneration !== expected.generation ||
+          (!target && context.expected?.world !== start?.world))))
+  )
+    throw Error('Loot source unknown, changed or expired');
   if (
     (before.kind !== 'container' && before.kind !== 'corpse') ||
     (before.transfer !== undefined &&
@@ -119,24 +188,40 @@ export async function loot(
   if (amount(before.items, id) <= 0) throw Error('Missing selected loot stack');
   const owned = async () => amount((await request('sense inventory')) as Stack[], id);
   const old = await owned();
+  // Keep the same constraint for a subsequent take, even if the pane switches mid-input.
+  if (context && before.source)
+    context.expected = {
+      id: before.source.runtimeId,
+      generation: before.stateGeneration,
+      world: start!.world,
+    };
   await frame(before.transfer === 'action-right' ? 'key ACTION_USE+RIGHT 1' : 'key ACTION_USE 1');
   const after = await read();
   const gained = (await owned()) - old;
-  const removed =
-    after?.kind === before.kind ? amount(before.items, id) - amount(after.items, id) : null;
-  // Gothic closes an emptied pane immediately. A vanished pane alone proves
-  // nothing. Require the exact full amount of its only remaining stack.
+  const same =
+    after?.kind === before.kind &&
+    (!context ||
+      (after.source?.runtimeId === before.source?.runtimeId &&
+        after.source?.type === before.source?.type));
+  const removed = same ? amount(before.items, id) - amount(after.items, id) : null;
   const emptied =
     after === null &&
     before.items.length === 1 &&
     before.items[0]?.instance === id &&
     before.items[0].amount === gained;
   const confirmed = gained > 0 && (removed === gained || emptied);
+  if (context && after === null && confirmed) delete context.expected;
   return {
     instance: id,
     gained,
     removed,
     confirmed,
+    sourceVerified: !!context && (same || emptied),
+    source: before.source,
+    afterSource: after?.source ?? null,
+    tick: context ? tick : null,
+    beforeTick: before.tick,
+    stateGeneration: before.stateGeneration,
     evidence: !confirmed ? null : emptied ? 'last-stack-closed' : 'matching-deltas',
   };
 }

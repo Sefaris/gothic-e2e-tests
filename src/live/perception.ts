@@ -1,4 +1,5 @@
-import { knownDocumentOpen } from './document.ts';
+import type { LiveInfo } from './ipc.ts';
+import { currentDocument } from './document.ts';
 import type { Motion, CombatEvent } from './combat-events.ts';
 import type { GameState, Request } from '../api/types.ts';
 import { bounded, identifier } from '../api/arguments.ts';
@@ -196,16 +197,71 @@ export function subscription(command: string) {
   return { query: query.join(' '), interval: 1000 / rate };
 }
 
+interface HintContext {
+  info?: LiveInfo;
+  busy?: boolean;
+  pending?: boolean;
+}
+
+function modalActions(state: GameState, { info, busy, pending }: HintContext) {
+  const read = ['get_state'];
+  const doc = state.document;
+  if (pending || state.hero.hp <= 0 || state.consoleOpen) return read;
+  if (state.menuOpen || state.characterScreenOpen) {
+    if (doc?.open || state.dialog || state.trade || state.inventoryOpen) return read;
+    if (state.journalScreen) {
+      if (
+        !state.menuOpen ||
+        state.characterScreenOpen ||
+        state.journalScreen.name !== 'MENU_LOG' ||
+        !state.journalScreen.journal
+      )
+        return read;
+      if (info?.liveJournal) return [...read, 'journal close'];
+    }
+    return [...read, 'press esc'];
+  }
+  if (state.journalScreen || (info?.documentModal && (!doc || !currentDocument(doc, state))))
+    return read;
+  if (doc && doc.open !== false) {
+    if (
+      info?.policy !== 'assisted' ||
+      !info.documentModal ||
+      !info.id ||
+      busy ||
+      state.inventoryOpen ||
+      state.dialog ||
+      state.trade ||
+      !doc.open ||
+      !doc.closeable ||
+      !doc.top ||
+      doc.revision! > 2147483647 ||
+      doc.stateGeneration > 2147483647
+    )
+      return read;
+    return [
+      ...read,
+      `document close revision=${doc.revision} generation=${doc.stateGeneration} session=${info.id}`,
+    ];
+  }
+  if (state.trade) return info?.policy === 'assisted' ? ['trade stock', 'trade close'] : read;
+}
+
 function actions(view: Observation, state: GameState) {
-  if (state.hero.hp <= 0) return ['get_state'];
   const dialog = view.dialog;
-  if (dialog?.phase === 'trade') return ['trade stock', 'trade close'];
-  if (dialog)
-    return dialog.options.length
-      ? dialog.options.map((o) => 'dialog choose ' + o.id)
-      : ['dialog state', 'dialog skip', 'dialog skip all'];
+  if (dialog) {
+    if (
+      dialog.phase === 'choice' &&
+      dialog.options.length &&
+      dialog.options.every((o) => /^choice:\d{1,10}:\d{1,6}$/.test(o.id))
+    )
+      return dialog.options.map((o) => 'dialog choose ' + o.id);
+    if (dialog.phase === 'speech' && dialog.npc && !dialog.options.length)
+      return ['dialog state', 'dialog skip', 'dialog skip all'];
+    return ['get_state'];
+  }
+  if (state.dialog) return ['get_state'];
   if (state.inventoryOpen) return ['inventory list', 'inventory'];
-  if (state.consoleOpen) return ['get_state', 'stop'];
   const available = [
     'move forward 250',
     'turn left 250',
@@ -225,14 +281,13 @@ export async function query(
   request: Request,
   state: GameState,
   names = new WitnessedNames(),
+  context: HintContext = {},
 ) {
   const [op, arg = '', value = '', extra = ''] = words;
-  if (
-    op === 'actions' &&
-    words.length === 1 &&
-    (knownDocumentOpen(state) || state.menuOpen || state.characterScreenOpen)
-  )
-    return ['get_state'];
+  if (op === 'actions' && words.length === 1) {
+    const hints = modalActions(state, context);
+    if (hints) return hints;
+  }
   if (op === 'observe' || op === 'nearby' || (op === 'actions' && words.length === 1)) {
     const view = (await request(scan(words))) as Observation;
     if (!Array.isArray(view?.nearby) || !Number.isSafeInteger(view.tick) || !view.hero)

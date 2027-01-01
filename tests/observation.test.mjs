@@ -202,8 +202,10 @@ test('fair projection keeps visible equipment and animation evidence without pri
 test('actions do not advertise movement or combat through a known document or menu', async () => {
   for (const modal of [
     { document: { supported: true, open: true } },
-    { menuOpen: true },
-    { characterScreenOpen: true },
+    { document: { supported: false, open: null } },
+    { menuOpen: true, inventoryOpen: true },
+    { characterScreenOpen: true, consoleOpen: true },
+    { trade: 'gold' },
   ])
     assert.deepEqual(await query(['actions'], assert.fail, { hero: equipped, ...modal }), [
       'get_state',

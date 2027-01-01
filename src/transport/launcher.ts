@@ -343,6 +343,7 @@ async function start({
               ...('saveSlots' in hello && hello.saveSlots === true && { saveSlots: true }),
               ...('mobInteraction' in hello &&
                 hello.mobInteraction === true && { mobInteraction: true }),
+              ...('lootSource' in hello && hello.lootSource === 1 && { lootSource: 1 as const }),
               ...('documentModal' in hello &&
                 hello.documentModal === true && { documentModal: true }),
               ...('debugOverlay' in hello && hello.debugOverlay === true && { debugOverlay: true }),

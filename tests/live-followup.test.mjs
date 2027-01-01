@@ -4,7 +4,7 @@ import { LiveControl } from '../src/live/control.ts';
 import { startsAction } from '../src/live/ipc.ts';
 
 // Only simulate the transport. Every action goes through the serialized Live owner.
-async function session(policy = 'fair', saved) {
+async function session(policy = 'fair', saved, features = {}) {
   const calls = [];
   const hero = {
     hp: 40,
@@ -59,6 +59,13 @@ async function session(policy = 'fair', saved) {
     calls.push(c);
     if (c === 'sense spell') return structuredClone(book);
     if (c === 'sense loot') return structuredClone(ui.loot);
+    if (c === 'sense loot 1')
+      return structuredClone({
+        tick: state.frame,
+        stateGeneration: state.stateGeneration,
+        source: null,
+        ...(ui.loot ?? { kind: 'closed' }),
+      });
     if (c === 'sense inventory') return structuredClone(ui.inventory);
     if (c === 'sense ray 0 95') return { hit: false, floor: 0 };
     if (c === 'stock') return { offer: [], request: [] };
@@ -101,6 +108,7 @@ async function session(policy = 'fair', saved) {
       policy,
       profile: 'Test.ini',
       playerActions: true,
+      ...features,
       perception: true,
       localWaypoints: true,
       gameActions: true,
@@ -236,7 +244,12 @@ test('G1 plunder needs a corpse, an active pane, the selected stack and an obser
       ui.loot = null;
     }
   };
-  assert.equal((await send('loot open npc:27')).opened, true);
+  const legacy = await send('loot open npc:27');
+  assert.equal(legacy.opened, true);
+  assert.equal(legacy.sourceVerified, false);
+  const pane = await send('loot state');
+  assert.deepEqual([pane.source, pane.tick, pane.stateGeneration], [null, null, null]);
+  await assert.rejects(send('loot take ITFOMUTTONRAW source=npc:27 generation=1'), /Update/);
   await assert.rejects(send('loot take BEER'), /Select/);
   ui.loot.active = false;
   await assert.rejects(send('loot take ITFOMUTTONRAW'), /Select/);
@@ -245,6 +258,8 @@ test('G1 plunder needs a corpse, an active pane, the selected stack and an obser
   await assert.rejects(send('loot take ITFOMUTTONRAW'), /Unexpected loot transfer/);
   ui.loot.transfer = 'action-right';
   const r = await send('loot take ITFOMUTTONRAW');
+  assert.equal(r.sourceVerified, false);
+  assert.equal(r.source, null);
   assert.equal(r.evidence, 'last-stack-closed');
   assert.equal(r.gained, 1);
   assert.deepEqual(
@@ -253,6 +268,140 @@ test('G1 plunder needs a corpse, an active pane, the selected stack and an obser
   );
   await send('loot open npc:27');
   assert.equal((await send('loot take ITFOMUTTONRAW')).confirmed, false);
+});
+
+async function plunder(chest = false) {
+  const mock = await session('fair', undefined, { lootSource: 1 });
+  const { ui, state, step } = mock;
+  state.stateGeneration = 3;
+  await step();
+  const type = chest ? 'container' : 'npc';
+  const id = chest ? 'mob:27' : 'npc:27';
+  ui.nearby = [
+    {
+      type,
+      id,
+      dead: !chest,
+      knockout: false,
+      visible: true,
+      focused: true,
+      distance: 70,
+      pos: [0, 0, 70],
+      actions: [],
+    },
+  ];
+  const pane = (runtimeId = id, amount = 1) => ({
+    kind: chest ? 'container' : 'corpse',
+    active: true,
+    selected: 'APPLE',
+    source: runtimeId === null ? null : { runtimeId, type },
+    items: [{ instance: 'APPLE', amount }],
+  });
+  const other = chest ? 'mob:28' : 'npc:28';
+  const take = 'loot take APPLE source=' + id + ' generation=3';
+  const open = 'loot open ' + id;
+  return { ...mock, pane, id, other, take, open };
+}
+
+test('open never verifies another focused corpse or chest of the same kind or a generic panel', async () => {
+  for (const chest of [true, false])
+    for (const generic of [false, true]) {
+      const { ui, pane, send, other, open, take, calls } = await plunder(chest);
+      ui.onKey = () => {
+        ui.loot = pane(generic ? null : other);
+      };
+      const reply = await send(open);
+      assert.equal(reply.opened, false);
+      assert.equal(reply.sourceVerified, false);
+      assert.equal((await send('loot state')).source?.runtimeId ?? null, generic ? null : other);
+      await assert.rejects(send('loot take APPLE'), /source/);
+      await assert.rejects(send(take), /source/);
+      assert.deepEqual(
+        calls.filter((c) => c.startsWith('key ')),
+        ['key ACTION_INTERACT 1'],
+      );
+    }
+});
+
+test('same item deltas cannot authenticate a switched or lost source', async () => {
+  for (const chest of [true, false])
+    for (const lost of [false, true]) {
+      const { ui, pane, send, other, open, take, id } = await plunder(chest);
+      ui.onKey = () => {
+        ui.loot = pane(id, 2);
+      };
+      assert.equal((await send(open)).sourceVerified, true);
+      ui.onKey = () => {
+        ui.inventory = [{ instance: 'APPLE', amount: 1 }];
+        ui.loot = pane(lost ? null : other);
+      };
+      const r = await send(take);
+      assert.equal(r.confirmed, false);
+      assert.equal(r.sourceVerified, false);
+      assert.equal(r.afterSource?.runtimeId ?? null, lost ? null : other);
+      assert.equal(r.removed, null);
+      assert.equal(r.evidence, null);
+    }
+});
+
+test('generation, tick, world and explicit constraints are checked on both sides of input', async () => {
+  const { ui, pane, send, open, take, state, step, calls } = await plunder();
+  ui.onKey = () => {
+    ui.loot = pane();
+  };
+  assert.equal((await send(open)).opened, true);
+  ui.loot.tick = state.frame - 1;
+  await assert.rejects(send(take), /Stale/);
+  ui.loot = pane();
+  state.stateGeneration++;
+  await step();
+  await assert.rejects(send(take), /expired/);
+  await assert.rejects(send('loot take APPLE'), /expired/);
+  assert.equal(calls.filter((c) => c.startsWith('key ACTION_USE')).length, 0);
+  for (const change of ['world', 'stateGeneration', 'tick', 'unknown']) {
+    const m = await plunder();
+    m.ui.loot = m.pane();
+    m.ui.onKey = () => {
+      m.ui.inventory = [{ instance: 'APPLE', amount: 1 }];
+      m.ui.loot = null;
+      if (change === 'world') m.state.world = 'NEW';
+      if (change === 'stateGeneration') m.state.stateGeneration++;
+      if (change === 'tick') m.ui.loot = { kind: 'closed', tick: m.state.frame };
+      if (change === 'unknown') m.ui.loot = { kind: 'unknown' };
+    };
+    await assert.rejects(m.send(m.take), /Stale|Unknown/);
+    assert.equal(m.calls.filter((c) => c.startsWith('key ACTION_USE')).length, 1);
+  }
+});
+
+test('verified transfer requires matching source or stamped closure with exact sole gain', async () => {
+  for (const chest of [true, false])
+    for (const result of ['partial', 'last', 'short', 'extra']) {
+      const { ui, pane, send, open, take, id, state } = await plunder(chest);
+      ui.onKey = () => {
+        ui.loot = pane(id, 2);
+      };
+      const observed = await send(open);
+      assert.equal(observed.opened, true);
+      assert.equal(observed.pane.tick, state.frame);
+      if (result === 'extra') ui.loot.items.push({ instance: 'BEER', amount: 1 });
+      ui.onKey = () => {
+        ui.inventory = [
+          { instance: 'APPLE', amount: result === 'last' || result === 'extra' ? 2 : 1 },
+        ];
+        ui.loot = result === 'partial' ? pane() : null;
+      };
+      const r = await send(take);
+      assert.equal(r.confirmed, ['partial', 'last'].includes(result));
+      assert.deepEqual(r.source, observed.pane.source);
+      assert.equal(r.stateGeneration, 3);
+      assert.equal(r.beforeTick, observed.pane.tick);
+      assert.equal(r.tick, state.frame);
+      assert.equal(
+        r.evidence,
+        result === 'partial' ? 'matching-deltas' : result === 'last' ? 'last-stack-closed' : null,
+      );
+    }
 });
 
 test('knockout is neither a threat nor a corpse, event survives a late poll', async () => {
