@@ -89,6 +89,7 @@ async function session(policy = 'fair', saved, features = {}) {
     if (c === 'keydown 3') book.key3Held = true;
     else if (c === 'keyup 3') book.key3Held = false;
     else if (c.startsWith('key ')) ui.onKey(c);
+    else if (c.startsWith('sense modalback ')) ui.onModalBack(c);
     else if (
       ![
         'advance 1',
@@ -860,4 +861,58 @@ test('barter stays isolated from the hero cursor and direct offers remain assist
     assert.equal(calls.includes('offer APPLE 1'), policy === 'assisted');
     assert.equal(calls.includes('request BEER 1'), policy === 'assisted');
   }
+});
+
+test('scoped modal Back consumes exactly one current request; does not claim closure', async () => {
+  const { state, send, host, calls, ui } = await session('assisted', undefined, {
+    worldView: 1,
+    publicModal: 1,
+    liveShot: true,
+    virtualPointer: 1,
+  });
+  state.stateGeneration = 3;
+  state.worldView = { paused: false, showPlayerStatus: false };
+  const panel = () => ({
+    tick: state.frame + 1,
+    stateGeneration: 3,
+    backKey: 'esc',
+    backMethod: 'scoped',
+  });
+  state.publicModal = panel();
+  await host.frame('advance 1');
+  assert.ok((await send('actions')).includes('press esc'));
+  let requests = 0;
+  ui.onModalBack = (c) => {
+    const tick = state.frame;
+    assert.equal(c, `sense modalback 3 ${tick}`);
+    state.modalBack = {
+      consumed: true,
+      proof: false,
+      stateGeneration: 3,
+      fromTick: tick,
+      tick: tick + 1,
+    };
+    if (++requests === 1) state.publicModal = panel();
+    else {
+      state.publicModal = null;
+      state.worldView = { paused: false, showPlayerStatus: true };
+    }
+  };
+  const first = await send('press ESC');
+  assert.equal(first.publicModal.backMethod, 'scoped');
+  assert.equal(first.modalBack.proof, false);
+  assert.equal(first.closed, undefined);
+  const second = await send('press esc');
+  assert.equal(second.publicModal, null);
+  assert.equal(second.modalBack.proof, false);
+  assert.equal(requests, 2);
+  assert.equal(calls.filter((c) => c.startsWith('key ')).length, 0);
+  state.publicModal = panel();
+  state.worldView = { paused: false, showPlayerStatus: false };
+  await host.frame('advance 1');
+  ui.onModalBack = () => {
+    state.publicModal = panel();
+    state.modalBack = { consumed: false };
+  };
+  await assert.rejects(send('press esc'), /not verified/);
 });

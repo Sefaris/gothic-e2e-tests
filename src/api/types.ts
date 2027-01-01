@@ -257,7 +257,22 @@ export interface GameState {
     readonly stateGeneration: number;
     /** Supported Back input, if reported. This does not guarantee closure. */
     readonly backKey: 'esc' | null;
+    /** Explicit single-frame Back provider; only available in opted-in assisted Live. */
+    readonly backMethod?: 'scoped';
   } | null;
+  /** One consumed scoped modal Back; proof:false is not a closure guarantee. */
+  readonly modalBack?: {
+    /** The matching provider consumed exactly one dispatch. */
+    readonly consumed: true;
+    /** A dispatch receipt is not independent proof of UI closure. */
+    readonly proof: false;
+    /** World generation at dispatch and receipt. */
+    readonly stateGeneration: number;
+    /** Current modal render tick used to arm the request. */
+    readonly fromTick: number;
+    /** Exact next render tick where the request was consumed. */
+    readonly tick: number;
+  };
   /** A native menu is currently handling game input, when reported by the bridge. */
   readonly menuOpen?: boolean;
   /** Native document modal when the installed engine identity is recognized. Unknown is null. */

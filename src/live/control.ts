@@ -1020,6 +1020,29 @@ export class LiveControl {
     }
     if (words[0] === 'skip') words.unshift('dialog');
     if (this.info.policy === 'fair') fairCommand(words);
+    const panel = this.snapshot && currentPublicModal(this.snapshot, this.info);
+    if (
+      words[0] === 'press' &&
+      words.length === 2 &&
+      ['esc', 'escape'].includes(words[1]!) &&
+      panel?.backMethod === 'scoped'
+    ) {
+      if (this.documentInputBusy || this.generationPending)
+        throw Error('Stop active input before scoped modal Back');
+      await this.frame('sense modalback ' + panel.stateGeneration + ' ' + panel.tick);
+      const receipt = this.snapshot.modalBack;
+      if (
+        receipt?.consumed !== true ||
+        receipt.proof !== false ||
+        receipt.stateGeneration !== panel.stateGeneration ||
+        receipt.fromTick !== panel.tick ||
+        receipt.tick !== panel.tick + 1 ||
+        this.snapshot.frame !== receipt.tick ||
+        this.snapshot.stateGeneration !== receipt.stateGeneration
+      )
+        throw Error('Scoped modal Back not verified; observe current state');
+      return this.state;
+    }
     if (words[0] === 'virtualmouse') {
       if (this.info.policy !== 'assisted' || this.info.virtualPointer !== 1)
         throw Error('Start assisted Live with --virtual-pointer and a compatible DLL');

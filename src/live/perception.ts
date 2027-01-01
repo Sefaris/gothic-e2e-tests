@@ -212,7 +212,15 @@ export function currentPublicModal(state: GameState, info?: LiveInfo) {
     (panel.backKey !== null && panel.backKey !== 'esc')
   )
     return null;
-  return { tick: panel.tick, stateGeneration: panel.stateGeneration, backKey: panel.backKey };
+  const scoped = panel.backMethod === 'scoped';
+  const allowed =
+    scoped && info.virtualPointer === 1 && info.policy === 'assisted' && panel.backKey === 'esc';
+  return {
+    tick: panel.tick,
+    stateGeneration: panel.stateGeneration,
+    backKey: scoped && !allowed ? null : panel.backKey,
+    ...(allowed && { backMethod: 'scoped' as const }),
+  };
 }
 
 interface HintContext {
