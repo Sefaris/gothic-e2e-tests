@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Expose explicitly opted-in owned Live virtual-pointer and named fixture contracts. Add scoped per-render Back dispatch through a cooperating panel's normal handler; receipt proves consumption, never closure.
+
+Preserve raw capture evidence while marking the known hidden-system-DirectDraw uniform-world-frame path and uncertain provenance as diagnostic-only.
+
+Add pinned optional ZenKit static offline asset inspection for local ZEN, DAT, MAN, MDH, TEX and MOD/VDF files; distinguish parse/assertion results from native gameplay testing.
+
 Keep ordinary actions and Combat Watch active with a hidden HUD. Offer diagnostics for paused views and accept optional current reports from visible mod panels.
 
 Restore generic Live transfers from an active selected stack with an unknown owner. Report both item counts on each side and compare optional pane revisions. Treat a paused world or hidden status HUD without a recognized screen as uncertain with `worldView: 1`.

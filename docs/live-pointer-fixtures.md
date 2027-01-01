@@ -16,4 +16,12 @@ Custom UI which previously required Windows foreground focus can query the optio
 
 Fixture execution is a different test-only path: `gothic-test test --allow-test-fixtures` enables `await game.testFixture("practice-loot")`, with the same opt-in in assisted Live. A mod may poll the exact allowlisted name using `GothicTest_TakeFixtureV1(name)`, invoke its already existing action, and acknowledge once via `GothicTest_CompleteFixtureV1(name, accepted)` inside the same armed game render. Other names are unsupported. No external lookup by script symbol, dynamic addresses or arbitrary function invocation. The bridge validates the world/generation, one-frame receipt and explicit status (accepted/rejected/unsupported/unconfirmed). `proof:false` always: acceptance only confirms the provider acknowledged preparation. Check actual NPC identity, HP, items, or UI state independently; do not score prepared fixture activity as ordinary gameplay progress or learn it as a gameplay action.
 
-These changes are compiled and tested offline. Real renderer and SOTF adapter behavior, coexistence of opt-in Live device hooks with generation hooks, and actual user-visible effects still require exclusive live acceptance.
+### Scoped Back for cooperating custom panels
+
+A panel may advertise `publicModal.backMethod: "scoped"` and `backKey: "esc"` for an explicitly opted-in assisted Live session. Use the ordinary `gothic-test send experiment press ESC`. The provider consumes only the exact next render for the current generation/tick and invokes its normal Back handler. `modalBack` is a consumption receipt (`proof: false`), not proof of closure. Read fresh state and a real screenshot: a first Back can collapse details while the panel remains open, and a second can close it. Do not retry stale requests or guess a Back key for an unknown modal.
+
+### Evidence and current coverage
+
+The cooperating SOTF adapter (maintained separately, not distributed with this runner) has been tested on an isolated local SK9 DX11 instance: custom INSERT cursor and click, named fixture preparation with independent NPC evidence, and actual character-sheet details-first Back. The native hidden DirectDraw diagnostic path has offline regression coverage only; uncertain/problematic captures retain the original PNG and must not be used as proof. Other mods and renderers still require their own validation.
+
+Known issue: the virtual-pointer sample in the nonpausing SOTF character sheet also changed the in-game camera pitch behind the visible panel. Correct modal Back remains independently verified. Do not treat generic virtual UI movement as proof of exclusive camera isolation.
