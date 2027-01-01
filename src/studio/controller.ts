@@ -314,6 +314,7 @@ export class Studio {
     for (const test of report.tests)
       for (const step of test.steps) {
         if (step.image) media.add(step.image);
+        if (step.diagnosticImage) media.add(step.diagnosticImage);
         if (step.video) media.add(step.video);
       }
     this.archives.set(report.run, { folder, media });

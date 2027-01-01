@@ -2185,3 +2185,36 @@ test('debug stops at a step and cancelling prevents the next launch', async (t) 
   assert.equal(report.tests[0].status, 'stopped');
   assert.equal(count, 1);
 });
+
+test('unverified headless DirectDraw screenshots keep diagnostic bytes, never report a visual proof', async (t) => {
+  for (const assessment of ['problematic-ddraw-world', 'unknown-ddraw']) {
+    const options = await setup(t);
+    const buffer = png(
+      { width: 1, height: 1, captureAssessment: assessment },
+      Buffer.from([1, 2, 3, 0]),
+    );
+    const session = mock();
+    const request = session.request;
+    session.request = async (command) => (command === 'shot' ? buffer : request(command));
+    const result = await execute(
+      {
+        id: 1,
+        name: assessment,
+        async fn({ game }) {
+          await game.newGame();
+          assert.equal(await game.screenshot('World visual observation'), undefined);
+        },
+      },
+      { tests: [] },
+      { ...options, screenshots: 'manual' },
+      async () => session,
+    );
+    const step = result.steps.at(-1);
+    assert.equal(result.status, 'passed'); // gameplay is separate from visual evidence
+    assert.equal(step.image, undefined);
+    assert.equal(step.captureAssessment, assessment);
+    assert.match(step.diagnosticImage, /-diagnostic-/);
+    assert.match(step.screenshotError, /Not verified as screenshot evidence/);
+    assert.deepEqual(await readFile(join(options.folder, step.diagnosticImage)), buffer);
+  }
+});

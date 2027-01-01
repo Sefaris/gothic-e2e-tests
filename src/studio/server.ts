@@ -97,7 +97,9 @@ export async function serve(studio: Studio) {
             ? file === 'report.html' || archive.media.has(file)
             : active &&
               studio.report.tests.some((t) =>
-                t.steps.some((s) => s.image === file || s.video === file),
+                t.steps.some(
+                  (s) => s.image === file || s.diagnosticImage === file || s.video === file,
+                ),
               );
           if (allowed) {
             try {

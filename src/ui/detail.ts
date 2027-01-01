@@ -118,10 +118,13 @@ function details(spec: CatalogEntry, pinnedStep: number | null, test?: TestResul
     video.load();
   }
   zoom.hidden = !snapshot?.image || !video.hidden;
-  get('png').hidden = !snapshot?.image || video.hidden;
+  const diagnostic = step?.diagnosticImage;
+  get('png').hidden = !diagnostic && (!snapshot?.image || video.hidden);
+  get('png').textContent = diagnostic ? 'PNG (diagnostic)' : 'PNG';
+  if (diagnostic) get('png').href = base + diagnostic;
   if (snapshot?.image) {
     const url = base + snapshot.image;
-    get('png').href = url;
+    if (!diagnostic) get('png').href = url;
     if (get('image').getAttribute('src') !== url) zoom.href = get('image').src = url;
   }
   get('empty').hidden = !zoom.hidden || !video.hidden;

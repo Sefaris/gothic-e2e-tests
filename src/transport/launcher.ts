@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { access } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Connection } from './connection.ts';
@@ -160,6 +161,15 @@ async function start({
           .map(([byte, char]) => byte + '=' + char.codePointAt(0))
           .join(' '),
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
+        GOTHIC_TEST_PRIVATE_WINDOWS_DESKTOP: windows && !headed ? '1' : '0',
+        GOTHIC_TEST_NATIVE_DDRAW_CANDIDATE:
+          windows &&
+          !headed &&
+          !alt &&
+          (renderer === 'auto' || renderer === 'no-dx11') &&
+          !existsSync(locate(cwd, 'ddraw.dll'))
+            ? '1'
+            : '0',
         GOTHIC_TEST_NPC_FRAME: live ? '0' : '1',
         GOTHIC_TEST_LIVE: live ? '1' : '0',
         GOTHIC_TEST_PHYSICAL_MOUSE: live && headed && allowPhysicalMouse ? '1' : '0',

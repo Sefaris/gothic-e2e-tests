@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { mock } from 'node:test';
 import { Game, hooks } from '../index.ts';
 import { launch } from '../transport/launcher.ts';
+import { captureAssessment } from '../transport/png.ts';
 import { ShutdownError } from '../transport/shutdown.ts';
 import { sourceLine } from './source.ts';
 import { describe, message, hasFlag } from '../errors.ts';
@@ -148,6 +149,16 @@ export async function execute(
       loadingShot === undefined ? 'shot' : 'loadshot ' + loadingShot,
     );
     if (!Buffer.isBuffer(bytes)) throw Error('Expected screenshot bytes from GothicTest.dll');
+    const assessment = captureAssessment(bytes);
+    if (assessment) {
+      const diagnostic = filename(index, step) + '-diagnostic-' + assessment + '.png';
+      await writeFile(join(folder, diagnostic), bytes);
+      step.diagnosticImage = diagnostic;
+      step.captureAssessment = assessment;
+      step.screenshotError =
+        'Not verified as screenshot evidence: ' + assessment + ' (' + diagnostic + ')';
+      return undefined;
+    }
     await writeFile(join(folder, file), bytes);
     step.image = file;
     return file;

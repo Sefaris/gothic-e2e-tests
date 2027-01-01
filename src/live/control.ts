@@ -1,3 +1,4 @@
+import { captureAssessment } from '../transport/png.ts';
 import { readHeroMob, assertMobSave, releaseHeroMob } from './mob-interaction.ts';
 import { pointerCommand, pointerReply, type PointerDelta } from '../api/virtual-mouse.ts';
 import { fixtureName, fixtureReceipt } from '../api/test-fixture.ts';
@@ -1469,11 +1470,17 @@ export class LiveControl {
       throw Error('Update GothicTest.dll to 0.1.14 or later for live game actions');
     if (op === 'stop' && words.length === 1) await this.stop();
     else if (op === 'shot' && words.length === 1) {
-      const file = join(this.folder, randomUUID() + '.png');
       const bytes = await this.request('shot');
       if (!Buffer.isBuffer(bytes)) throw Error('Expected PNG');
+      const assessment = captureAssessment(bytes);
+      const file = join(
+        this.folder,
+        randomUUID() + (assessment ? '-diagnostic-' + assessment : '') + '.png',
+      );
       await writeFile(file, bytes, { flag: 'wx' });
-      return { file, frame: this.snapshot.frame };
+      return assessment
+        ? { diagnosticFile: file, captureAssessment: assessment, frame: this.snapshot.frame }
+        : { file, frame: this.snapshot.frame };
     } else if ((op === 'move' || op === 'turn') && words.length === 3) {
       const dirs = op === 'turn' ? ['left', 'right'] : ['forward', 'back', 'left', 'right'];
       if (!dirs.includes(arg)) throw Error('Expected ' + dirs.join(', '));

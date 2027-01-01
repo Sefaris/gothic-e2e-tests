@@ -1,5 +1,9 @@
 import { crc32, deflateSync } from 'node:zlib';
 
+export type CaptureAssessment = 'problematic-ddraw-world' | 'unknown-ddraw';
+const assessments = new WeakMap<Buffer, CaptureAssessment>();
+export const captureAssessment = (image: Buffer) => assessments.get(image);
+
 function chunk(type: string, data: Buffer) {
   const block = Buffer.alloc(12 + data.length);
   block.writeUInt32BE(data.length);
@@ -40,10 +44,22 @@ export function png(metadata: unknown, pixels: Buffer): Buffer {
       rows[dest++] = pixels[src]!;
     }
   }
-  return Buffer.concat([
+  const assessment = 'captureAssessment' in metadata ? metadata.captureAssessment : undefined;
+  if (
+    assessment !== undefined &&
+    assessment !== 'unknown-ddraw' &&
+    assessment !== 'problematic-ddraw-world'
+  )
+    throw Error('Invalid screenshot assessment');
+  const image = Buffer.concat([
     Buffer.from('89504e470d0a1a0a', 'hex'),
     chunk('IHDR', header),
+    ...(assessment
+      ? [chunk('tEXt', Buffer.from('GothicTestCaptureAssessment\0' + assessment, 'ascii'))]
+      : []),
     chunk('IDAT', deflateSync(rows, { level: 2 })),
     chunk('IEND', Buffer.alloc(0)),
   ]);
+  if (assessment) assessments.set(image, assessment);
+  return image;
 }

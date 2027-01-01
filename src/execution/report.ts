@@ -17,6 +17,8 @@ export interface StepResult {
   menu?: MenuState;
   value?: unknown;
   image?: string;
+  diagnosticImage?: string;
+  captureAssessment?: 'problematic-ddraw-world' | 'unknown-ddraw';
   video?: string;
   videoInfo?: {
     width: number;
