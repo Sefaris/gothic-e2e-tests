@@ -7,3 +7,5 @@ gothic-results/
 gothic-test.config.json
 package-lock.json
 skills/
+.gothic-test/
+.zenkit-cache/

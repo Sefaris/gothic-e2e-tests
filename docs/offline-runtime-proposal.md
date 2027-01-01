@@ -51,3 +51,5 @@ Still require live engine testing: original engine/Union hook integration, nativ
 - At least one representative offline/live parity comparison, including a deliberate failing case.
 - Reports identify the backend and do not conflate simulated outcomes with actual engine coverage.
 - No implementation or scheduling decisions are made by this proposal alone.
+
+The independently implemented [ZenKit static inspection command](zenkit-offline.md) covers read-only file checks; the proposed VM/engine-parity backend is still future work.

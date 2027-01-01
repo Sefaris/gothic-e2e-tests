@@ -128,3 +128,7 @@ If all steps passed but the report shows `shutdownFailed`, check `tests[i].shutd
 Use `npm run typecheck` and `npm run tests:list` where available. Run the new case by file or full group title, then run related cases together. For example, from a project root use `npm run tests:run -- --headless --grep "Lester" --screenshots failure`. Use `--isolate` to investigate state that survives a reload. Run a different edition only with the matching configuration.
 
 Inspect the first failing step and its before/after state in the report. Compare the edition, profile, slot, skip setting, time multiplier and resolution before attributing a failure to timing. Reproduce in Studio with Debug and Next. Screenshots are evidence for visual checks. Use semantic assertions for gameplay. Report the executed cases, shortcuts and any unverified paths separately from type checks and mocks.
+
+## Optional static asset tests
+
+Use the pinned ZenKit static CLI: gothic-test offline setup, then gothic-test offline inspect FILE. See docs/zenkit-offline.md for assertions and exact formats. These are stored-file checks only; keep gameplay, rendering, collision, and real engine outcomes in live tests.

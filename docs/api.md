@@ -190,3 +190,7 @@ In a barter snapshot, `requested` contains the merchant's proposed goods and `of
 ## Opt-in test fixtures
 
 See [owned Live cursor and named test fixtures](live-pointer-fixtures.md) for the TestFixtureReceipt, scope and independent gameplay evidence requirements.
+
+## Static offline resource inspection
+
+See [ZenKit static checks](zenkit-offline.md) for inspectOfflineAsset and setupZenKit, supported formats, assertions, and offline coverage boundaries.

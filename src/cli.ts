@@ -1,3 +1,4 @@
+import { runOfflineCli } from './offline/cli.ts';
 import { installBridge } from './project/bridge.ts';
 import { message } from './errors.ts';
 import { installRunner } from './project/dependency.ts';
@@ -21,7 +22,9 @@ import { serve } from './studio/server.ts';
 import { liveClient, liveServer } from './live/cli.ts';
 
 function usage(t: ReturnType<typeof messages>) {
-  return `gothic-test init [--no-install]
+  return `gothic-test offline setup [--python EXE] [--zenkit-dir DIR]
+gothic-test offline inspect FILE [--help]
+gothic-test init [--no-install]
 gothic-test install-skill
 gothic-test update-agent [--check]
 gothic-test test [file|directory] [--allow-test-fixtures]
@@ -108,6 +111,10 @@ export async function runCli(
     config?: string;
   } = {},
 ): Promise<void> {
+  if (args[0] === 'offline') {
+    await runOfflineCli(args.slice(1));
+    return;
+  }
   if (args[0] && ['send', 'attach', 'sessions'].includes(args[0])) {
     try {
       await liveClient(args);

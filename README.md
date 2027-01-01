@@ -207,3 +207,7 @@ Run `npm run format` to apply Prettier, `npm run lint` for ESLint and `npm run c
 ## License
 
 The runner and Studio source are available under the [MIT License](LICENSE). Game assets and third-party components retain their own licenses. See the [changelog](CHANGELOG.md).
+
+## Offline asset validation
+
+Use [ZenKit static checks](docs/zenkit-offline.md) without a game process.

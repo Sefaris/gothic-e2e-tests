@@ -5,7 +5,15 @@ import globals from 'globals';
 import ts from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['dist/**', 'native/**', 'studio/target/**', 'gothic-results/**', 'game/**']),
+  globalIgnores([
+    'dist/**',
+    'native/**',
+    'studio/target/**',
+    'gothic-results/**',
+    'game/**',
+    '.gothic-test/**',
+    '.zenkit-cache/**',
+  ]),
   {
     files: ['**/*.{mjs,ts}'],
     extends: [js.configs.recommended],

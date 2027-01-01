@@ -6,3 +6,5 @@ studio/target/
 gothic-results/
 gothic-test.config.json
 game/
+.gothic-test/
+.zenkit-cache/

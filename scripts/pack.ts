@@ -53,6 +53,8 @@ await Promise.all([
   ...['LICENSE', 'README.md', 'CHANGELOG.md', 'docs', 'skills'].map((name) =>
     cp(join(root, name), join(folder, name), { recursive: true }),
   ),
+  cp(join(src, 'offline', 'inspect.py'), join(folder, 'offline', 'inspect.py')),
+  cp(join(src, 'offline', 'requirements.txt'), join(folder, 'offline', 'requirements.txt')),
   ...['index.html', 'style.css'].map((name) => cp(join(src, 'ui', name), join(ui, name))),
   ...(['panel', 'settings', 'live', 'detail'] as const).map(async (name) =>
     writeFile(join(ui, name + '.js'), await browserScript(name)),
