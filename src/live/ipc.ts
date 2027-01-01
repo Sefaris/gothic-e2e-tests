@@ -30,6 +30,8 @@ export interface LiveInfo {
   documentModal?: boolean;
   lootSource?: 1;
   worldView?: 1;
+  publicModal?: 1;
+  liveShot?: boolean;
   debugOverlay?: boolean;
   localWaypoints?: boolean;
   localGeometry?: boolean;

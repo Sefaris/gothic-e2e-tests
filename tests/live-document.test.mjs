@@ -182,6 +182,27 @@ test('modal hints read the current screen without sending keys or hidden actions
   }
   const log = { menuOpen: true, journalScreen: { name: 'MENU_LOG', journal: {} } };
   assert.deepEqual((await modal(log, { liveJournal: true })).hints, ['get_state', 'journal close']);
+  const worldView = { paused: true, showPlayerStatus: false };
+  assert.deepEqual(
+    (await modal({ ...log, worldView }, { liveJournal: true, worldView: 1 })).hints,
+    ['get_state', 'journal close'],
+  );
+  assert.deepEqual(
+    (await modal({ characterScreenOpen: true, worldView }, { worldView: 1 })).hints,
+    ['get_state', 'press esc'],
+  );
+  assert.deepEqual(
+    (
+      await modal(
+        {
+          document: { ...closed, supported: false, open: null, top: null, movementLocked: null },
+          worldView,
+        },
+        { worldView: 1, liveShot: true },
+      )
+    ).hints,
+    ['get_state', 'shot', 'observe'],
+  );
   for (const [sample, features] of [
     [{ document: open }, {}],
     [{ document: { ...closed, tick: 9 } }, {}],

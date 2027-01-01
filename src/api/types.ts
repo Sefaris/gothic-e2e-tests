@@ -249,6 +249,15 @@ export interface GameState {
     /** Whether the game requests the player status HUD. */
     readonly showPlayerStatus: boolean;
   } | null;
+  /** A cooperating visible panel reported input capture this frame. Null means no current report. */
+  readonly publicModal?: {
+    /** Frame of the report. */
+    readonly tick: number;
+    /** World generation of the report. */
+    readonly stateGeneration: number;
+    /** Supported Back input, if reported. This does not guarantee closure. */
+    readonly backKey: 'esc' | null;
+  } | null;
   /** A native menu is currently handling game input, when reported by the bridge. */
   readonly menuOpen?: boolean;
   /** Native document modal when the installed engine identity is recognized. Unknown is null. */

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Keep ordinary actions and Combat Watch active with a hidden HUD. Offer diagnostics for paused views and accept optional current reports from visible mod panels.
+
 Restore generic Live transfers from an active selected stack with an unknown owner. Report both item counts on each side and compare optional pane revisions. Treat a paused world or hidden status HUD without a recognized screen as uncertain with `worldView: 1`.
 
 Add typed classic `game.npcFrame`, negotiated bridge metadata and optional profile-specific `requiredFiles`. Keep the hero's belt and visible NPC model evidence in scope. Suggest existing exits on confirmed modal screens. Add optional Live `lootSource: 1` support, including scoped transfers and verified last-stack receipts.

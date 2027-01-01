@@ -197,10 +197,22 @@ export function subscription(command: string) {
   return { query: query.join(' '), interval: 1000 / rate };
 }
 
-/** A mod may replace a native screen and hide the HUD without owning a native menu. */
-export function uncertainWorldView(state: GameState) {
-  const view = state.worldView;
-  return view !== undefined && (view?.paused !== false || view.showPlayerStatus !== true);
+/** HUD visibility is independent of pause and input ownership. */
+export function currentPublicModal(state: GameState, info?: LiveInfo) {
+  const panel = state.publicModal;
+  if (
+    info?.publicModal !== 1 ||
+    !panel ||
+    !Number.isSafeInteger(panel.tick) ||
+    panel.tick < 0 ||
+    panel.tick !== state.frame ||
+    !Number.isSafeInteger(panel.stateGeneration) ||
+    panel.stateGeneration <= 0 ||
+    panel.stateGeneration !== state.stateGeneration ||
+    (panel.backKey !== null && panel.backKey !== 'esc')
+  )
+    return null;
+  return { tick: panel.tick, stateGeneration: panel.stateGeneration, backKey: panel.backKey };
 }
 
 interface HintContext {
@@ -213,6 +225,25 @@ function modalActions(state: GameState, { info, busy, pending }: HintContext) {
   const read = ['get_state'];
   const doc = state.document;
   if (pending || state.hero.hp <= 0 || state.consoleOpen) return read;
+  const diagnostic = [...read, ...(info?.liveShot === true ? ['shot'] : []), 'observe'];
+  const paused = state.worldView?.paused === true;
+  const uncertainDocument = info?.documentModal && (!doc || !currentDocument(doc, state));
+  const panel = currentPublicModal(state, info);
+  if (panel) {
+    if (
+      busy ||
+      state.menuOpen ||
+      state.characterScreenOpen ||
+      state.journalScreen ||
+      state.inventoryOpen ||
+      state.dialog ||
+      state.trade ||
+      (doc && doc.open !== false) ||
+      uncertainDocument
+    )
+      return diagnostic;
+    return panel.backKey === 'esc' ? [...diagnostic, 'press esc'] : diagnostic;
+  }
   if (state.menuOpen || state.characterScreenOpen) {
     if (doc?.open || state.dialog || state.trade || state.inventoryOpen) return read;
     if (state.journalScreen) {
@@ -227,9 +258,9 @@ function modalActions(state: GameState, { info, busy, pending }: HintContext) {
     }
     return [...read, 'press esc'];
   }
-  if (state.journalScreen || (info?.documentModal && (!doc || !currentDocument(doc, state))))
-    return read;
+  if (state.journalScreen || uncertainDocument) return paused ? diagnostic : read;
   if (doc && doc.open !== false) {
+    if (paused) return diagnostic;
     if (
       info?.policy !== 'assisted' ||
       !info.documentModal ||
@@ -251,7 +282,7 @@ function modalActions(state: GameState, { info, busy, pending }: HintContext) {
     ];
   }
   if (state.trade) return info?.policy === 'assisted' ? ['trade stock', 'trade close'] : read;
-  if (!state.dialog && !state.inventoryOpen && uncertainWorldView(state)) return read;
+  if (!state.dialog && !state.inventoryOpen && paused) return diagnostic;
 }
 
 function actions(view: Observation, state: GameState) {

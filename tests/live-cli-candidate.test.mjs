@@ -21,7 +21,8 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
   const calls = [];
   const stack = { instance: 'APPLE', amount: 2 };
   let taken = false,
-    generic = false;
+    generic = false,
+    panel = true;
   const slots = [1, 2].map((slot) => ({ slot, occupied: false, consistent: true, revision: null }));
   const main = runLive(
     'owner',
@@ -55,6 +56,8 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
           playerActions: true,
           lootSource: 1,
           worldView: 1,
+          publicModal: 1,
+          liveShot: true,
           dialogReceipts: true,
           debugOverlay: true,
           saveSlots: true,
@@ -66,6 +69,7 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
             calls.push(c);
             if (c === 'releasekeys') return true;
             if (c === 'saveslots') return slots;
+            if (c === 'shot') return Buffer.from('mock-image');
             if (c === 'sense loot 1')
               return {
                 tick: frame,
@@ -108,6 +112,7 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
             }
             if (c === 'sense journal all') return [];
             if (c === 'load 2' || c === 'newgame') generation++;
+            else if (c === 'key ESCAPE 1') panel = false;
             else if (c === 'key ACTION_USE 1') taken = true;
             else if (c.startsWith('sense checkpoint 2')) {
               assert.equal(
@@ -122,7 +127,10 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
               frame: ++frame,
               stateGeneration: generation,
               physicalMouseActive: active,
-              worldView: { paused: false, showPlayerStatus: true },
+              worldView: { paused: false, showPlayerStatus: !panel },
+              publicModal: panel
+                ? { tick: frame, stateGeneration: generation, backKey: 'esc' }
+                : null,
               hero: { hp: 30, guild: 2, xp: 4, level: 1, x: 0, y: 0, z: 0, animations: [] },
             };
           }),
@@ -157,6 +165,17 @@ test('real CLI processes share one fair mock owner across physical handoff, geom
     assert.equal(capabilities[key], true, key);
   assert.equal(capabilities.lootSource, 1);
   assert.equal(capabilities.worldView, 1);
+  assert.equal(capabilities.publicModal, 1);
+  assert.equal(capabilities.liveShot, true);
+  assert.deepEqual(await send('actions'), ['get_state', 'shot', 'observe', 'press esc']);
+  const diagnostic = await send('observe');
+  assert.equal(diagnostic.reason, 'public-modal');
+  assert.equal(diagnostic.publicModal.tick, diagnostic.tick);
+  assert.equal(await readFile((await send('shot')).file, 'utf8'), 'mock-image');
+  assert(!calls.some((c) => c.startsWith('key ')));
+  const released = await send('press', 'esc');
+  assert.equal(released.publicModal, null);
+  assert.equal(released.closed, undefined);
   const pane = await send('loot', 'state');
   assert.equal(pane.source.runtimeId, 'mob:3');
   const receipt = await send(

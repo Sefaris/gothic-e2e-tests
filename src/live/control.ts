@@ -31,7 +31,7 @@ import { measuredPassage, RouteMemory, type Route } from './passages.ts';
 import { LiveTasks } from './tasks.ts';
 import { SteeringContinuity } from './steering-continuity.ts';
 import { storyQuery } from './story.ts';
-import { entityId, query, type Dialog, uncertainWorldView, WitnessedNames } from './perception.ts';
+import { entityId, query, type Dialog, currentPublicModal, WitnessedNames } from './perception.ts';
 import { keyboardKey, buttonCode, type MouseButton } from '../api/keys.ts';
 import { gameplay } from '../api/character.ts';
 import type { GameState, Request } from '../api/types.ts';
@@ -439,10 +439,12 @@ export class LiveControl {
       syncAt = sampledAt;
     }
     this.info.world = raw.world;
-    const view = gameplay(raw);
-    const surface = raw.worldView;
+    const { worldView: surface, publicModal, ...view } = gameplay(raw);
     this.snapshot = {
       ...view,
+      ...(this.info.publicModal === 1 && {
+        publicModal: publicModal ? currentPublicModal(raw, this.info) : null,
+      }),
       ...(this.info.worldView === 1 && {
         worldView:
           typeof surface?.paused === 'boolean' && typeof surface.showPlayerStatus === 'boolean'
@@ -475,7 +477,8 @@ export class LiveControl {
     if (this.snapshot.menuOpen) return 'menu';
     if (this.snapshot.consoleOpen) return 'console';
     if (this.snapshot.hero.hp <= 0) return 'dead';
-    if (uncertainWorldView(this.snapshot)) return 'unknown-screen';
+    if (currentPublicModal(this.snapshot, this.info)) return 'public-modal';
+    if (this.snapshot.worldView?.paused === true) return 'unknown-screen';
     return null;
   }
 
@@ -932,11 +935,15 @@ export class LiveControl {
       op === 'observe' &&
       (this.snapshot.characterScreenOpen ||
         this.snapshot.menuOpen ||
-        this.watchPause === 'unknown-screen')
+        this.snapshot.worldView?.paused === true ||
+        currentPublicModal(this.snapshot, this.info))
     ) {
       return {
         paused: true,
         reason: this.watchPause,
+        worldView: this.snapshot.worldView,
+        publicModal: currentPublicModal(this.snapshot, this.info),
+        stateGeneration: this.snapshot.stateGeneration,
         world: this.snapshot.world,
         tick: this.snapshot.frame,
         ...this.movement,

@@ -95,6 +95,7 @@ async function session(policy = 'fair', saved, features = {}) {
         'newgame',
         'offer APPLE 1',
         'request BEER 1',
+        'keydown ACTION_ATTACK',
         'keydown ACTION_FORWARD',
         'keyup ACTION_FORWARD',
       ].includes(c)
@@ -424,44 +425,149 @@ test('a replacement before final closure invalidates even a scoped receipt', asy
   assert.deepEqual([r.confirmed, r.sourceVerified, r.evidence], [false, false, null]);
 });
 
-test('a hidden HUD or pause without a recognized menu offers no world actions and no safety verdict', async () => {
+test('HUD visibility alone leaves actions, perception, movement and actual combat risk intact', async () => {
   for (const policy of ['fair', 'assisted']) {
-    const { state, send, host, calls } = await session(policy, undefined, { worldView: 1 });
+    const { state, send, host, calls, hero, ui, step } = await session(policy, undefined, {
+      worldView: 1,
+    });
+    hero.weaponMode = 3;
     state.characterScreenOpen = false;
     state.menuOpen = false;
-    for (const view of [
-      undefined,
-      null,
-      { paused: false },
-      { paused: false, showPlayerStatus: 1 },
-      { paused: true, showPlayerStatus: true },
-      { paused: true, showPlayerStatus: false },
-      { paused: false, showPlayerStatus: false },
-    ]) {
-      state.worldView = view;
-      await host.frame('advance 1');
-      const count = calls.length;
-      assert.deepEqual(await send('actions'), ['get_state']);
-      const observed = await send('observe');
-      assert.equal(observed.reason, 'unknown-screen');
-      const scan = await send('combat state');
-      assert.deepEqual([scan.safe, scan.paused, scan.reason], [null, true, 'unknown-screen']);
-      assert.equal((await send('combat watch')).risk, 'unknown');
-      assert.equal(calls.length, count);
-    }
-    assert.equal(host.state.characterScreenOpen, false);
-    await send('press esc');
-    assert.equal(calls.filter((c) => c === 'key ESCAPE 1').length, 1);
-    state.menuOpen = true;
-    assert.deepEqual(await send('actions'), ['get_state']);
-    await host.frame('advance 1');
-    assert.deepEqual(await send('actions'), ['get_state', 'press esc']);
-    state.menuOpen = false;
     state.worldView = { paused: false, showPlayerStatus: true };
-    await host.frame('advance 1');
-    assert.ok((await send('actions')).includes('move forward 250'));
+    await step();
+    const ordinary = await send('actions');
+    assert(ordinary.includes('attack') && ordinary.includes('move forward 250'));
+    state.worldView.showPlayerStatus = false;
+    await step();
+    assert.equal(host.state.worldView.showPlayerStatus, false);
+    assert.deepEqual(await send('actions'), ordinary);
+    assert.equal((await send('observe')).tick, state.frame);
+    assert.equal((await send('combat watch interrupt=on radius=1200')).safe, true);
+    const move = await send('move forward 5000');
+    await step();
+    assert.equal(host.actionStatus(move.actionId).status, 'running');
+    assert.equal(host.state.moving, 'FORWARD');
+    assert(calls.includes('keydown ACTION_FORWARD'));
+    ui.nearby = [
+      {
+        type: 'npc',
+        id: 'npc:2',
+        name: 'Enemy',
+        distance: 700,
+        hostile: true,
+        hp: 30,
+        visible: true,
+        actions: [],
+        pos: [0, 0, 700],
+      },
+    ];
+    await step();
+    assert.equal(host.actionStatus(move.actionId).watchInterruption.kind, 'pre-contact');
+    assert.equal((await send('combat watch')).risk, 'unsafe');
+    assert.equal((await send('observe')).nearby[0].id, 'npc:2');
+    await send('attack');
+    assert(calls.includes('keydown ACTION_ATTACK'));
+    await send('stop');
+    state.worldView.showPlayerStatus = true;
+    await step();
+    assert.deepEqual(await send('actions'), ordinary);
     assert.equal(host.state.combatWatch, 'active');
   }
+});
+
+test('unidentified pause offers supported diagnostics without inventing back or closure', async () => {
+  for (const policy of ['fair', 'assisted'])
+    for (const liveShot of [false, true]) {
+      const { state, send, host, calls } = await session(policy, undefined, {
+        worldView: 1,
+        liveShot,
+      });
+      state.menuOpen = false;
+      state.characterScreenOpen = false;
+      const diagnostics = liveShot ? ['get_state', 'shot', 'observe'] : ['get_state', 'observe'];
+      for (const showPlayerStatus of [true, false]) {
+        state.worldView = { paused: true, showPlayerStatus };
+        await host.frame('advance 1');
+        const count = calls.length;
+        assert.deepEqual(await send('actions'), diagnostics);
+        const observed = await send('observe');
+        assert.equal(observed.reason, 'unknown-screen');
+        assert.deepEqual(observed.worldView, state.worldView);
+        assert.equal(observed.tick, state.frame);
+        const scan = await send('combat state');
+        assert.deepEqual([scan.safe, scan.paused, scan.reason], [null, true, 'unknown-screen']);
+        assert.equal((await send('combat watch')).risk, 'unknown');
+        assert.equal(calls.length, count);
+      }
+      await send('press esc');
+      assert.equal(calls.filter((c) => c === 'key ESCAPE 1').length, 1);
+      assert.deepEqual(await send('actions'), diagnostics);
+      state.menuOpen = true;
+      await host.frame('advance 1');
+      assert.deepEqual(await send('actions'), ['get_state', 'press esc']);
+      state.menuOpen = false;
+      state.worldView.paused = false;
+      await host.frame('advance 1');
+      assert((await send('actions')).includes('move forward 250'));
+    }
+});
+
+test('public input capture and Back require a current report, never a hidden HUD or previous key', async () => {
+  for (const policy of ['fair', 'assisted']) {
+    const { state, send, host, calls, ui } = await session(policy, undefined, {
+      worldView: 1,
+      publicModal: 1,
+      liveShot: true,
+    });
+    state.stateGeneration = 3;
+    state.worldView = { paused: false, showPlayerStatus: false };
+    const diagnostic = ['get_state', 'shot', 'observe'];
+    const panel = (backKey, overrides = {}) => ({
+      tick: state.frame + 1,
+      stateGeneration: 3,
+      backKey,
+      ...overrides,
+    });
+    state.publicModal = panel(null);
+    await host.frame('advance 1');
+    assert.deepEqual(await send('actions'), diagnostic);
+    assert.equal((await send('combat state')).reason, 'public-modal');
+    state.publicModal = panel('esc');
+    await host.frame('advance 1');
+    const withBack = [...diagnostic, 'press esc'];
+    assert.deepEqual(await send('actions'), withBack);
+    assert.deepEqual((await send('observe')).publicModal, state.publicModal);
+    assert(!calls.some((c) => c.startsWith('key ')));
+    ui.onKey = () => {
+      state.publicModal = panel('esc');
+    };
+    const after = await send('press esc');
+    assert.equal(after.publicModal.tick, state.frame);
+    assert.equal(after.closed, undefined);
+    assert.deepEqual(await send('actions'), withBack);
+    state.menuOpen = true;
+    state.publicModal = panel('esc');
+    await host.frame('advance 1');
+    assert.deepEqual(await send('actions'), diagnostic);
+    state.menuOpen = false;
+    for (const value of [
+      () => state.publicModal,
+      () => panel('esc', { stateGeneration: 2 }),
+      () => panel('enter'),
+      () => null,
+    ]) {
+      state.publicModal = value();
+      await host.frame('advance 1');
+      assert.equal(host.state.publicModal, null);
+      assert.ok((await send('actions')).includes('move forward 250'));
+    }
+    assert.equal(calls.filter((c) => c === 'key ESCAPE 1').length, 1);
+  }
+  const old = await session();
+  old.state.stateGeneration = 1;
+  old.state.publicModal = { tick: old.state.frame + 1, stateGeneration: 1, backKey: 'esc' };
+  await old.step();
+  assert.ok((await old.send('actions')).includes('move forward 250'));
 });
 
 test('open never verifies another focused corpse or chest of the same kind or a generic panel', async () => {

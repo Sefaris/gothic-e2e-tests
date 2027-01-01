@@ -343,6 +343,10 @@ async function start({
               ...('saveSlots' in hello && hello.saveSlots === true && { saveSlots: true }),
               ...('mobInteraction' in hello &&
                 hello.mobInteraction === true && { mobInteraction: true }),
+              ...('liveShot' in hello &&
+                hello.liveShot === true &&
+                screenshots !== 'off' && { liveShot: true }),
+              ...('publicModal' in hello && hello.publicModal === 1 && { publicModal: 1 as const }),
               ...('worldView' in hello && hello.worldView === 1 && { worldView: 1 as const }),
               ...('lootSource' in hello && hello.lootSource === 1 && { lootSource: 1 as const }),
               ...('documentModal' in hello &&
