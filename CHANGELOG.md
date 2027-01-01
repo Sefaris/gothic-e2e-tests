@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+## 0.1.29 - 2027-01-01
+
 Expose explicitly opted-in owned Live virtual-pointer and named fixture contracts. Add scoped per-render Back dispatch through a cooperating panel's normal handler; receipt proves consumption, never closure.
 
-Preserve raw capture evidence while marking the known hidden-system-DirectDraw uniform-world-frame path and uncertain provenance as diagnostic-only.
+Preserve raw capture evidence while marking the known hidden-system-DirectDraw uniform-world-frame path and uncertain provenance as diagnostic-only. The diagnostic change is tested offline; it does not repair hidden DirectDraw capture.
+
+Isolated SK9 testing verified actual cooperating SOTF menu pointer use, fixture preparation with independent evidence, and details-first Back. Known issue: virtual-pointer motion in the nonpausing SOTF character sheet can also move the in-game camera behind the panel. This release does not claim that issue is resolved or that the freshly rebuilt release binaries themselves were used in the earlier live tests.
 
 Add pinned optional ZenKit static offline asset inspection for local ZEN, DAT, MAN, MDH, TEX and MOD/VDF files; distinguish parse/assertion results from native gameplay testing.
 
