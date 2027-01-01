@@ -172,7 +172,12 @@ export async function serve(studio: Studio) {
                 }
                 return send(
                   JSON.stringify(
-                    await gameOptions(studio.options.config, { game, profile, engine }, language),
+                    await gameOptions(
+                      studio.options.config,
+                      { game, profile, engine },
+                      language,
+                      studio.options.settings.requiredFiles,
+                    ),
                   ),
                 );
               }

@@ -40,7 +40,9 @@ export function itemSlots(slots: unknown = {}) {
 }
 
 // Protocol 1 bridges predating these fields omit them entirely.
-export function character<T extends Character>(actor: T): T {
+export function character<
+  T extends Character & Partial<Pick<GameState['hero'], 'weaponState' | 'belt'>>,
+>(actor: T): T {
   if (!actor || typeof actor !== 'object' || Array.isArray(actor)) throw Error('Invalid character');
   const { animations = [], hitChance = [] } = actor;
   if (!Array.isArray(hitChance) || !hitChance.every(Number.isSafeInteger))
@@ -49,6 +51,11 @@ export function character<T extends Character>(actor: T): T {
     throw Error('Invalid character animations');
   return {
     ...actor,
+    ...('weaponState' in actor &&
+      actor.weaponState !== undefined && {
+        weaponState: weapons(actor.weaponState),
+      }),
+    ...('belt' in actor && { belt: item(actor.belt) }),
     animations: animations.map((value) => ({ ...value, isFadingOut: value.isFadingOut ?? null })),
     hitChance,
     head: item(actor.head),
@@ -89,7 +96,6 @@ export function gameplay(state: GameState): GameState {
       leftHand: item(hero.leftHand),
       rightHand: item(hero.rightHand),
       weaponMode: integer(hero.weaponMode),
-      ...(hero.weaponState !== undefined && { weaponState: weapons(hero.weaponState) }),
     },
   };
 }

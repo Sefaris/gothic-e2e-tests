@@ -38,6 +38,7 @@ export function heroSummary({ hero }: GameState) {
     armor,
     weaponMode,
     ...(hero.weaponState && { weaponState: hero.weaponState }),
+    ...(hero.belt !== undefined && { belt: hero.belt }),
     pos: [x, y, z],
   };
 }

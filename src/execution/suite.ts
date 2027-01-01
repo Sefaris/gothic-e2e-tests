@@ -319,6 +319,7 @@ export async function execute(
       return reply;
     };
     game = new Game(request, step, {
+      bridge: () => activeSession.bridge,
       startVideo: async (name, { fps, audio, video }) => {
         if (recording) throw Error('Video recording already active. Call game.stopVideo() first');
         if (audio && !options.headed && !options.headlessAudio)

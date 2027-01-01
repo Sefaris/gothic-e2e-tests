@@ -1,6 +1,11 @@
 import { isResolution, type Resolution } from './resolution.ts';
 import type { EngineSetting } from './engine.ts';
-import { inspectInstallation, isProfile } from './installation.ts';
+import {
+  inspectInstallation,
+  isProfile,
+  validRequiredFiles,
+  type RequiredFiles,
+} from './installation.ts';
 import { locate } from './locate.ts';
 import { steamFolders } from './steam.ts';
 import { windowsPath, windowsProgram } from './wine.ts';
@@ -44,6 +49,8 @@ export interface ProjectSettings {
   gameEncoding: GameEncoding;
   /** Decimal game font byte to Unicode character overrides for displayed text. */
   textMap: Record<string, string>;
+  /** Optional nonempty loose files per INI profile. Use forward slashes relative to the game root. */
+  requiredFiles?: RequiredFiles;
   /** Game installation root containing System and Data. */
   game: string;
   /** Select an edition or detect it from the installed executables. */
@@ -83,6 +90,7 @@ export const standard: ProjectSettings = {
   gameLanguage: 'auto',
   gameEncoding: 'auto',
   textMap: {},
+  requiredFiles: {},
   engine: 'auto',
   resolution: '640x480',
   renderer: 'auto',
@@ -122,6 +130,7 @@ export function validate(data: unknown): ProjectSettings {
   }
   if (typeof s.profile !== 'string' || !/^[\w.-]+\.ini$/i.test(s.profile))
     throw Error(t.badProfile);
+  if (!validRequiredFiles(s.requiredFiles)) throw Error(t.badOptions + ' requiredFiles');
   if (!renderers.includes(s.renderer))
     throw Error(t.badOptions + ' renderer (' + renderers.join(', ') + ')');
   if (!isResolution(s.resolution)) throw Error(t.badResolution);
@@ -195,7 +204,7 @@ export function runtime(file: string, settings: ProjectSettings) {
 export async function describeSettings(file: string, values: ProjectSettings) {
   const { game, out } = runtime(file, values);
   const [installation, steam] = await Promise.all([
-    inspectInstallation(game, values.engine, values.profile),
+    inspectInstallation(game, values.engine, values.profile, values.requiredFiles),
     steamFolders(),
   ]);
   return { file, values, game, out, ...installation, steam };
@@ -228,6 +237,7 @@ export async function gameOptions(
   file: string,
   input: { game: string; profile: string; engine?: EngineSetting },
   language: Language = 'en',
+  requiredFiles: RequiredFiles = {},
 ) {
   const { game, profile } = validate({
     language,
@@ -239,7 +249,7 @@ export async function gameOptions(
   const system = locate(root, 'System');
   const [names, installation] = await Promise.all([
     readdir(system, { withFileTypes: true }).catch(() => []),
-    inspectInstallation(root, input.engine ?? 'auto', profile),
+    inspectInstallation(root, input.engine ?? 'auto', profile, requiredFiles),
   ]);
   const candidates = names.filter((f) => !f.isDirectory() && /^[\w.-]+\.ini$/i.test(f.name));
   const profiles = (

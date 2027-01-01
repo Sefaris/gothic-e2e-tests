@@ -2,6 +2,51 @@
 
 A spec registers tests synchronously. Each selected file owns a suite. Commands run in declaration order, and the runner waits for each one to finish. Use `await` for every game operation.
 
+## Read a group of NPCs on one frame
+
+In a classic test, use a bridge advertising `npcFrame: 1` on protocol 1. This unreleased extension requires both components. The stock 0.1.26 DLL lacks it. Inspect `game.bridge` or Live `info` for the DLL's own `bridgeVersion`. A missing version stays null. Check the advertised capability independently.
+
+```ts
+if (game.bridge?.npcFrame !== 1) throw Error('Missing NPC frame capability');
+const pair = await game.npcFrame('GUARD_A', 'GUARD_B');
+for (const row of pair.npcs) {
+  console.log(
+    pair.sessionId,
+    pair.world,
+    pair.stateGeneration,
+    pair.frame,
+    row.instance,
+    row.instanceId,
+    row.npcId,
+    row.runtimeId,
+    row.aiState,
+    row.mobUse,
+    row.actualMob,
+    row.character.animations,
+  );
+}
+```
+
+One read covers all matches without a simulation step. Use distinct script symbols within one 128-byte command. Check the number of matches per symbol. Inactive actors have no runtime identity. An invalid current AI state has a null name. `mobUse` is `none`, `unknown` or `using`. Only the last yields `actualMob`, confirmed by both the actor and the same live world object. Check its `runtimeId`, `vobName`, `visual`, `occupied`, `state` and `targetState` independently. Shared furniture can have several users. Use fresh rows after loading and require a new generation even in the same world. A runtime ID has meaning only within its session, world and generation. Older bridges still support `game.npc` and `game.vob`. A missing capability rejects the new method without an approximate fallback.
+
+For the hero use `(await game.state()).hero` or Live `get_state.hero`. For a classic sample use `row.character`. Read `armor`, `belt`, `weaponMode` and `weaponState` (equipped melee, equipped ranged and drawn). The belt can be absent, unknown or unsupported in Gothic I. Legacy DLLs omit it. Gothic II reports `oneHanded`, `twoHanded`, `bow` and `crossbow` as current hit chances. Gothic I returns talent values and an empty `hitChance` array. Read strength, dexterity, level, experience, learning points, HP and mana from the same state.
+
+With `appearance: 1`, visible Live NPCs in `observe`, `nearby npc` and `inspect` include base `bodyState` and `appearance`. Armor and melee, ranged and drawn weapon visuals require model evidence. Unknown values stay null. Read `animations` and `weaponMode` on the same row. Modes 0–7 mean sheathed, fists, dagger, one-handed, two-handed, bow, crossbow and magic. The same animation name and combo length can occur at different proficiencies. `appearance.style` stays null without a validated variant. Never infer percentages or carry a pose over a lost sighting. Classic group inspection is unavailable in Live. The `actions` list suggests only `get_state` while a known native document or menu is open.
+
+## Check loose files for a specific profile
+
+Optionally add a profile map to the local JSON configuration. List only loose files required by that profile. For example
+
+```json
+{
+  "requiredFiles": {
+    "Local.ini": ["_work/Data/Presets/DialogCams.zen"]
+  }
+}
+```
+
+The launcher and Studio check nonempty regular files under the selected game folder using case-insensitive profile matching. Use forward slashes and relative paths. No requirement applies to a different INI, including a CLI override. Missing files appear under game files and block startup before renderer changes. The check cannot inspect archive entries, validate contents or dismiss first-run prompts. Test listing remains offline.
+
 ## Control a live session
 
 Use runner 0.1.24 with [GothicTest 0.1.21](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.21) for the complete Live features below. Restart Live after updating. See [optional fair movement](#optional-movement-on-the-learned-map) and [mouse handoff and replay](#live-control-handoff-replay-and-navigation-logs).

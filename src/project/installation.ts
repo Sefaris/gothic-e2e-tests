@@ -1,6 +1,6 @@
-import { lstat, readFile, readdir, stat } from 'node:fs/promises';
+import { lstat, realpath, readFile, readdir, stat } from 'node:fs/promises';
 import { bridgeName, isX86Dll, maxBridgeBytes } from './bridge-release.ts';
-import { join } from 'node:path';
+import { join, relative, isAbsolute, sep } from 'node:path';
 import { executable, resolveEngine, type EngineSetting } from './engine.ts';
 import { locate } from './locate.ts';
 
@@ -39,7 +39,57 @@ async function unionLoader(path: string) {
   return bytes?.includes(Buffer.from('Union\0', 'utf16le')) ?? false;
 }
 
-export async function inspectInstallation(root: string, setting: EngineSetting, profile: string) {
+/** Optional nonempty loose files by exact profile filename, relative to the game root. */
+export type RequiredFiles = Record<string, readonly string[]>;
+
+export function validRequiredFiles(value: unknown): value is RequiredFiles {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return (
+    new Set(keys.map((k) => k.toLowerCase())).size === keys.length &&
+    Object.entries(value).every(
+      ([profile, paths]) =>
+        /^[\w.-]+\.ini$/i.test(profile) &&
+        Array.isArray(paths) &&
+        paths.every(
+          (path: unknown) =>
+            typeof path === 'string' &&
+            path
+              .split('/')
+              .every(
+                (part) =>
+                  !!part &&
+                  !/[. ]$|[\\:<>"|?*]/.test(part) &&
+                  !Array.from(part).some((c) => c.charCodeAt(0) < 32),
+              ),
+        ),
+    )
+  );
+}
+
+async function requiredFile(root: string, name: string) {
+  const path = locate(root, name);
+  try {
+    const local = relative(await realpath(root), await realpath(path));
+    return (
+      local !== '..' && !local.startsWith('..' + sep) && !isAbsolute(local) && (await hasFile(path))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function inspectInstallation(
+  root: string,
+  setting: EngineSetting,
+  profile: string,
+  requiredFiles: RequiredFiles = {},
+) {
+  if (!validRequiredFiles(requiredFiles)) throw Error('Invalid requiredFiles');
+  const required =
+    Object.entries(requiredFiles).find(
+      ([key]) => key.toLowerCase() === profile.toLowerCase(),
+    )?.[1] ?? [];
   const system = locate(root, 'System');
   const engine = resolveEngine(system, setting);
   const binary = executable(system, engine);
@@ -84,6 +134,11 @@ export async function inspectInstallation(root: string, setting: EngineSetting, 
   if (!hasArchive) {
     files.data.push('Data/*.vdf');
     missing.push('Data/*.vdf');
+  }
+  const loose = await Promise.all(required.map((name) => requiredFile(root, name)));
+  for (const [i, name] of required.entries()) {
+    if (!files.data.includes(name)) files.data.push(name);
+    if (!loose[i] && !missing.includes(name)) missing.push(name);
   }
   const checks = (Object.keys(files) as (keyof typeof files)[]).map((key) => ({
     key,

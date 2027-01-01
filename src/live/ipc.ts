@@ -9,6 +9,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 
 export interface LiveInfo {
+  protocol?: 1;
+  bridgeVersion?: string | null;
+  appearance?: 1 | null;
   name: string;
   profile: string;
   headed: boolean;

@@ -189,7 +189,7 @@ export interface DocumentModalState {
 export interface GameState {
   /** Native metadata, only on the frame returned by a successful save. */
   readonly savedSlot?: SaveSlot;
-  /** Live only. Session-local epoch changed by native loads and world transitions. */
+  /** Session-local epoch changed by native loads and world transitions. */
   readonly stateGeneration?: number;
   /** Native journal currently serviced inside a synchronous gameplay key dispatch. */
   readonly journalScreen?: Omit<MenuState, 'started'>;
@@ -230,6 +230,8 @@ export interface GameState {
     };
     /** Equipped armor instance, or null when no armor is worn. */
     readonly armor: string | null;
+    /** Active native belt in Gothic II, null if unavailable or ambiguous. Older bridges omit this. */
+    readonly belt?: string | null;
   };
   /** Up to 128 text lines from the game’s UI tree. Use screenshots to check visible rendering. */
   readonly hud: readonly string[];

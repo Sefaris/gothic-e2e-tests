@@ -1,3 +1,4 @@
+import { readNpcFrame, type BridgeInfo, type NpcFrame } from './npc-frame.ts';
 import { Trade } from './trade.ts';
 import { saveSlots } from './save-slots.ts';
 import { overlaySet, overlayRemove, overlayWrite, type OverlayOptions } from './overlay.ts';
@@ -132,6 +133,8 @@ interface Queries {
 
 /** Controls for a custom Game transport. Most tests use the wrapper supplied by the runner. */
 interface Playback {
+  /** Get the negotiated hello, allowing process replacement between tests. */
+  bridge?: () => BridgeInfo | undefined;
   /** Whether a visible window is driving playback and intermediate state updates. */
   headed?: boolean;
   /** Default slot for load() and saveSlot(). Falls back to slot 1. */
@@ -910,6 +913,14 @@ export class Game {
       if (value === null || isVob(value)) return value;
       throw Error('Invalid response to ' + command);
     });
+  }
+  /** Current native transport metadata. Older custom transports can omit it. */
+  get bridge(): BridgeInfo | undefined {
+    return this.playback.bridge?.();
+  }
+  /** Read all matches in one native frame without advancing simulation. Classic tests only. */
+  npcFrame(...instances: string[]): Promise<NpcFrame> {
+    return readNpcFrame(this.request, this.bridge, instances);
   }
   /** Locate matching NPC instances. After loading a world, distant NPCs can still be inactive. */
   npc(name: string): Locator<readonly Character[]> {

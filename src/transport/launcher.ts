@@ -1,3 +1,4 @@
+import { bridgeInfo } from './bridge-info.ts';
 import { prepareDisplay, rememberVideoMode } from './display.ts';
 import { prepareAltRenderer } from './alt-renderer.ts';
 import { isGd3d11, prepareDx11 } from './dx11.ts';
@@ -34,6 +35,7 @@ async function start({
   headlessAudio = false,
   timeout = 90000,
   shutdownTimeout = 8000,
+  requiredFiles,
   textMap = {},
   screenshots,
   timeMultiplier = standard.timeMultiplier,
@@ -59,7 +61,7 @@ async function start({
     engine: edition,
     binary,
     missing,
-  } = await inspectInstallation(resolve(game), selection ?? 'auto', profile);
+  } = await inspectInstallation(resolve(game), selection ?? 'auto', profile, requiredFiles);
   if (missing.length) throw Error(messages(language).missing + ' ' + missing.join(', '));
   const engine = join(cwd, binary);
   if (!windows || !headed) await access(desktop);
@@ -156,6 +158,7 @@ async function start({
           .map(([byte, char]) => byte + '=' + char.codePointAt(0))
           .join(' '),
         GOTHIC_TEST_HEADED: headed ? '1' : '0',
+        GOTHIC_TEST_NPC_FRAME: live ? '0' : '1',
         GOTHIC_TEST_LIVE: live ? '1' : '0',
         GOTHIC_TEST_PHYSICAL_MOUSE: live && headed && allowPhysicalMouse ? '1' : '0',
         GOTHIC_TEST_HEADLESS_AUDIO: headlessAudio ? '1' : '0',
@@ -292,14 +295,15 @@ async function start({
     }, 200);
   try {
     const hello = await connection.request(null, timeout);
-    if (!hello || typeof hello !== 'object' || !('protocol' in hello) || hello.protocol !== 1)
-      throw Error('Incompatible GothicTest.dll');
+    const bridge = bridgeInfo(hello, live);
+    if (!hello || typeof hello !== 'object') throw Error('Incompatible GothicTest.dll');
     if (multiProcess && 'multiProcess' in hello && hello.multiProcess !== true)
       throw Error(messages(language).multiMissing);
     // DirectDraw is loaded. Treat a failed restore as a failed startup so
     // that the game is closed instead of leaving a session running.
     dx11?.restore?.();
     return {
+      bridge,
       ...('live' in hello &&
       hello.live === true &&
       'pid' in hello &&
@@ -308,6 +312,9 @@ async function start({
       typeof hello.window === 'number'
         ? {
             live: {
+              protocol: bridge.protocol,
+              bridgeVersion: bridge.bridgeVersion,
+              appearance: bridge.appearance,
               pid: hello.pid,
               window: hello.window,
               gameActions: 'gameActions' in hello && hello.gameActions === true,

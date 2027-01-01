@@ -3,7 +3,13 @@ import type { Exploration } from './exploration.ts';
 import { visibleContext } from './dialog-context.ts';
 import { measuredPassage } from './passages.ts';
 import { clearArc, localGeometry, measuredCorridor } from './local-geometry.ts';
-import { canPick, type Dialog, type Observation, type Position } from './perception.ts';
+import {
+  canPick,
+  type Dialog,
+  type Entity,
+  type Observation,
+  type Position,
+} from './perception.ts';
 
 export const fairPassageLimit = 350;
 
@@ -26,6 +32,58 @@ function displayed(d: Dialog | null) {
       options: d.options.map((o) => ({ id: o.id, label: o.label, script: null, info: null })),
     }
   );
+}
+// Forward only observable NPC fields, even if a future bridge also returns
+// classic statistics, internal object IDs or inventory on the same row.
+const npcFields = new Set([
+  'id',
+  'type',
+  'name',
+  'pos',
+  'distance',
+  'bearing',
+  'visible',
+  'focused',
+  'actions',
+  'hp',
+  'hostile',
+  'weaponMode',
+  'bodyState',
+  'fighting',
+  'targetingHero',
+  'attacking',
+  'dead',
+  'knockout',
+  'moving',
+  'routine',
+  'staggered',
+  'animations',
+  'phase',
+  'phaseSource',
+  'attackId',
+  'comboIndex',
+  'hitFrame',
+  'activeStart',
+  'activeEnd',
+  'animation',
+  'frame',
+  'frameCount',
+  'targetDistance',
+]);
+function publicNpc(e: Entity) {
+  const row = Object.fromEntries(Object.entries(e).filter(([key]) => npcFields.has(key))) as Entity;
+  if (e.appearance) {
+    const visual = (name: unknown) => (typeof name === 'string' && name.trim() ? name : null);
+    const { armor, melee, ranged, drawn } = e.appearance;
+    row.appearance = {
+      armor: visual(armor),
+      melee: visual(melee),
+      ranged: visual(ranged),
+      drawn: visual(drawn),
+      style: null,
+    };
+  }
+  return row;
 }
 export function fairCommand(words: string[]) {
   const [op, arg = ''] = words;
@@ -86,8 +144,7 @@ export function fairRequest(
       const v = e as typeof e & { enemy?: string; target?: string };
       // Do not seed contact memory or hints with an NPC's script identity.
       // A restricted item can be unavailable without exposing its owner.
-      const observed = { ...e };
-      if (e.type === 'npc') delete observed.instance;
+      const observed = e.type === 'npc' ? publicNpc(e) : { ...e };
       if (e.type === 'item') {
         if (!canPick(e)) {
           observed.actions = [];

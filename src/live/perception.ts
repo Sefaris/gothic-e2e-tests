@@ -1,3 +1,4 @@
+import { knownDocumentOpen } from './document.ts';
 import type { Motion, CombatEvent } from './combat-events.ts';
 import type { GameState, Request } from '../api/types.ts';
 import { bounded, identifier } from '../api/arguments.ts';
@@ -13,6 +14,16 @@ export interface Entity extends Partial<Motion> {
   distance: number;
   actions: string[];
   focused: boolean;
+  weaponMode?: number;
+  bodyState?: number;
+  /** Rendered assets only. Unknown style or unavailable asset is null. */
+  appearance?: {
+    armor: string | null;
+    melee: string | null;
+    ranged: string | null;
+    drawn: string | null;
+    style: null;
+  };
   /** Display text of an observed NPC, never an instance fallback. */
   displayName?: string | null;
   /** Distinct witnessed NPC IDs with the same label, including this one. */
@@ -216,6 +227,12 @@ export async function query(
   names = new WitnessedNames(),
 ) {
   const [op, arg = '', value = '', extra = ''] = words;
+  if (
+    op === 'actions' &&
+    words.length === 1 &&
+    (knownDocumentOpen(state) || state.menuOpen || state.characterScreenOpen)
+  )
+    return ['get_state'];
   if (op === 'observe' || op === 'nearby' || (op === 'actions' && words.length === 1)) {
     const view = (await request(scan(words))) as Observation;
     if (!Array.isArray(view?.nearby) || !Number.isSafeInteger(view.tick) || !view.hero)

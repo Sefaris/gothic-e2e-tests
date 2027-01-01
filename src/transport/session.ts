@@ -1,3 +1,5 @@
+import type { BridgeInfo } from '../api/npc-frame.ts';
+import type { RequiredFiles } from '../project/installation.ts';
 import type { Resolution } from '../project/resolution.ts';
 import type { EngineSetting } from '../project/engine.ts';
 import type { GameEncoding, GameLanguage, Language } from '../i18n/index.ts';
@@ -7,7 +9,11 @@ import type { TransportTrace } from './trace.ts';
 import type { Capture, Renderer } from '../project/settings.ts';
 
 export interface Session {
+  bridge?: BridgeInfo;
   live?: {
+    protocol?: 1;
+    bridgeVersion?: string | null;
+    appearance?: 1 | null;
     pid: number;
     window: number;
     gameActions: boolean;
@@ -56,6 +62,7 @@ export interface LaunchOptions {
   headlessAudio?: boolean;
   timeout: number;
   shutdownTimeout?: number;
+  requiredFiles?: RequiredFiles;
   textMap?: Record<string, string>;
   screenshots: Capture;
   timeMultiplier: number;
