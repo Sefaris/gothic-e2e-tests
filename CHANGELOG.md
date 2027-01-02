@@ -1,26 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.1.29 — 2027-01-01
 
-## 0.1.29 - 2027-01-01
+Pair with [GothicTest 0.1.27](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.27).
 
-Expose explicitly opted-in owned Live virtual-pointer and named fixture contracts. Add scoped per-render Back dispatch through a cooperating panel's normal handler; receipt proves consumption, never closure.
+- Assisted Live adds `--virtual-pointer` for cursor control without taking focus or moving the system pointer. Back can collapse details on supported panels.
+- Enable named fixtures with `--allow-test-fixtures` in classic tests and assisted Live. Verify their effects separately.
+- Hiding the HUD keeps movement and Combat Watch available. Live suggests exits for recognized panels and shows diagnostics for unknown pauses.
+- Live verifies loot transfers by quantity, including the last stack. You can require a verified source or take items from an unidentified owner.
+- Classic tests can inspect NPCs in the same frame with `game.npcFrame()`. Live reports visible NPC equipment. Both modes expose the bridge version and, in Gothic II, the hero’s belt.
+- Check files per profile with `requiredFiles`. Inspect assets and archives offline with ZenKit using `gothic-test offline inspect`.
+- Reports flag unreliable DirectDraw screenshots and keep the original PNGs for diagnosis.
 
-Preserve raw capture evidence while marking the known hidden-system-DirectDraw uniform-world-frame path and uncertain provenance as diagnostic-only. The diagnostic change is tested offline; it does not repair hidden DirectDraw capture.
+**Known issue.** Moving the virtual cursor over a panel that doesn’t pause the game can also move the camera.
 
-Isolated SK9 testing verified actual cooperating SOTF menu pointer use, fixture preparation with independent evidence, and details-first Back. Known issue: virtual-pointer motion in the nonpausing SOTF character sheet can also move the in-game camera behind the panel. This release does not claim that issue is resolved or that the freshly rebuilt release binaries themselves were used in the earlier live tests.
+## 0.1.28 — 2026-12-31
 
-Add pinned optional ZenKit static offline asset inspection for local ZEN, DAT, MAN, MDH, TEX and MOD/VDF files; distinguish parse/assertion results from native gameplay testing.
+Pair with [GothicTest 0.1.26](https://github.com/Sefaris/GothicTest/releases/tag/v0.1.26).
 
-Keep ordinary actions and Combat Watch active with a hidden HUD. Offer diagnostics for paused views and accept optional current reports from visible mod panels.
-
-Restore generic Live transfers from an active selected stack with an unknown owner. Report both item counts on each side and compare optional pane revisions. Treat a paused world or hidden status HUD without a recognized screen as uncertain with `worldView: 1`.
-
-Add typed classic `game.npcFrame`, negotiated bridge metadata and optional profile-specific `requiredFiles`. Keep the hero's belt and visible NPC model evidence in scope. Suggest existing exits on confirmed modal screens. Add optional Live `lootSource: 1` support, including scoped transfers and verified last-stack receipts.
-
-## 0.1.28 - 2026-12-31
-
-Pair with GothicTest 0.1.26. Assisted Live adds `document state`, `document close revision=N generation=N session=ID`, `mob state` and `mob release mob:ID generation=N`. Checkpoint saves refuse known document and active MOB interactions; unsupported state remains explicit. Closing a document uses one ordinary ENTER; release uses bounded ordinary BACK and observes the transition. A successful unlock is not itself proof of MOB release. Fair Live retains ordinary manual key input. Verified in isolated English Gothic II NotR; Gothic I native build passed offline.
+- Assisted Live adds `document state` and `document close` for native documents. After closing one, use `mob state` to check for an ongoing interaction. Gothic II Night of the Raven also supports `mob release`.
+- Recognized open documents and active object interactions now block checkpoint saves.
 
 ## 0.1.27 — 2026-12-31
 
